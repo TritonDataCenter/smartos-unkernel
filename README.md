@@ -367,8 +367,8 @@ guest maps one schedctl page at 0x50000000 per VM. Per-LWP slots
 expose cooperative dispatch state and the libc park flag. This avoids
 libc's fallback self-wakeup loop. Scheduling class controls return
 ENOTSUP. Cancellation and shared signal-block updates remain incomplete.
-The worker delivers a pending SIGCLD on sigsuspend using an i386 signal
-frame. libc invokes init's handler, which reaps its child with waitid,
+The worker delivers a pending SIGCLD on sigsuspend and before a blocking
+event port wait using an i386 signal frame. libc invokes init's handler, which reaps its child with waitid,
 and returns via SETCONTEXT. Only this child-exit case is supported.
 General asynchronous signal delivery and nested frames are pending.
 The reference init reads /etc/default/init and requests the process

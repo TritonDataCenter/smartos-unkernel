@@ -25,6 +25,11 @@ export function processCall(vm, sys, args, top, size) {
             }
             if ((a === 5 || (a === 6 && args[4] === 1)) && rc === -11) {
                 if (args[5]) return false;
+                const frame = sys.deliverChild(0, top - size, top);
+                if (frame) {
+                    vm.signal32(Number(frame & 0xffffffffn), Number(frame >> 32n));
+                    break;
+                }
                 const from = Number(sys.identity(164));
                 const to = sys.waitPort(b, c);
                 if (to <= 0) return false;
@@ -59,6 +64,7 @@ export function processCall(vm, sys, args, top, size) {
             vm.result32(vm.fpstart(b, c, args[3]));
             break;
         case 96: {
+            if (!a) return false;
             const frame = sys.deliverChild(a, top - size, top);
             if (!frame) {
                 const from = Number(sys.identity(164));

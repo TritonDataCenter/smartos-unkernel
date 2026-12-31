@@ -1607,6 +1607,14 @@ test('stock imgadm starts through its Node interpreter', pi, async () => {
     assert.match(result.output, /^imgadm \d+\.\d+\.\d+\s*$/);
 });
 
+test('guest Node receives SIGCLD while waiting for command output on its port', pi, async () => {
+    const runtime = guest(cpu, undefined, ['/sbin/sh', '-c',
+        `/usr/node/bin/node -e 'require("child_process").exec("print hello",function(err,s){process.exit(!err && s.trim()==="hello" ? 42 : 1)})'`]);
+    runtime.mountUsr = true;
+    const {result} = await run(runtime, 128);
+    assert.equal(result.exitCode, 42, result.output);
+});
+
 test('stock guest Node initializes V8 and executes JavaScript', pi, async () => {
     const runtime = guest(cpu, undefined, ['/sbin/sh', '-c',
         '/usr/node/bin/node -e "process.exit(6*7)"']);

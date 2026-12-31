@@ -141,9 +141,17 @@ deliver_child(uint32_t mask, uint32_t bottom, uint32_t top)
 	struct child_frame frame;
 	uintptr_t handler = (uintptr_t)PTOU(p)->u_signal[SIGCLD - 1];
 	if (delivering || !sigismember(&p->p_sig, SIGCLD) ||
-	    !p->p_child || handler <= 1 || copyin((void *)(uintptr_t)mask, &user, sizeof (user)))
+	    !p->p_child || handler <= 1)
 		return 0;
-	sigutok(&user, &temporary);
+	/* A blocked event port keeps the current LWP mask. Only
+	 * sigsuspend supplies a replacement mask. */
+	if (mask) {
+		if (copyin((void *)(uintptr_t)mask, &user, sizeof (user)))
+			return 0;
+		sigutok(&user, &temporary);
+	} else {
+		temporary = curthread->t_hold;
+	}
 	if (sigismember(&temporary, SIGCLD))
 		return 0;
 	uint32_t sp = reg32(UESP);
