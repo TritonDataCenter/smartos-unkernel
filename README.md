@@ -339,6 +339,7 @@ end the session and show its trace.
 ### Console
 
 The browser shows the guest's own output separately from the trace.
+Reads from /dev/null return EOF even when the console has pending input.
 The first three descriptors and /dev/console, /dev/syscon, /dev/tty,
 /dev/sysmsg and /dev/msglog refer to an output console with a 64 KiB buffer and
 shared terminal settings. Input is line-oriented. The adapter

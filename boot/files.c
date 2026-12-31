@@ -450,6 +450,8 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c)
 			return pipe_io(files[a]->pipe, call == SYS_write, b, c);
 		if (files[a]->endpoint || files[a]->door)
 			return -EINVAL;
+		if (S_ISCHR(files[a]->st.st_mode) && files[a]->st.st_rdev == 2)
+			return call == SYS_read ? 0 : (c > INT32_MAX ? -EINVAL : (int)c);
 		if (S_ISCHR(files[a]->st.st_mode) && files[a]->st.st_rdev == LOFI_CONTROL)
 			return -ENXIO;
 		if (S_ISBLK(files[a]->st.st_mode) && files[a]->st.st_rdev == LOFI_VOLUME)

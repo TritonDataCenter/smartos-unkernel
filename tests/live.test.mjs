@@ -526,6 +526,7 @@ test('daemon setup can redirect descriptors and inspect the archive filesystem',
         assert.equal(file(62, fd, 1), 1);
         assert.equal(file(62, nul, 9, 1), 1);
         assert.equal(file(6, nul), 0);
+        assert.equal(sys.consoleFd(fd), 0);
         assert.equal(file(3, fd, 4096, 5), 0);
         assert.equal(file(4, 1, 4096, 5), 5);
         assert.equal(sys.consoleSize(), 0);
