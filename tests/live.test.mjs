@@ -109,10 +109,11 @@ test('stock init launches configd and checkpoints the archive repository byte fo
         'cat /etc/svc/volatile/system-filesystem-root:default.log',
         'svcs -H -o state svc:/system/filesystem/root:default',
         'svcprop -p restarter/state system/filesystem/root:default',
+        'svcs -H -o state,fmri svc:/network/datalink-management:default',
         'exit 0'
     ];
     runtime.diagnostics = boot => {
-        assert.ok(boot.execs.some(e => e.pid === boot.pid && e.name === '/sbin/sulogin'));
+        assert.ok(boot.attachments.some(e => e.path === '/etc/svc/volatile/dladm/dlmgmt_door'));
         return () => commands.shift() ?? null;
     };
     const enter = runtime.enter;
@@ -179,6 +180,7 @@ test('stock init launches configd and checkpoints the archive repository byte fo
     assert.ok(result.shell.doorCalls > 0);
     assert.match(result.shell.output, /Method "start" exited with status 0/);
     assert.equal(result.shell.output.split('\n').filter(line => line === 'online').length, 2);
+    assert.match(result.shell.output, /\nonline\s+svc:\/network\/datalink-management:default/);
     assert.equal(ports[0], 0x100);
     assert.ok(result.children.some(child => child.pid === 6 && child.code === 0));
     assert.ok(!result.children.some(child => child.pid === 7));
@@ -1276,4 +1278,57 @@ test('diagnostic shell gets a fresh terminal and sees the original volatile file
     assert.match(result.shell.output, /print \$\$\n2\n/);
     assert.match(result.shell.output, /\nkept\n/);
     assert.doesNotMatch(result.shell.output, /original/);
+});
+
+test('datalink bootstrap creates the management door and parks the daemon', pi, async () => {
+    const {result} = await run(guest(cpu, undefined, ['/sbin/sh', '-c',
+        'export SMF_FMRI=svc:/network/datalink-management:default; /sbin/dlmgmtd']));
+    assert.equal(result.exitCode, 0);
+    assert.deepEqual(result.servers, [3]);
+    assert.deepEqual(result.attachments, [{pid: 3, path: '/etc/svc/volatile/dladm/dlmgmt_door'}]);
+});
+
+test('global zone, datalink control and volatile service directory bounds', pi, async () => {
+    const {vm} = guest(cpu);
+    const words = new Uint32Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 1024);
+    const put = path => new Uint8Array(words.buffer, words.byteOffset + 512, 1024)
+        .set(new TextEncoder().encode(path + '\0'));
+    await run({vm, enter(sys) {
+        const file = sys.fileCall;
+        words.set([0, 42]);
+        assert.equal(sys.processInfo(227, 4, 4100, 4096), 0);
+        assert.deepEqual([...words.slice(0, 2)], [1, 42]);
+        assert.equal(sys.processInfo(227, 4, 4100, 4096), 0);
+        assert.equal(words[1], 0);
+        assert.equal(sys.processInfo(227, 2, 0, 3, 4100, 4), 4);
+        assert.equal(words[1], 4);
+        put('/dev/dld');
+        const fd = file(5, 4608, 2);
+        assert.equal(fd, 3);
+        assert.equal(file(54, fd, 0xd1d0010, 4096), -2);
+        assert.equal(file(54, fd, 0xd1d0010, 8192), -14);
+        assert.equal(file(54, fd, 0, 4096), -48);
+        assert.equal(file(4, fd, 4096, 1), -6);
+        put('/etc/svc/volatile/dladm');
+        assert.equal(file(80, 4608, 0o755), 0);
+        assert.equal(file(80, 4608, 0o755), -17);
+        assert.equal(file(15, 4608, 0o750), 0);
+        assert.equal(file(16, 4608, 15, 65), 0);
+        assert.equal(file(215, 4608, 4096), 0);
+        assert.deepEqual([...words.slice(6, 10)], [0o40750, 1, 15, 65]);
+        assert.equal(file(10, 4608), -21);
+        put('/etc/svc/volatile/dladm/../test');
+        assert.equal(file(5, 4608, 0x102, 0o600), -30);
+        assert.equal(sys.fork32(0, 0), 2);
+        assert.equal(sys.methodCred(136, 65), 0);
+        assert.equal(sys.methodCred(141, 15), 0);
+        assert.equal(sys.identity(24), 15n << 32n);
+        assert.equal(sys.identity(47), 65n << 32n);
+        assert.equal(sys.methodCred(141, 0), -1);
+        assert.equal(sys.processInfo(82, 0, 2, 0, 4096, 16), 0);
+        assert.equal(sys.processInfo(82, 1, 0, 0, 4200, 16), 0);
+        assert.deepEqual(words.slice(26, 30), words.slice(0, 4));
+        sys.finishChild(0);
+        assert.equal(sys.identity(24), 0n);
+    }});
 });

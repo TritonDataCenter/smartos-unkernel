@@ -27,7 +27,8 @@ static struct pid parent_id, child_id = { .pid_id = 1, .pid_ref = 1 };
 static sess_t session = { .s_sidp = &child_id };
 static struct plock lock;
 static struct as space;
-static zone_t boot_zone = { .zone_id = GLOBAL_ZONEID, .zone_name = "global" };
+static zone_t boot_zone = { .zone_id = GLOBAL_ZONEID, .zone_name = "global",
+    .zone_status = ZONE_IS_RUNNING };
 static struct cred root = { .cr_ref = 2, .cr_zone = &boot_zone };
 static klwp_t initial;
 static proc_t child;
@@ -152,6 +153,26 @@ process_info(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t 
 	case SYS_time:
 		return gtime();
 	case SYS_privsys:
+		if (a == PRIVSYS_GETPPRIV || a == PRIVSYS_SETPPRIV) {
+			priv_set_t set;
+			cred_t *cr = curproc->p_cred;
+			if (e < sizeof (set))
+				return -ENOMEM;
+			if (c >= PRIV_NSET)
+				return -EINVAL;
+			if (a == PRIVSYS_GETPPRIV)
+				return -copyout(priv_getset(cr, c), (void *)(uintptr_t)d, sizeof (set));
+			if (b != PRIV_SET || c != PRIV_EFFECTIVE)
+				return -ENOTSUP;
+			if (copyin((void *)(uintptr_t)d, &set, sizeof (set)))
+				return -EFAULT;
+			if (!priv_issubset(&set, &CR_OPPRIV(cr)))
+				return -EPERM;
+			CR_PPRIV(cr) = CR_OPPRIV(cr);
+			CR_EPRIV(cr) = set;
+			CR_FLAGS(cr) |= PRIV_AWARE;
+			return 0;
+		}
 		if (a == PRIVSYS_GETIMPLINFO)
 			return -copyout(priv_info, (void *)(uintptr_t)d,
 			    e < privinfosize ? e : privinfosize);
@@ -159,6 +180,24 @@ process_info(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t 
 	case SYS_umask:
 		return umask(a);
 	case SYS_zone:
+		if (a == ZONE_LIST) {
+			uint_t count, actual = 1;
+			void *num = (void *)(uintptr_t)c;
+			if (copyin(num, &count, sizeof (count)) ||
+			    copyout(&actual, num, sizeof (actual)))
+				return -EFAULT;
+			if (b && count && copyout(&boot_zone.zone_id,
+			    (void *)(uintptr_t)b, sizeof (zoneid_t)))
+				return -EFAULT;
+			return 0;
+		}
+		if (a == ZONE_GETATTR && b == boot_zone.zone_id && c == ZONE_ATTR_STATUS) {
+			size_t size = sizeof (zone_status_t);
+			if (d && e && copyout(&boot_zone.zone_status, (void *)(uintptr_t)d,
+			    e < size ? e : size))
+				return -EFAULT;
+			return size;
+		}
 		if (a == ZONE_LOOKUP && !b)
 			return boot_zone.zone_id;
 		if (a == ZONE_GETATTR && b == boot_zone.zone_id && c == ZONE_ATTR_NAME) {

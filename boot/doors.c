@@ -7,6 +7,7 @@
 #include <sys/mount.h>
 #include <sys/syscall.h>
 #include "doors.h"
+#include "datalink.h"
 #include "ramfile.h"
 
 extern int file_call(int, uint32_t, uint32_t, uint32_t);
@@ -25,6 +26,7 @@ boot_door_close(struct boot_door *d)
 void
 boot_doors_exit(void)
 {
+	datalink_exit();
 	for (struct boot_door *d = doors; d < doors + DOOR_COUNT; d++) {
 		if (!d->refs || d->owner != curproc->p_pid)
 			continue;
@@ -136,6 +138,19 @@ door_control(unsigned op, unsigned a, uint32_t b, uint32_t c)
 	    (b == DOOR_PARAM_DATA_MAX && c < d->params[DOOR_PARAM_DATA_MIN]))
 		return -EINVAL;
 	d->params[b] = c;
+	return 0;
+}
+
+int
+detach_door(const char *name, unsigned flags)
+{
+	struct boot_door *d = named_door(name);
+	if (flags || !d)
+		return -EINVAL;
+	if (d->owner != curproc->p_pid)
+		return -EPERM;
+	d->path[0] = 0;
+	boot_door_close(d);
 	return 0;
 }
 

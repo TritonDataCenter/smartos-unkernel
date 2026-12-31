@@ -104,8 +104,10 @@ function run(interactive = false) {
         if (data.inspect) {
             clearTimeout(timer);
             progress?.remove();
-            $('state').textContent = 'Maintenance';
-            $('message').textContent = 'Boot stopped at maintenance. Login is unavailable. Inspect the mounted files and service logs in a local developer shell.';
+            $('state').textContent = data.inspect;
+            const reason = data.inspect === 'Maintenance' ?
+                'Boot stopped at maintenance. Login is unavailable.' : 'Boot stopped at ' + data.inspect + '.';
+            $('message').textContent = reason + ' Inspect the mounted files and service logs in a local developer shell.';
             inspect.hidden = false;
             inspect.onclick = () => {
                 inspect.hidden = true;

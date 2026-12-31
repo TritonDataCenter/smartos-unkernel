@@ -1,4 +1,4 @@
-/* SMF bootstrap credentials. Only the original root identity is supported. */
+/* SMF bootstrap credentials. Private to the cooperative worker. */
 #include <sys/param.h>
 #include <sys/systm.h>
 #include <sys/proc.h>
@@ -101,11 +101,28 @@ method_cred(int call, uint32_t a, uint32_t b, uint32_t c)
 		return task_call(a, b, c);
 	case SYS_psecflags:
 		return check_flags(a, b, c);
+	case SYS_setegid:
+	case SYS_seteuid:
+		if (a > MAXUID)
+			return -EINVAL;
+		if (cr->cr_uid)
+			return -EPERM;
+		if (call == SYS_setegid)
+			cr->cr_gid = a;
+		else
+			cr->cr_uid = a;
+		if (a)
+			curproc->p_flag |= SUGID;
+		return 0;
 	case SYS_setreuid:
 	case SYS_setregid:
+		if (cr->cr_uid || cr->cr_gid)
+			return -ENOTSUP;
 		return (a == 0 || a == UINT32_MAX) && (b == 0 || b == UINT32_MAX) ?
 		    0 : -ENOTSUP;
 	case SYS_setgroups:
+		if (cr->cr_uid)
+			return -EPERM;
 		if (a > NGIDS)
 			return -EINVAL;
 		if (a && copyin((void *)(uintptr_t)b, list, a * sizeof (gid_t)))

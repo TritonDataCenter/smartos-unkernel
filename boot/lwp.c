@@ -417,6 +417,7 @@ wake_port(struct event_queue *q, int closed)
 
 /* Transfer an idle server process to another LWP parked in door_return.
  * Called only after a park found no runnable peer. */
+__attribute__((export_name("reserveServer")))
 int
 reserve_server(void)
 {

@@ -1,9 +1,11 @@
-/* Small, flat volatile directory. An open handle survives rename/unlink.
+/* Small volatile tree with one level of subdirectories. An open handle survives rename/unlink.
  * Contents belong to one boot instance and never reach the source UFS. */
 #include <sys/param.h>
 #include <sys/sysmacros.h>
 #include <sys/systm.h>
 #include <sys/user.h>
+#include <sys/syscall.h>
+#include <sys/cred_impl.h>
 #include <sys/fcntl.h>
 #include <sys/errno.h>
 #include <sys/vmem.h>
@@ -21,6 +23,8 @@ static struct ramfile {
 	char name[MAXPATHLEN];
 	unsigned refs;
 	mode_t mode;
+	uid_t uid;
+	gid_t gid;
 	size_t size;
 	uint8_t *chunk[FILE_LIMIT / CHUNK_SIZE];
 } nodes[NODE_COUNT];
@@ -44,6 +48,8 @@ remove_name(ramfile_t *f)
 		discard(f);
 }
 
+static ramfile_t *find_node(const char *);
+
 int
 ram_path(const char *path)
 {
@@ -51,12 +57,19 @@ ram_path(const char *path)
 	if (strncmp(path, prefix, sizeof (prefix) - 1))
 		return 0;
 	const char *leaf = path + sizeof (prefix) - 1;
-	if (!*leaf || !strcmp(leaf, ".") || !strcmp(leaf, ".."))
-		return 0;
-	for (; *leaf; leaf++)
-		if (*leaf == '/')
+	const char *slash = strchr(leaf, '/');
+	if (slash) {
+		char parent[MAXPATHLEN];
+		if (slash == leaf || slash - path >= sizeof (parent))
 			return 0;
-	return 1;
+		bcopy(path, parent, slash - path);
+		parent[slash - path] = 0;
+		ramfile_t *dir = find_node(parent);
+		if (!dir || !S_ISDIR(dir->mode))
+			return 0;
+		leaf = slash + 1;
+	}
+	return *leaf && !strchr(leaf, '/') && strcmp(leaf, ".") && strcmp(leaf, "..");
 }
 
 static ramfile_t *
@@ -84,12 +97,16 @@ ram_open(const char *name, int flags, int mode, ramfile_t **handle)
 				break;
 		if (f == nodes + NODE_COUNT)
 			return ENOSPC;
+		f->uid = curproc->p_cred->cr_uid;
+		f->gid = curproc->p_cred->cr_gid;
 		f->mode = S_IFREG | (mode & 0777 & ~PTOU(curproc)->u_cmask);
 		bcopy(name, f->name, strlen(name) + 1);
 		f->size = 0;
 	} else if ((flags & O_CREAT) && (flags & O_EXCL)) {
 		return EEXIST;
 	}
+	if (S_ISDIR(f->mode))
+		return EISDIR;
 	if (flags & O_TRUNC)
 		discard(f);
 	f->refs++;
@@ -105,6 +122,42 @@ ram_close(ramfile_t *f)
 }
 
 int
+ram_setattr(const char *name, int call, uint32_t a, uint32_t b)
+{
+	if (!ram_path(name))
+		return EROFS;
+	if (curproc->p_cred->cr_uid)
+		return EPERM;
+	if (call == SYS_mkdir) {
+		if (strchr(name + sizeof ("/etc/svc/volatile/") - 1, '/'))
+			return ENOTSUP;
+		ramfile_t *dir;
+		int err = ram_open(name, O_CREAT | O_EXCL, a, &dir);
+		if (err)
+			return err;
+		dir->mode = S_IFDIR | (dir->mode & 0777);
+		ram_close(dir);
+		return 0;
+	}
+	ramfile_t *f = find_node(name);
+	if (!f)
+		return ENOENT;
+	if (call == SYS_chmod) {
+		if (a & 07000)
+			return ENOTSUP;
+		f->mode = (f->mode & S_IFMT) | (a & 0777);
+		return 0;
+	}
+	if ((a != UINT32_MAX && a > MAXUID) || (b != UINT32_MAX && b > MAXUID))
+		return EINVAL;
+	if (a != UINT32_MAX)
+		f->uid = a;
+	if (b != UINT32_MAX)
+		f->gid = b;
+	return 0;
+}
+
+int
 ram_remove(const char *path, const char *dest)
 {
 	if (!ram_path(path) || (dest && !ram_path(dest)))
@@ -112,8 +165,12 @@ ram_remove(const char *path, const char *dest)
 	ramfile_t *f = find_node(path);
 	if (!f)
 		return ENOENT;
+	if (S_ISDIR(f->mode))
+		return EISDIR;
 	if (dest) {
 		ramfile_t *old = find_node(dest);
+		if (old && S_ISDIR(old->mode))
+			return EISDIR;
 		if (old == f)
 			return 0;
 		if (old)
@@ -180,6 +237,8 @@ ram_stat(const char *name, ramfile_t *f, struct stat64_32 *st)
 	st->st_dev = 2;
 	st->st_ino = 1 + (f - nodes);
 	st->st_mode = f->mode;
+	st->st_uid = f->uid;
+	st->st_gid = f->gid;
 	st->st_size = f->size;
 	st->st_nlink = f->name[0] != 0;
 	st->st_blksize = 4096;

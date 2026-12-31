@@ -17,5 +17,6 @@ int new_door_fd(struct boot_door *);
 int open_door(struct boot_door *, unsigned);
 void boot_door_close(struct boot_door *);
 void boot_doors_exit(void);
+int detach_door(const char *, unsigned);
 int reserve_server(void);
 void wake_client(unsigned, int);

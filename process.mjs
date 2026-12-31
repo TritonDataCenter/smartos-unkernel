@@ -7,7 +7,7 @@ export function processCall(vm, sys, args, top, size) {
         case 13: case 37: case 39: case 60: case 63: case 82: case 186: case 227: case 229:
             vm.result32(sys.processInfo(call, ...args));
             break;
-        case 2: case 70: case 91: case 92: case 202: case 203:
+        case 2: case 70: case 91: case 92: case 136: case 141: case 202: case 203:
             vm.result32(sys.methodCred(call, a, b, c));
             break;
         case 152:
@@ -103,8 +103,9 @@ export function processCall(vm, sys, args, top, size) {
             if (!rc && call === 162) switchThread(vm, sys);
             break;
         }
+        case 29: // pause
         case 144: {
-            if (c) return false;
+            if (call === 144 && c) return false;
             const from = Number(sys.identity(164));
             const to = sys.switchLwp(4);
             if (!to) return false;

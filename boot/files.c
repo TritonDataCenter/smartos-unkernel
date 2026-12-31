@@ -15,6 +15,7 @@
 #include <vm/seg_kmem.h>
 #include "ramfile.h"
 #include "lofi.h"
+#include "datalink.h"
 #include "volume.h"
 #include "host.h"
 #include "contracts.h"
@@ -253,7 +254,7 @@ read_ufs(unsigned fd, uint32_t buf, size_t count)
 }
 
 /* svc.startd joins a directory ending in / with /<service>.log.
- * Normalize separators before dispatch to the flat volatile directory. */
+ * Normalize separators before dispatch to the volatile tree. */
 static int
 copy_path(uint32_t addr, char *path)
 {
@@ -277,12 +278,19 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c)
 	int error;
 	if (call == SYS_statvfs64 || call == SYS_chdir || call == SYS_open || call == SYS_open64 || call == SYS_stat64 || call == SYS_stat ||
 	    call == SYS_lstat || call == SYS_lstat64 || call == SYS_access ||
+	    call == SYS_umount2 || call == SYS_chmod || call == SYS_chown || call == SYS_mkdir ||
 	    call == SYS_readlink || call == SYS_unlink || call == SYS_rename) {
 		error = copy_path(a, name);
 		if (error)
 			return -error;
 	}
 	switch (call) {
+	case SYS_umount2:
+		return detach_door(name, b);
+	case SYS_chown:
+	case SYS_chmod:
+	case SYS_mkdir:
+		return -ram_setattr(name, call, b, c);
 	case SYS_pipe:
 		return make_pair(a, b);
 	case SYS_statvfs64:
@@ -311,7 +319,8 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c)
 		error = boot_ct_file(name, b, &f->st, &f->endpoint);
 		if (error < 0)
 			return error;
-		if (error || console_stat(name, &f->st) || lofi_stat(name, &f->st)) {
+		if (error || console_stat(name, &f->st) || lofi_stat(name, &f->st) ||
+		    datalink_stat(name, &f->st)) {
 			if (S_ISBLK(f->st.st_mode) && (b & (O_ACCMODE | O_TRUNC)))
 				return -EROFS;
 			if ((b & O_ACCMODE) > O_RDWR)
@@ -438,6 +447,8 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c)
 			return -EBADF;
 		if (S_ISCHR(files[a]->st.st_mode) && files[a]->st.st_rdev == LOFI_CONTROL)
 			return lofi_ioctl32(b, c);
+		if (S_ISCHR(files[a]->st.st_mode) && files[a]->st.st_rdev == DLD_CONTROL)
+			return datalink_ioctl(b, c);
 		if (files[a]->endpoint)
 			return boot_ct_ioctl(files[a]->endpoint, b, c);
 		return S_ISCHR(files[a]->st.st_mode) && files[a]->st.st_rdev == 1 ?
@@ -453,7 +464,8 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c)
 			return -EINVAL;
 		if (S_ISCHR(files[a]->st.st_mode) && files[a]->st.st_rdev == 2)
 			return call == SYS_read ? 0 : (c > INT32_MAX ? -EINVAL : (int)c);
-		if (S_ISCHR(files[a]->st.st_mode) && files[a]->st.st_rdev == LOFI_CONTROL)
+		if (S_ISCHR(files[a]->st.st_mode) &&
+		    (files[a]->st.st_rdev == LOFI_CONTROL || files[a]->st.st_rdev == DLD_CONTROL))
 			return -ENXIO;
 		if (S_ISBLK(files[a]->st.st_mode) && files[a]->st.st_rdev == LOFI_VOLUME)
 			return call == SYS_write ? -EROFS : lofi_copy(&files[a]->offset, b, c);
@@ -477,7 +489,7 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c)
 	case SYS_lstat64:
 	case SYS_stat:
 	case SYS_stat64:
-		if (console_stat(name, &st) || lofi_stat(name, &st))
+		if (console_stat(name, &st) || lofi_stat(name, &st) || datalink_stat(name, &st))
 			break;
 		if (named_door(name)) {
 			door_stat(named_door(name), &st);

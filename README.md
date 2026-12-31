@@ -187,15 +187,15 @@ without moving the open descriptor offset. The mapping must fit within
 the file and the adapter reads at most 8 MiB per file. Shared, writable,
 fixed-address and beyond-EOF file mappings are unsupported. On the test
 PI this lets the UTF-8 boot run fs-root to exit 0. SMF then invokes
-svc-dlmgmtd and reaches the maintenance login prompt after it fails.
+svc-dlmgmtd, net-ipmgmt and boot-archive.
 
 Ordinary UFS reads use the descriptor offset with an 8 KiB transfer limit.
-Only direct children of /etc/svc/volatile are writable. boot/ramfile.c
+Only /etc/svc/volatile and one level of subdirectories hold writable files. boot/ramfile.c
 supports 256 private files so SMF logs can coexist with SQLite journals
 and temporary files. Each file has an 8 MiB limit, with 16 KiB chunks allocated
 on demand from the kernel heap. Sparse regions read as zero. Unlinked
 files keep their data until the last open description closes.
-They disappear on restart. This is a flat in-memory directory with no
+They disappear on restart. This is an in-memory tree with no
 vnode or tmpfs mount. The process heap can grow by up to 12 MiB from
 the last ELF load segment. Shrinking it currently returns ENOMEM.
 
@@ -318,7 +318,7 @@ contract template. See the limited ctfs interface below.
 
 ### Inspecting a stopped boot
 
-When the reference PI reaches the maintenance login prompt, choose
+When startup stops after the repository daemon registers, choose
 **Inspect boot in Korn shell**. This local developer console runs a
 new guest process with its own terminal. It cannot log in, resume the
 restarter or continue boot. It shares the mounted /usr, volatile files
@@ -331,7 +331,8 @@ and resident svc.configd with the stopped boot. Try each command separately.
     exit
 
 Both repository queries for filesystem/root report online. The datalink
-manager reports maintenance because dlmgmtd cannot open /dev/dld.
+manager registers its own door. net-ipmgmt still fails and the guest
+has no NIC or socket backend.
 The worker retains the boot trace while the shell is open. On exit, it
 appends the shell trace and finishes the kernel thread. The original
 boot console output is in Trace. For a fast independent session, use
@@ -484,9 +485,9 @@ to opening svc_nonpersist.db without creating db_errors.
 The bootstrap implements process-owned whole-file locks with the i386
 flock64 layout. Conflicting requests return EAGAIN, including blocking
 requests. Range locks are unsupported. SQLite can create temporary files
-with O_NOFOLLOW in the flat volatile directory and append diagnostics.
+with O_NOFOLLOW in the volatile directory and append diagnostics.
 File calls collapse repeated slashes, including the double slash in
-svc.startd method log names. Nested volatile paths remain unsupported.
+svc.startd method log names.
 Writes go directly to memory. fdsync does not provide persistence.
 The browser caches up to 512 immutable archive chunks of 64 KiB for
 random I/O. The trace distinguishes unhandled calls from the execution
@@ -516,6 +517,16 @@ segment. The block reader follows indirect blocks in the outer boot UFS.
 It accepts the gzip format in this PI, up to 8192 index entries. Alternate
 files, encryption, partition labels and unmapping are unsupported.
 
+### Datalink management
+
+The early global zone implements zone_list and ZONE_ATTR_STATUS.
+dlmgmtd creates /etc/svc/volatile/dladm, sets mode and ownership and
+attaches dlmgmt_door. /dev/dld implements DLDIOC_DOORSERVER with an
+owner-checked reference to this door. Other control calls return ENOTSUP.
+There are no MAC providers. A daemon paused after its door LWP sleeps can
+release its launcher and serve requests on the saved LWP. The PI's
+svc-dlmgmtd method exits successfully. This does not establish IP connectivity.
+
 ### Service method credentials
 
 On the reference PI, svc.startd forks the filesystem root method.
@@ -533,7 +544,10 @@ Start shell opens a fresh standalone session without SMF. Each child inherits
 a private copy of the bootstrap credential and up to 64 supplementary
 groups. Door servers see the calling process's groups. The adapter
 supports setgroups, getgroups and setregid/setreuid requests that keep
-the root identity. It uses the illumos psecflags defaults and accepts
+the root identity. A root process can set effective GID and UID and set
+effective privileges within its permitted set. This updates the guest
+credential metadata for dlmgmtd and its door requests. The early file
+and device adapters lack full access checks. The worker uses the illumos psecflags defaults and accepts
 self-targeted requests only if they leave those defaults intact. Other
 identity or security policy changes return ENOTSUP. Task IDs inherit
 across fork and can be replaced within project 0. TASK_FINAL prevents
