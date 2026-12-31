@@ -382,7 +382,8 @@ aliases. Each path runs once without arguments in its own disposable worker
 process, with empty standard input and an eight-second host timeout. List
 absolute guest paths as arguments to test a subset. An exit can be usage
 help or a command error. Check the code and output before counting successes.
-A false exec flag can mean script fallback or image load failure.
+A false exec flag can mean script fallback or image load failure. Recovered
+child failures keep their syscall or CPU event in the report.
 
 Use the up and down arrows for history. Tab completes simple command names
 and unquoted paths at the cursor without submitting input. It lists ambiguous
@@ -429,8 +430,11 @@ permission bits. Named and default ACLs, extended attributes and ACL
 updates are unsupported. A volatile subdirectory cannot
 become the working directory. Small sequential pipelines can run if
 the producer finishes within a 4096-byte pipe. Background job scheduling,
-blocking pipelines and a full tty line discipline are unavailable. An unsupported call can
-end the session and show its trace.
+blocking pipelines and a full tty line discipline are unavailable. In the interactive shell, an unsupported syscall or CPU event in a foreground
+child reports the PID, event and PC, ends that child with status 125 and
+returns to its parent. Limits, failures in the main shell or a door server,
+and kernel traps can still stop the session. The console keeps a rolling
+64 KiB of output, dropping older text to keep the prompt writable.
 
 ### Console
 

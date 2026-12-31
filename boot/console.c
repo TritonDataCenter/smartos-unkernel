@@ -33,11 +33,36 @@ uintptr_t console_bytes(void) { return (uintptr_t)output; }
 __attribute__((export_name("consoleSize")))
 unsigned console_size(void) { return used; }
 
+/* Keep room for an interactive prompt even after a long listing. */
+static void
+make_room(unsigned n)
+{
+	if (n > sizeof (output) - used) {
+		unsigned keep = used / 2;
+		if (keep > sizeof (output) - n)
+			keep = sizeof (output) - n;
+		ovbcopy(output + used - keep, output, keep);
+		used = keep;
+	}
+}
+
+__attribute__((export_name("consoleNotice")))
+uintptr_t
+console_notice(unsigned n)
+{
+	if (n > 256)
+		return 0;
+	make_room(n);
+	used += n;
+	return (uintptr_t)(output + used - n);
+}
+
 int
 console_output(uint32_t addr, uint32_t n)
 {
-	if (n > sizeof (output) - used)
+	if (n >= sizeof (output))
 		return -ENOSPC;
+	make_room(n);
 	if (copyin((void *)(uintptr_t)addr, output + used, n))
 		return -EFAULT;
 	used += n;
@@ -120,8 +145,9 @@ __attribute__((export_name("feed")))
 int
 feed(unsigned n)
 {
-	if (n > sizeof (input) || head != tail || eof || n > sizeof (output) - used)
+	if (n > sizeof (input) || head != tail || eof)
 		return -1;
+	make_room(n + 256);
 	head = 0;
 	tail = n;
 	eof = !n;

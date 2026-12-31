@@ -81,6 +81,32 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
     let socketRequests = 0;
     let event, args, exitCode, limit, clocks = 0, origin = 0n, instructions = 0n;
     const park = sys?.park && WebAssembly.promising(sys.park);
+    const failures = [];
+    function exitChild(code) {
+        children.push({pid: parent.pid, code});
+        releaseMappings();
+        sys.finishChild(code);
+        runtime.vm = vm = parent.vm;
+        ({app, linker, fds, mappings} = parent);
+        vm.pair32(BigInt(parent.pid));
+        parent = parent.previous;
+    }
+    // Only unwind a foreground child of a shell. A stopped init chain or
+    // in-flight door still needs the original register and server state.
+    function failCommand() {
+        if (!parent || caller || !(readLine || runtime?.mountUsr)) return false;
+        const kind = event === 256 ? 'syscall' : 'cpu';
+        const code = event === 256 ? Number(vm.ax()) : event;
+        const pc = '0x' + vm.pc().toString(16);
+        failures.push({pid:parent.pid, kind, code, pc});
+        const text = '\nPID ' + parent.pid + ' · ' + kind + ' ' + code +
+            ' at ' + pc + ' · command stopped (125)\n';
+        const bytes = new TextEncoder().encode(text);
+        const dest = Number(sys.consoleNotice(bytes.length));
+        if (dest) new Uint8Array(sys.memory.buffer, dest, bytes.length).set(bytes);
+        exitChild(125);
+        return true;
+    }
     const dispatchLimit = 2_097_152;
     for (let step = 0; step <= dispatchLimit; step++) {
         const error = sys?.parkError?.();
@@ -227,14 +253,7 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
         }
         if (event === 256 && vm.ax() === 1n) {
             if (parent) {
-                const code = args[0] & 255;
-                children.push({pid: parent.pid, code});
-                releaseMappings();
-                sys.finishChild(code);
-                runtime.vm = vm = parent.vm;
-                ({app, linker, fds, mappings} = parent);
-                vm.pair32(BigInt(parent.pid));
-                parent = parent.previous;
+                exitChild(args[0] & 255);
                 continue;
             }
             exitCode = args[0] & 255;
@@ -265,7 +284,7 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
             const file = sys.mapFile && args[4] !== 0xffffffff;
             const base = file ? sys.mapFile(...args) : sys.reserve(...args);
             if (base < 0) {
-                if (!file) break;
+                if (!file && !readLine && !runtime?.mountUsr) break;
                 vm.result32(base);
                 continue;
             }
@@ -337,7 +356,10 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
             vm.result32(sys.socketCall(Number(vm.ax()), ...args));
         } else if (sys?.fileCall && event === 256 && [3, 4, 5, 6, 10, 12, 15, 16, 18, 28, 33, 41, 42, 54, 58, 62, 66, 67, 68, 69, 80, 81, 88, 90, 103, 104, 110, 113, 118, 120, 134, 183, 185, 200, 213, 215, 216, 217, 218, 219, 225, 255].includes(Number(vm.ax()))) {
             const call = Number(vm.ax());
-            if (call === 183 && (args[1] !== 1 || args[2] || args[3])) break;
+            if (call === 183 && (args[1] !== 1 || args[2] || args[3])) {
+                if (failCommand()) continue;
+                break;
+            }
             const at = call >= 66 && call <= 69;
             if (at && args[0] !== 0xffd19553 && vm.load8(args[1]) !== 47) {
                 vm.result32(-48); // relative lookup requires AT_FDCWD
@@ -361,7 +383,10 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
                 continue;
             }
             if ((call === 183 || (call === 3 && sys.consoleFd(args[0]))) && result === -11) {
-                if (!readLine) break;
+                if (!readLine) {
+                    if (failCommand()) continue;
+                    break;
+                }
                 const line = await readLine(consoleText(sys));
                 const bytes = new TextEncoder().encode(line == null ? '' : line + '\n');
                 if (bytes.length > 4096) throw Error('Console line too long');
@@ -400,9 +425,11 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
         } else if (sys && event === 256 && vm.ax() === 131n) {
             // memcntl(MC_ADVISE, MADV_WILLNEED) for the loader itself.
             if (args[2] !== 4 || args[3] !== 3 || args[4] || args[5] ||
-                !vm.resident(args[0], args[1])) break;
-            vm.result32(0);
-        } else {
+                !vm.resident(args[0], args[1])) {
+                if (!readLine && !runtime?.mountUsr) break;
+                vm.result32(-48);
+            } else vm.result32(0);
+        } else if (!failCommand()) {
             break;
         }
     }
@@ -413,7 +440,7 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
         runtime.vm = saved.vm;
     }
     const output = consoleText(sys);
-    return {program: argv[0], limit, doorCalls, deferred, pid: caller?.pid ?? parent?.pid ?? rootPid, children, execs, attachments, servers: [...servers.keys()], socketRequests, exitCode, output, path, paths, opens, objects, args, queries, mappings, interpreter: app.interp, entry: linker.entry, clocks, event,
+    return {program: argv[0], failures, limit, doorCalls, deferred, pid: caller?.pid ?? parent?.pid ?? rootPid, children, execs, attachments, servers: [...servers.keys()], socketRequests, exitCode, output, path, paths, opens, objects, args, queries, mappings, interpreter: app.interp, entry: linker.entry, clocks, event,
         pc: Number(vm.pc()), eax: Number(vm.ax()), fault: event === 2 ? Number(vm.fault()) : undefined,
         instructions: Number(instructions)};
 }
@@ -439,6 +466,7 @@ export function describe(result) {
         ...(result.doorCalls ? ['Completed door calls · ' + result.doorCalls] : []),
         ...(result.deferred ? ['Deferred door calls · ' + result.deferred] : []),
         ...(result.socketRequests ? ['sockconfig · ' + result.socketRequests + ' requests returned ENOTSUP'] : []),
+        ...result.failures.map(f => 'PID ' + f.pid + ' · ' + f.kind + ' ' + f.code + ' at ' + f.pc),
         ...result.children.map(child => 'PID ' + child.pid + ' exited with status ' + child.code),
         ...(result.output ? ['Console', result.output] : []),
         'Instructions retired by kwemu · ' + result.instructions,

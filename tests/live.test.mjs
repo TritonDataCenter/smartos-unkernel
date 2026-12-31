@@ -1585,3 +1585,27 @@ test('directory descriptors, narrow UFS stats, sync and wide limits', pi, async 
     assert.equal(result.exitCode, 0);
     assert.match(result.output, /ufs none none/);
 });
+
+test('a stopped foreground guest command returns status 125 and preserves the prompt', pi, async () => {
+    const lines = ['x=21', 'cd /etc', 'ipcs', 'print status=$?', 'pwd', 'print $((x*2))', 'exit 0'];
+    const runtime = guest(cpu, undefined, ['/sbin/sh', '-i', '-p'], () => lines.shift());
+    runtime.mountUsr = true;
+    const {result} = await run(runtime);
+    assert.equal(result.exitCode, 0);
+    assert.equal(result.failures[0].code, 49);
+    assert.match(result.output, /syscall 49 .*command stopped \(125\)/);
+    assert.match(result.output, /\nstatus=125\n.*\n\/etc\n.*\n42\n/);
+});
+
+test('a full transcript leaves room for the next line of input', pi, async () => {
+    const {vm} = guest(cpu);
+    vm.map(4096n, 6);
+    await run({vm, enter(sys) {
+        for (let i = 0; i < 18; i++)
+            assert.equal(sys.fileCall(4, 1, 4096, 4096), 4096);
+        assert.ok(sys.consoleSize() <= 65536);
+        assert.equal(sys.consoleNotice(257), 0n);
+        assert.equal(sys.feed(4096), 0);
+        assert.equal(sys.fileCall(3, 0, 4096, 4096), 4096);
+    }});
+});

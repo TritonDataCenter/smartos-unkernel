@@ -23,6 +23,9 @@ async function run(path) {
         if (r.exitCode !== 0) throw Error('Enumeration failed');
         return r.output.trim().split('\n');
     }
+    const stopped = r.failures[0];
+    if (stopped) return {path, status:stopped.kind, code:stopped.code, recovered:r.exitCode != null,
+        exec:r.execs.some(e => e.name === path), output:r.output.slice(0, 160)};
     const status = r.limit ?? (r.exitCode != null ? 'exit' :
         r.event === 256 ? 'syscall' : 'cpu');
     return {path, status, code:r.exitCode ?? (r.event === 256 ? r.eax : r.event),
