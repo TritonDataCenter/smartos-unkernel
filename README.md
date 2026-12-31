@@ -589,7 +589,9 @@ the root boot archive and, once mounted, the lofi device at /usr. Mount
 times use the epoch because bootstrap records no mount time. Try
 `mount` and `df -k / /usr`. Available space is zero on read-only volumes.
 pread and pread64 use independent offsets for regular boot and RAM
-files. Try file /sbin/ifconfig /usr/bin/ps to compare executable formats.
+files. pwrite and pwrite64 support volatile files, including the
+configuration written by imgadm. They leave the shared offset unchanged
+and enforce the same per-file limit. Try file /sbin/ifconfig /usr/bin/ps to compare executable formats.
 sync has no pending writes on these volumes. getrlimit64 reports the stack, descriptor and core limits.
 corectl returns ENOTSUP. Reaching the repository executable does not
 indicate a working repository or managed services.

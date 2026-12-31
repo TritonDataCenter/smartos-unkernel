@@ -689,19 +689,25 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t hig
 			return boot_ct_ioctl(files[a]->endpoint, b, c);
 		return S_ISCHR(files[a]->st.st_mode) && files[a]->st.st_rdev == 1 ?
 		    console_ioctl(b, c) : -ENOTTY;
+	case SYS_pwrite:
+	case SYS_pwrite64:
 	case SYS_pread:
 	case SYS_pread64: {
-		if (!valid(a) || files[a]->access == O_WRONLY)
+		int write = call == SYS_pwrite || call == SYS_pwrite64;
+		int wide = call == SYS_pread64 || call == SYS_pwrite64;
+		if (!valid(a) || (files[a]->access & O_ACCMODE) == (write ? O_RDONLY : O_WRONLY))
 			return -EBADF;
 		if (S_ISDIR(files[a]->st.st_mode))
 			return -EISDIR;
 		if (!S_ISREG(files[a]->st.st_mode))
 			return -ESPIPE;
-		size_t pos = call == SYS_pread64 ? ((uint64_t)high << 32) | d : d;
-		if (pos > (call == SYS_pread64 ? INT64_MAX : INT32_MAX) || c > INT32_MAX)
+		size_t pos = wide ? ((uint64_t)high << 32) | d : d;
+		if (pos > (wide ? INT64_MAX : INT32_MAX) || c > INT32_MAX)
 			return -EINVAL;
 		if (files[a]->ram)
-			return ram_io(files[a]->ram, 0, &pos, b, c);
+			return ram_io(files[a]->ram, write, &pos, b, c);
+		if (write)
+			return -EROFS;
 		return read_ufs(a, b, c, &pos);
 	}
 	case SYS_write:

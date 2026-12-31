@@ -1675,6 +1675,26 @@ test('stock guest Node initializes V8 and executes JavaScript', pi, async () => 
     assert.equal(result.exitCode, 42, result.output);
 });
 
+test('positioned writes use the full offset and never advance the descriptor', pi, async () => {
+    const {vm} = guest(cpu);
+    const page = new Uint8Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
+    await run({vm, enter({fileCall: f, seek}) {
+        page.set(new TextEncoder().encode('/etc/svc/volatile/state\0'));
+        const fd = f(225, 4096, 0x502, 0o600);
+        assert.ok(fd >= 3);
+        assert.equal(f(174, fd, 4096, 2, 1), 2);
+        assert.equal(f(223, fd, 4097, 2, 3, 0), 2);
+        assert.equal(f(223, fd, 4096, 1, 0, 1), -27);
+        assert.equal(f(174, fd, 4096, 1, -1), -22);
+        assert.equal(f(223, fd, 4096, 1, 0, -1), -22);
+        assert.equal(seek(fd, 0n, 1), 0);
+        assert.equal(f(3, fd, 5120, 5), 5);
+        assert.deepEqual([...page.slice(1024, 1029)], [0, 47, 101, 101, 116]);
+        assert.equal(f(6, fd), 0);
+        assert.equal(f(223, f(225, 4096, 0), 4096, 1, 0, 0), -9);
+    }});
+});
+
 test('positioned reads preserve shared offsets and retain the high word of pread64', pi, async () => {
     const {vm} = guest(cpu);
     const page = new Uint8Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
