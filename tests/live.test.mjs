@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {closeSync, openSync, readSync, readFileSync} from 'node:fs';
+import {complete} from '../boot/complete.mjs';
 import {start} from '../boot/start.mjs';
 import {guest} from '../exec.mjs';
 import {processCall} from '../process.mjs';
@@ -1524,4 +1525,23 @@ test('ifconfig enumerates both families and an absent interface leaves the shell
     assert.equal(result.output.match(/inet6 ::1\/128/g)?.length, 2);
     assert.match(result.output, /127\.0\.0\.1\/8/);
     assert.match(result.output, /status=1\nSunOS\n$/);
+});
+
+test('completion follows guest mounts and cwd without running any shell text', pi, async () => {
+    const {vm} = guest(cpu);
+    const bytes = new Uint8Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
+    await run({vm, enter(sys) {
+        assert.equal(complete(sys, 'ifcon').suffix, 'fig ');
+        assert.equal(complete(sys, 'cat rel').hint, 'No matches');
+        assert.equal(complete(sys, 'cd /us').suffix, 'r/');
+        assert.equal(sys.shellUsr(), 0);
+        assert.equal(complete(sys, 'cat /etc/release | gre').hint.includes('grep'), true);
+        assert.equal(complete(sys, 'ls /usr/bi').suffix, 'n/');
+        bytes.set(new TextEncoder().encode('/etc\0'));
+        assert.equal(sys.fileCall(12, 4096), 0);
+        assert.equal(complete(sys, 'cat rel').suffix, 'ease ');
+        assert.equal(complete(sys, 'cat ../etc/sock').suffix, '2path.d/');
+        assert.equal(complete(sys, 'cat $(pwd)').hint, 'No matches');
+        assert.equal(sys.consoleSize(), 0);
+    }});
 });

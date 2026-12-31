@@ -267,6 +267,49 @@ lookuppn(pathname_t *in, pathname_t *out, int follow, vnode_t **dir, vnode_t **v
 	return boot_lookup(in, out, NULL);
 }
 
+/* Called only while the line editor has the guest stopped. Keep the
+ * scratch space separate from user addresses and open descriptions. */
+static char names[65536];
+
+__attribute__((export_name("completionBuffer")))
+uintptr_t completion_buffer(void) { return (uintptr_t)names; }
+
+__attribute__((export_name("completionLookup")))
+int
+completion_lookup(int directory)
+{
+	char path[MAXPATHLEN];
+	pathname_t in = { .pn_buf = names, .pn_bufsize = MAXPATHLEN,
+	    .pn_path = names, .pn_pathlen = strnlen(names, MAXPATHLEN) };
+	if (in.pn_pathlen >= MAXPATHLEN)
+		return -ENAMETOOLONG;
+	pathname_t out = { .pn_buf = path, .pn_bufsize = sizeof (path) };
+	struct inode *ip;
+	int err = boot_lookup(&in, &out, &ip);
+	if (err)
+		return -err;
+	if (!directory)
+		return ip->i_mode;
+	if ((ip->i_mode & IFMT) != IFDIR)
+		return -ENOTDIR;
+	fileid_t file = { .fi_devp = boot_volume(path) == USR_FS ? &usr_disk : ufs_devp,
+	    .fi_inode = ip };
+	file.fi_memp = file.fi_buf;
+	struct dirinfo cursor = { .fi = &file };
+	struct direct *d;
+	unsigned used = 0;
+	while ((d = readdir(&cursor)) != NULL) {
+		if (d->d_namlen > MAXNAMLEN || d->d_reclen < DIRSIZ(d))
+			return -EIO;
+		if (used + d->d_namlen >= sizeof (names))
+			return -ENOSPC;
+		bcopy(d->d_name, names + used, d->d_namlen);
+		used += d->d_namlen;
+		names[used++] = 0;
+	}
+	return used;
+}
+
 /* Reopen by inode on each call. Refill the containing UFS block before
  * resuming at a nonzero offset, as readdir retains a block pointer. */
 int

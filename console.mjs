@@ -25,6 +25,14 @@ function run(interactive = false) {
     const inspect = $('inspect');
     inspect.hidden = true;
     const history = [];
+    const matches = $('matches');
+    let request = 0, caret;
+    function clearMatches() {
+        request++;
+        matches.textContent = '';
+    }
+    clearMatches();
+    command.oninput = () => { clearMatches(); command.setCustomValidity(''); };
     let diagnostic = false;
     let cursor = 0, current = 'boot', timer, started = false, progress;
     $('terminal').hidden = form.hidden = true;
@@ -65,7 +73,17 @@ function run(interactive = false) {
         finish('Stopped');
     }
     command.onkeydown = event => {
+        if (event.isComposing || event.ctrlKey || event.altKey || event.metaKey) return;
+        if (event.key === 'Escape') return clearMatches();
+        if (event.key === 'Tab' && !event.shiftKey) {
+            if (command.selectionStart !== command.selectionEnd) return;
+            event.preventDefault();
+            caret = command.selectionStart;
+            worker.postMessage({completion: {id: ++request, prefix: command.value.slice(0, caret)}});
+            return;
+        }
         if (!['ArrowDown','ArrowUp'].includes(event.key)) return;
+        clearMatches();
         event.preventDefault();
         cursor = Math.min(history.length, Math.max(0, cursor + (event.key === 'ArrowUp' ? -1 : 1)));
         command.value = history[cursor] ?? '';
@@ -80,6 +98,7 @@ function run(interactive = false) {
         }
         if (command.value && history.at(-1) !== command.value) history.push(command.value);
         cursor = history.length;
+        clearMatches();
         command.disabled = true;
         worker.postMessage({line: command.value});
         command.value = '';
@@ -87,6 +106,16 @@ function run(interactive = false) {
     };
     worker.onerror = event => fail(event.message || 'Could not load the startup worker.');
     worker.onmessage = ({data}) => {
+        if (data.completion) {
+            const {id, suffix, hint} = data.completion;
+            if (id !== request || command.disabled || caret !== command.selectionStart ||
+                caret !== command.selectionEnd || document.activeElement !== command) return;
+            if (suffix) command.setRangeText(suffix, caret, caret, 'end');
+            matches.textContent = hint;
+            matches.scrollTop = 0;
+            screen.scrollTop = screen.scrollHeight;
+            return;
+        }
         if (data.failed) return fail(data.text);
         if (diagnostic && data.target === 'trace' && !data.done) {
             arm();
@@ -195,7 +224,6 @@ input.onchange = () => { load(input.files[0]); input.value = ''; };
 $('pick').onclick = $('open').onclick = () => input.click();
 $('restart').onclick = () => run(file && directShell());
 $('shell').onclick = () => run(true);
-command.oninput = () => command.setCustomValidity('');
 screen.onclick = () => { if (!form.hidden && !getSelection().toString()) command.focus(); };
 window.ondragover = event => {
     event.preventDefault();

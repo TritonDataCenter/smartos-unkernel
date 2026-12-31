@@ -382,7 +382,12 @@ absolute guest paths as arguments to test a subset. An exit can be usage
 help or a command error. Check the code and output before counting successes.
 A false exec flag can mean script fallback or image load failure.
 
-Use the up and down arrows to recall previous commands in the current shell.
+Use the up and down arrows for history. Tab completes simple command names
+and unquoted paths at the cursor without submitting input. It lists ambiguous
+matches and inserts their shared prefix. Escape dismisses the list. Shift+Tab
+leaves the prompt. The worker reads the UFS directories at the guest's
+current working directory and the three default command directories. It
+does not evaluate shell expressions, aliases or changes to PATH.
 JSPI suspends the worker during a blocking console read or a poll for
 standard input. Each submitted line resumes the same guest registers,
 memory, variables and descriptors. Try the following lines separately.

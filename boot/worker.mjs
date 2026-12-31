@@ -1,4 +1,5 @@
 import {start, formatBoot, cachedDisk} from './start.mjs';
+import {complete} from './complete.mjs';
 import {guest, describe} from '../exec.mjs';
 
 const compile = name => WebAssembly.compileStreaming(fetch('../' + name + '.wasm'));
@@ -9,7 +10,7 @@ function disk(file) {
         new Uint8Array(reader.readAsArrayBuffer(file.slice(offset, offset + length))));
 }
 
-let pending;
+let pending, runtime;
 function readLine(output, events, program = '/sbin/sh') {
     pending = Promise.withResolvers();
     postMessage({target: 'boot', text: formatBoot(events, program), output, waiting: true});
@@ -27,7 +28,14 @@ async function offerDiagnostics(boot, events) {
     if (await pending.promise === true) return output => readLine(output, events, boot.program);
 }
 
-self.onmessage = async ({data: {file, shell, line, inspect, heap = 16}}) => {
+self.onmessage = async ({data: {file, shell, line, inspect, completion, heap = 16}}) => {
+    if (completion) {
+        if (pending && runtime?.kernel) {
+            const {prefix, id} = completion;
+            postMessage({completion: {id, ...complete(runtime.kernel, prefix)}});
+        }
+        return;
+    }
     if (pending) {
         pending.resolve(inspect ?? line);
         pending = undefined;
@@ -36,7 +44,7 @@ self.onmessage = async ({data: {file, shell, line, inspect, heap = 16}}) => {
     let target = 'boot';
     try {
         const module = await compile('boot');
-        const runtime = file && guest(await compile('cpu'), undefined,
+        runtime = file && guest(await compile('cpu'), undefined,
             shell ? ['/sbin/sh', '-i', '-p'] : undefined, shell ? readLine : undefined);
         if (runtime && shell) runtime.mountUsr = true;
         if (runtime && !shell) {

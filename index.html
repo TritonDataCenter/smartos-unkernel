@@ -35,6 +35,7 @@
 <section hidden id="terminal">
 <pre id="output" aria-label="Guest console" role="log"></pre>
 <form hidden><input id="command" aria-label="Shell command" autocomplete="off" spellcheck="false" autocapitalize="off"><button type="submit">Send</button></form>
+<div id="matches" role="status"></div>
 </section>
 <div id="message" role="status"></div>
 <button hidden class="primary" id="inspect"><svg><use href="#term"/></svg>Inspect boot in Korn shell</button>
@@ -109,7 +110,7 @@
 <p>Service startup is incomplete. Open Trace for the last guest operation.</p>
 <h3>In the shell</h3><pre>cat /etc/release
 uname -a
-ls /etc</pre><p>Use ↑ and ↓ for command history. Type <code>exit</code> to end the session.</p>
+ls /etc</pre><p>Use Tab to complete a command or path, Shift+Tab to leave the prompt, and ↑ or ↓ for history. Type <code>exit</code> to end the session.</p>
 <p>Wallpaper by Paul Jarvis on Unsplash.</p></section>
 </article></div>
 <footer><span>Machine changes apply on restart.</span><button id="reboot">Reboot</button><button class="primary" id="done">Done</button></footer>

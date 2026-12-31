@@ -39,6 +39,7 @@ pre, #message, #steps { white-space:pre-wrap; overflow-wrap:anywhere; margin:0 }
 #terminal { margin-top:10px; white-space:normal }
 #terminal pre { display:inline }
 #terminal form { display:inline }
+#matches { white-space:pre-wrap; overflow-wrap:anywhere; color:var(--muted); max-height:7.5em; overflow:auto }
 #command { font:inherit; background:none; outline:0; border:none; padding:0; min-width:1ch; width:65%; color:inherit; caret-color:currentColor }
 form button { display:none }
 footer { padding:3px 8px; gap:4px; border-top:1px solid var(--line); font-size:13px; min-width:0 }
