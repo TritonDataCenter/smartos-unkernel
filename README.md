@@ -166,7 +166,9 @@ provide demand paging or general-purpose mmapobj.
 
 Ordinary UFS reads use the descriptor offset with an 8 KiB transfer limit.
 Only direct children of /etc/svc/volatile are writable. boot/ramfile.c
-provides eight private 64 KiB files for creation, replacement and unlink.
+supports 16 private files of up to 8 MiB each, with 64 KiB chunks allocated
+on demand from the kernel heap. Sparse regions read as zero. Unlinked
+files keep their data until the last open description closes.
 They disappear on restart. This is a flat in-memory directory with no
 vnode or tmpfs mount. The process heap can grow by up to 4 MiB from
 the last ELF load segment. Shrinking it currently returns ENOMEM.
@@ -406,3 +408,10 @@ Writes go directly to memory. fdsync does not provide persistence.
 The browser caches up to 512 immutable archive chunks of 64 KiB for
 random I/O. The trace distinguishes unhandled calls from the execution
 limits of 262144 dispatches and two billion instructions between inputs.
+
+The gethrvtime fast trap returns per-LWP elapsed nanoseconds inside kwemu.
+It excludes kernel work and parked intervals but can include time the host
+deschedules the worker. After creating the nonpersistent database, the
+guest copies the read-only repository into the volatile checkpoint file.
+The PI test compares the whole checkpoint with a separate UFS reader.
+The next call creates the repository door, which needs cross-process IPC.

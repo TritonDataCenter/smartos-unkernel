@@ -1,11 +1,18 @@
 /* Small, flat volatile directory. An open handle survives rename/unlink.
  * Contents belong to one boot instance and never reach the source UFS. */
 #include <sys/param.h>
+#include <sys/sysmacros.h>
 #include <sys/systm.h>
 #include <sys/user.h>
 #include <sys/fcntl.h>
 #include <sys/errno.h>
+#include <sys/vmem.h>
+#include <vm/seg_kmem.h>
 #include "ramfile.h"
+
+#define CHUNK_SIZE (64 * 1024)
+#define FILE_LIMIT (8 * 1024 * 1024)
+#define NODE_COUNT 16
 
 __attribute__((import_module("user"), import_name("load8")))
 extern int load8(uint32_t);
@@ -15,8 +22,27 @@ static struct ramfile {
 	unsigned refs;
 	mode_t mode;
 	size_t size;
-	uint8_t bytes[65536];
-} nodes[8];
+	uint8_t *chunk[FILE_LIMIT / CHUNK_SIZE];
+} nodes[NODE_COUNT];
+
+static void
+discard(ramfile_t *f)
+{
+	for (unsigned i = 0; i < FILE_LIMIT / CHUNK_SIZE; i++)
+		if (f->chunk[i]) {
+			vmem_free(heap_arena, f->chunk[i], CHUNK_SIZE);
+			f->chunk[i] = NULL;
+		}
+	f->size = 0;
+}
+
+static void
+remove_name(ramfile_t *f)
+{
+	f->name[0] = 0;
+	if (!f->refs)
+		discard(f);
+}
 
 int
 ram_path(const char *path)
@@ -36,7 +62,7 @@ ram_path(const char *path)
 static ramfile_t *
 find_node(const char *path)
 {
-	for (ramfile_t *f = nodes; f < nodes + 8; f++)
+	for (ramfile_t *f = nodes; f < nodes + NODE_COUNT; f++)
 		if (!strcmp(f->name, path))
 			return f;
 	return NULL;
@@ -53,10 +79,10 @@ ram_open(const char *name, int flags, int mode, ramfile_t **handle)
 	if (!f) {
 		if (!(flags & O_CREAT))
 			return ENOENT;
-		for (f = nodes; f < nodes + 8; f++)
+		for (f = nodes; f < nodes + NODE_COUNT; f++)
 			if (!f->refs && !f->name[0])
 				break;
-		if (f == nodes + 8)
+		if (f == nodes + NODE_COUNT)
 			return ENOSPC;
 		f->mode = S_IFREG | (mode & 0777 & ~PTOU(curproc)->u_cmask);
 		bcopy(name, f->name, strlen(name) + 1);
@@ -65,7 +91,7 @@ ram_open(const char *name, int flags, int mode, ramfile_t **handle)
 		return EEXIST;
 	}
 	if (flags & O_TRUNC)
-		f->size = 0;
+		discard(f);
 	f->refs++;
 	*handle = f;
 	return 0;
@@ -74,7 +100,8 @@ ram_open(const char *name, int flags, int mode, ramfile_t **handle)
 void
 ram_close(ramfile_t *f)
 {
-	f->refs--;
+	if (--f->refs == 0 && !f->name[0])
+		discard(f);
 }
 
 int
@@ -87,11 +114,13 @@ ram_remove(const char *path, const char *dest)
 		return ENOENT;
 	if (dest) {
 		ramfile_t *old = find_node(dest);
+		if (old == f)
+			return 0;
 		if (old)
-			old->name[0] = 0;
+			remove_name(old);
 		bcopy(dest, f->name, strlen(dest) + 1);
 	} else {
-		f->name[0] = 0;
+		remove_name(f);
 	}
 	return 0;
 }
@@ -99,29 +128,47 @@ ram_remove(const char *path, const char *dest)
 int
 ram_io(ramfile_t *f, int writing, size_t *off, uint32_t ptr, size_t len)
 {
-	if (writing) {
-		if (*off > sizeof (f->bytes) || len > sizeof (f->bytes) - *off)
-			return -EFBIG;
-		if (*off > f->size)
-			bzero(f->bytes + f->size, *off - f->size);
-		for (size_t i = 0; i < len; i++) {
-			int byte = (uint64_t)ptr + i <= UINT32_MAX ? load8(ptr + i) : -1;
-			if (byte < 0)
-				return i ? (int)i : -EFAULT;
-			f->bytes[(*off)++] = byte;
-			if (f->size < *off)
-				f->size = *off;
+	static const uint8_t zero[CHUNK_SIZE];
+	if (!len || (!writing && *off >= f->size))
+		return 0;
+	if (writing && (*off >= FILE_LIMIT || len > FILE_LIMIT - *off))
+		return -EFBIG;
+	if (!writing && len > f->size - *off)
+		len = f->size - *off;
+	if ((uint64_t)ptr + len > (1ULL << 32))
+		return -EFAULT;
+	size_t done = 0;
+	while (done < len) {
+		unsigned idx = *off / CHUNK_SIZE, within = *off % CHUNK_SIZE;
+		size_t n = MIN(len - done, CHUNK_SIZE - within);
+		uint8_t *chunk = f->chunk[idx];
+		if (writing) {
+			if (!chunk) {
+				chunk = vmem_alloc(heap_arena, CHUNK_SIZE, VM_NOSLEEP);
+				if (!chunk)
+					return done ? (int)done : -ENOSPC;
+				bzero(chunk, CHUNK_SIZE);
+				f->chunk[idx] = chunk;
+			}
+			for (size_t i = 0; i < n; i++) {
+				int byte = load8(ptr + done);
+				if (byte < 0)
+					return done ? (int)done : -EFAULT;
+				chunk[within + i] = byte;
+				done++;
+				(*off)++;
+				if (*off > f->size)
+					f->size = *off;
+			}
+		} else {
+			const uint8_t *src = chunk ? chunk : zero;
+			if (copyout(src + within, (void *)(uintptr_t)(ptr + done), n))
+				return done ? (int)done : -EFAULT;
+			done += n;
+			*off += n;
 		}
-	} else {
-		if (*off >= f->size)
-			return 0;
-		if (len > f->size - *off)
-			len = f->size - *off;
-		if (copyout(f->bytes + *off, (void *)(uintptr_t)ptr, len))
-			return -EFAULT;
-		*off += len;
 	}
-	return len;
+	return done;
 }
 
 int

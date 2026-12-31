@@ -91,13 +91,37 @@ test('initial user stack limit and stack registration share the guest address sp
     }});
 });
 
-test('stock init enters main, queries its zone and opens the state file', pi, async () => {
+test('stock init launches configd and checkpoints the archive repository byte for byte', pi, async () => {
     const calls = [], times = [], lwps = [];
-    const {result, events} = await run(guest(cpu, (_, call, args) => {
+    const runtime = guest(cpu, (_, call, args) => {
         if (call === 159 || call === 162) lwps.push([call, ...args.slice(0, 2)]);
         if (call === 13) times.push(args[3]);
         if (call === 227) calls.push(args.slice(0, 3));
-    }));
+    });
+    const {openArchive} = await import('../archive.mjs');
+    const {openAsBlob} = await import('node:fs');
+    const read = await openArchive(await openAsBlob(process.env.PI));
+    const expected = await read('/etc/svc/repository.db');
+    const enter = runtime.enter;
+    runtime.enter = async (sys, files, events) => {
+        const result = await enter(sys, files, events);
+        const {vm} = runtime;
+        const ptr = Number(vm.map(4096n, 6));
+        assert.ok(ptr);
+        const page = new Uint8Array(vm.memory.buffer, ptr, 4096);
+        page.set(new TextEncoder().encode('/etc/svc/volatile/checkpoint_repository.db\0'));
+        const fd = sys.fileCall(5, 4096, 0);
+        assert.ok(fd >= 0, 'checkpoint file is present');
+        for (let off = 0; off < expected.length; off += page.length) {
+            const chunk = expected.subarray(off, off + page.length);
+            assert.equal(sys.fileCall(3, fd, 4096, page.length), chunk.length);
+            assert.deepEqual(page.subarray(0, chunk.length), chunk);
+        }
+        assert.equal(sys.fileCall(3, fd, 4096, 1), 0);
+        sys.fileCall(6, fd);
+        return result;
+    };
+    const {result, events} = await run(runtime);
     assert.deepEqual(result.paths.slice(0, 2), [
         {path: '/lib/ld.so.1', result: 12}, {path: '/sbin/init', result: 10}
     ]);
@@ -181,7 +205,13 @@ test('volatile handles survive replacement, respect limits and stay off UFS', pi
         assert.equal(file(5, 4096, 0), -2);
         assert.equal(file(3, fd, 4608, 20), 10);
         assert.equal(new TextDecoder().decode(bytes.slice(512, 522)), '/sbin/init');
-        assert.equal(sys.seek(fd, 65537n, 0), 65537);
+        assert.equal(sys.seek(fd, 65535n, 0), 65535);
+        assert.equal(file(4, fd, 4480, 10), 10);
+        assert.equal(sys.seek(fd, 65534n, 0), 65534);
+        assert.equal(file(3, fd, 4608, 11), 11);
+        assert.equal(bytes[512], 0);
+        assert.equal(new TextDecoder().decode(bytes.slice(513, 523)), '/sbin/init');
+        assert.equal(sys.seek(fd, 8388608n, 0), 8388608);
         assert.equal(file(4, fd, 4480, 1), -27);
         const elf = file(5, 4480, 0);
         assert.equal(file(3, elf, 4608, 4), 4);
@@ -459,7 +489,9 @@ test('suspended LWPs resume with independent masks and park until woken', pi, as
         assert.equal(data.getUint32(1024, true), 2);
         assert.equal(sys.switchLwp(0), 0);
         assert.equal(sys.continueLwp(2, 0), 0);
+        assert.equal(sys.userTime(19n), 19n);
         assert.equal(sys.park(0), 2);
+        assert.equal(sys.userTime(7n), 7n);
         assert.equal(sys.identity(164), 2n);
         assert.equal(sys.lwpMask(3, 0, 0, 0, 0), 2n);
         assert.equal(sys.switchLwp(0), 0);
@@ -468,6 +500,7 @@ test('suspended LWPs resume with independent masks and park until woken', pi, as
         assert.equal(sys.switchLwp(0), 0);
         assert.equal(sys.continueLwp(1, 0), 0);
         assert.equal(sys.switchLwp(0), 1);
+        assert.equal(sys.userTime(0n), 19n);
         assert.equal(sys.lwpMask(3, 0, 0, 0, 0), 0n);
         assert.equal(sys.unpark(1, 0), 0);
         assert.equal(sys.park(0), 0);

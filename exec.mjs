@@ -50,7 +50,9 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
     const dispatchLimit = 262144;
     for (let step = 0; step <= dispatchLimit; step++) {
         const before = vm.count();
+        const start = sys?.userTime && sys.monotonic();
         event = vm.run(1_000_000);
+        if (sys?.userTime) sys.userTime(sys.monotonic() - start);
         instructions += vm.count() - before;
         args = event === 256 ? Array.from({length: 6}, (_, i) => Number(vm.arg32(i))) : [];
         if (step === dispatchLimit || instructions - origin >= 2_000_000_000n) {
@@ -119,8 +121,9 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
             exitCode = args[0] & 255;
             break;
         }
-        if (event === 257 && vm.ax() === 3n && sys?.monotonic) {
-            const now = sys.monotonic();
+        if (event === 257 && sys?.monotonic &&
+            (vm.ax() === 3n || (vm.ax() === 4n && sys.userTime))) {
+            const now = vm.ax() === 3n ? sys.monotonic() : sys.userTime(0n);
             vm.realtime(Number(now & 0xffffffffn), Number(now >> 32n));
             clocks++;
         } else if (event === 257 && vm.ax() === 5n) {

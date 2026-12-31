@@ -5,6 +5,7 @@
 #include <sys/callo.h>
 #include <sys/cpuvar.h>
 #include <sys/disp.h>
+#include <sys/msacct.h>
 
 __attribute__((import_module("host"), import_name("now")))
 extern hrtime_t monotonic_ns(void);
@@ -16,6 +17,18 @@ int hz = BOOT_HZ;
 int nsec_per_tick = NANOSEC / BOOT_HZ;
 __attribute__((export_name("monotonic")))
 hrtime_t gethrtime(void) { return monotonic_ns(); }
+/* Charge the interval spent in kwemu to this LWP. Time in kernel calls,
+ * console input and other LWPs is outside the measured interval. */
+__attribute__((export_name("userTime")))
+hrtime_t
+user_time(hrtime_t elapsed)
+{
+	hrtime_t *ns = &curthread->t_lwp->lwp_mstate.ms_acct[LMS_USER];
+	if (elapsed > 0 && elapsed <= INT64_MAX - *ns)
+		*ns += elapsed;
+	return *ns;
+}
+
 hrtime_t gethrtime_unscaled(void) { return gethrtime(); }
 void scalehrtime(hrtime_t *t) {}
 clock_t ddi_get_lbolt(void) { return NSEC_TO_TICK(gethrtime()); }
