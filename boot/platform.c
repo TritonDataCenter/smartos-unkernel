@@ -44,8 +44,10 @@ startup(void)
 		__builtin_trap();
 	report(1, CPU->cpu_id, t0.t_tid);
 	report(2, lgrp_root->lgrp_id, lgrp_root->lgrp_cpucnt);
-	if (!boot_heap(heap_mib))
+	if (!boot_heap(heap_mib)) {
+		report(15, heap_mib, 0);
 		__builtin_trap();
+	}
 	report(3, physmem, vmem_size(heap_arena, VMEM_FREE));
 	kmem_init();
 	__builtin_trap();

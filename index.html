@@ -81,8 +81,9 @@
 <article>
 <section id="machine"><h2>Machine</h2><p>SmartOS runs on one virtual CPU in a browser worker.</p>
 <label for="heap">Kernel heap <output id="size"></output></label>
-<input id="heap" type="range" min="0" max="3" value="0" aria-label="Kernel heap">
-<div class="marks"><span>16</span><span>32</span><span>64</span><span>128 MiB</span></div>
+<input id="heap" type="range" min="0" max="9" value="3" aria-label="Kernel heap">
+<div class="marks"><span>16 MiB</span><span>128 MiB</span><span>1 GiB</span><span>8 GiB</span></div>
+<p>128 MiB by default. Larger heaps require browser support. Each i386 process has a separate 288 MiB memory limit.</p>
 <h3>Startup</h3>
 <label><input type="radio" name="mode" value="init" checked> Run init</label>
 <label><input type="radio" name="mode" value="shell"> Open Korn shell directly</label>

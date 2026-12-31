@@ -40,7 +40,10 @@ plus interrupt levels and checks every queue and bitmap entry. At the
 tested revision there are 66 caches before thread_init and 110 priorities.
 STREAMS and the rest of kmem_init have not run. The cooperative dispatch
 test runs at this checkpoint inside startup.
-Each instance has a fresh heap (16 MiB by default). Discard the instance
+Each instance has a fresh heap (128 MiB by default). Machine settings
+offer powers of two from 16 MiB through 8 GiB. The browser must be
+able to reserve the selected memory64 range. This setting sizes the
+kernel heap only. The separate 288 MiB i386 process limit is unchanged. Discard the instance
 after the host receives the intentional stop. A trap is a test failure.
 
 The build in boot.mk uses link-time optimization. The declaration of

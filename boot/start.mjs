@@ -7,9 +7,9 @@ const realtime = {
 
 // A completed early boot deliberately exits inside startup. Propagate traps
 // and unexpected returns separately so they cannot look like success.
-export async function start(module, mib = 16, read, {clock = realtime, guest} = {}) {
-    if (!Number.isInteger(mib) || mib < 4 || mib > 128)
-        throw new RangeError('Choose 4 to 128 MiB of heap');
+export async function start(module, mib = 128, read, {clock = realtime, guest} = {}) {
+    if (!Number.isInteger(mib) || mib < 4 || mib > 8192)
+        throw new RangeError('Choose 4 to 8192 MiB of heap');
     const threads = stacks();
     const origin = clock.now();
     const halt = Symbol('early boot halt');
@@ -38,7 +38,11 @@ export async function start(module, mib = 16, read, {clock = realtime, guest} = 
             if (!read || read(offset >>> 0, dst) !== size)
                 throw Error('Short read from boot archive');
         },
-        report(stage, a, b) {
+        report(stage, first, second) {
+            // Heap byte counts and addresses may exceed the i32 range.
+            const a = Number(first), b = Number(second);
+            if (stage === 15)
+                throw Error('Could not reserve ' + a + ' MiB for the kernel. Choose a smaller heap in Settings.');
             // Copy before boot_ufs releases the resident buffer.
             if (stage === 12) {
                 guest.image = new Uint8Array(kernel.memory.buffer, a, b).slice();

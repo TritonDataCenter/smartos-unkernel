@@ -12,7 +12,7 @@ try {
         (offset, dst) => readSync(fd, dst, 0, dst.length, offset);
     const cpu = read && new WebAssembly.Module(readFileSync('build/cpu.wasm'));
     const runtime = cpu && guest(cpu, undefined, argv.length ? argv : undefined);
-    const {events, result} = await start(module, 16, read, {guest: runtime});
+    const {events, result} = await start(module, undefined, read, {guest: runtime});
     if (argv.length && result.exitCode != null) {
         process.stdout.write(result.output);
         process.exitCode = result.exitCode;

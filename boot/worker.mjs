@@ -28,7 +28,7 @@ async function offerDiagnostics(boot, events) {
     if (await pending.promise === true) return output => readLine(output, events, boot.program);
 }
 
-self.onmessage = async ({data: {file, shell, line, inspect, completion, heap = 16}}) => {
+self.onmessage = async ({data: {file, shell, line, inspect, completion, heap}}) => {
     if (completion) {
         if (pending && runtime?.kernel) {
             const {prefix, id} = completion;

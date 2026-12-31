@@ -12,7 +12,7 @@ pgcnt_t physmem;
 int
 boot_heap(unsigned mib)
 {
-	if (heap_arena || mib < 4 || mib > 128)
+	if (heap_arena || mib < 4 || mib > 8192)
 		return 0;
 	size_t bytes = (size_t)mib << 20;
 	size_t base = __builtin_wasm_memory_grow(0, bytes >> 16);

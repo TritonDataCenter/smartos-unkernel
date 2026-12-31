@@ -29,6 +29,12 @@ test('fresh instances run main and initialize independent kernel heaps', async (
     }
 });
 
+test('heap defaults to 128 MiB and reports full byte counts through 8 GiB', async () => {
+    assert.deepEqual((await start(module)).events[2], [3, 32768, 134217728]);
+    for (const mib of [256, 512, 1024, 2048, 4096, 8192])
+        assert.deepEqual((await start(module, mib)).events[2], [3, mib * 256, mib * 1048576]);
+});
+
 test('each instance resumes the same two kthreads, then drains the queue', async () => {
     const runs = await Promise.all([start(module, 4), start(module, 16)]);
     for (const {events} of runs) {
@@ -75,7 +81,7 @@ test('returning immediately on the outgoing stack fails the resume checks', () =
 });
 
 test('a bad heap request cannot report a successful halt', async () => {
-    for (const size of [0, 3, 129, 4.5]) await assert.rejects(start(module, size), RangeError);
+    for (const size of [0, 3, 8193, 4.5]) await assert.rejects(start(module, size), RangeError);
     const {exports: kernel} = new WebAssembly.Instance(module, {user: noUser, host: {
         ...rawClock,
         park() { assert.fail('unexpected context switch'); },

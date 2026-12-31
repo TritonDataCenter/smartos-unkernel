@@ -9,7 +9,7 @@ export const directShell = () => modes('mode') === 'shell';
 export const verbose = () => $('verbose').checked;
 
 function apply() {
-    const size = heapSize() + ' MiB';
+    const size = heapSize() < 1024 ? heapSize() + ' MiB' : heapSize() / 1024 + ' GiB';
     $('size').value = size;
     $('heap').setAttribute('aria-valuetext', size);
     $('pixels').value = $('font').value + ' px';
