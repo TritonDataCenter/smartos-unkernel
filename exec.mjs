@@ -48,8 +48,11 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
     const opens = [], children = [], execs = [], attachments = [];
     let socketRequests = 0;
     let event, args, exitCode, limit, clocks = 0, origin = 0n, instructions = 0n;
+    const park = sys?.park && WebAssembly.promising(sys.park);
     const dispatchLimit = 262144;
     for (let step = 0; step <= dispatchLimit; step++) {
+        const error = sys?.parkError?.();
+        if (error) vm.result32(error);
         const before = vm.count();
         const start = sys?.userTime && sys.monotonic();
         event = vm.run(1_000_000);
@@ -152,6 +155,12 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
             const rc = sys.attachDoor(...args);
             if (!rc) attachments.push({pid: parent?.pid ?? 1, path: readPath(vm, args[1])});
             vm.result32(rc);
+        } else if (park && event === 256 && vm.ax() === 77n && !args[0]) {
+            const from = Number(sys.identity(164));
+            const to = await park(args[2], args[1]);
+            if (to === -11) break;
+            vm.result32(Math.min(0, to));
+            if (to > 0) vm.switchLwp(from, to);
         } else if (sys?.identity && event === 256 && processCall(vm, sys, args, TOP, STACK)) {
             continue;
         } else if (parent && event === 256 && vm.ax() === 201n &&

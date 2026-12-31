@@ -51,13 +51,7 @@ export function processCall(vm, sys, args, top, size) {
                 vm.result32(sys.unpark(b, a === 3));
                 break;
             }
-            if (a || b) return false;
-            const from = Number(sys.identity(164));
-            const to = sys.park(c);
-            if (to < 0) return false;
-            vm.result32(0);
-            if (to) vm.switchLwp(from, to);
-            break;
+            return false;
         }
         case 159: {
             const id = sys.createLwp(a, b, c);

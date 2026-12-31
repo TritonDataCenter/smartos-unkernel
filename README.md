@@ -444,3 +444,10 @@ descriptors share the queue. GET supports immediate delivery and zero
 timeout polls. Empty blocking reads stop the trace. FD associations and
 other event sources remain unavailable. Consuming a pending park permit
 also yields to a runnable peer so libc retry loops cannot starve it.
+
+Timed LWP park uses the guest's relative i386 timespec and a monotonic
+deadline. A peer can unpark the caller early. The scheduler copies out
+the residual time and reports ETIME once on expiry. If no peer is ready,
+the worker yields through JSPI until the first park deadline. Scheduling
+is cooperative. The reference svc.startd opens the attached repository
+door from scf_handle_bind after starting the wait thread.

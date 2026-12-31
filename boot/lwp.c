@@ -1,6 +1,7 @@
 /* Cooperative i386 LWPs. A process shares one running worker and VM.
  * Save the worker fields that belong to its current user thread. */
 #include <sys/param.h>
+#include <sys/sysmacros.h>
 #include <sys/systm.h>
 #include <sys/cpuvar.h>
 #include <sys/errno.h>
@@ -17,6 +18,9 @@ struct context {
 	k_sigset_t mask;
 	caddr32_t stack;
 	uint8_t unpark;
+	hrtime_t deadline;
+	uint32_t timeout;
+	int error;
 	enum state state;
 	unsigned flags;
 	greg32_t regs[_NGREG32];
@@ -135,6 +139,49 @@ continue_lwp(unsigned id, int detach)
 	return 0;
 }
 
+static int
+finish_timeout(struct context *c, hrtime_t now)
+{
+	if (!c->timeout)
+		return 0;
+	hrtime_t left = MAX(0, c->deadline - now);
+	timespec32_t ts = { left / NANOSEC, left % NANOSEC };
+	uint32_t addr = c->timeout;
+	c->timeout = 0;
+	if (copyout(&ts, (void *)(uintptr_t)addr, sizeof (ts)))
+		return -EFAULT;
+	return left ? 0 : -ETIME;
+}
+
+/* Return the earliest pending deadline and make expired waiters runnable. */
+static hrtime_t
+expire_waiters(struct context *slots)
+{
+	hrtime_t now = gethrtime(), first = INT64_MAX;
+	for (struct context *c = slots; c < slots + NLWP_BOOT; c++) {
+		if (c->state != PARKED || !c->timeout)
+			continue;
+		if (c->deadline > now) {
+			first = MIN(first, c->deadline);
+			continue;
+		}
+		c->error = finish_timeout(c, now);
+		c->state = READY;
+		curproc->p_lwprcnt++;
+	}
+	return first;
+}
+
+__attribute__((export_name("parkError")))
+int
+park_error(void)
+{
+	struct context *c = &groups[boot_slot].slots[curthread->t_tid - 1];
+	int error = c->error;
+	c->error = 0;
+	return error;
+}
+
 /* Switch at explicit scheduling points. A zero result means there is
  * no other runnable LWP. Keep the current context intact in that case. */
 __attribute__((export_name("switchLwp")))
@@ -142,6 +189,7 @@ int
 switch_lwp(int park)
 {
 	struct context *slots = groups[boot_slot].slots;
+	(void) expire_waiters(slots);
 	unsigned from = curthread->t_tid - 1, to = from;
 	do {
 		to = (to + 1) % NLWP_BOOT;
@@ -170,7 +218,7 @@ switch_lwp(int park)
 	return to + 1;
 }
 
-/* syslwp_park's untimed operations. A wake before park is consumed once. */
+/* syslwp_park's permit operations. A wake before park is consumed once. */
 __attribute__((export_name("unpark")))
 int
 unpark(unsigned id, int cancel)
@@ -182,29 +230,59 @@ unpark(unsigned id, int cancel)
 		return -ESRCH;
 	if (id == curthread->t_tid)
 		curthread->t_unpark = !cancel;
-	else if (!cancel && c->state == PARKED_STOPPED)
-		c->state = SUSPENDED;
-	else if (!cancel && c->state == PARKED) {
-		c->state = READY;
-		curproc->p_lwprcnt++;
+	else if (!cancel && (c->state == PARKED_STOPPED || c->state == PARKED)) {
+		c->error = finish_timeout(c, gethrtime());
+		if (c->state == PARKED_STOPPED)
+			c->state = SUSPENDED;
+		else {
+			c->state = READY;
+			curproc->p_lwprcnt++;
+		}
 	} else {
 		c->unpark = !cancel;
 	}
 	return 0;
 }
 
+__attribute__((import_module("host"), import_name("idle")))
+extern void idle_ns(hrtime_t);
+
 __attribute__((export_name("park")))
 int
-boot_park(unsigned wake)
+boot_park(unsigned wake, uint32_t addr)
 {
 	if (wake)
 		(void) unpark(wake, 0);
+	struct context *slots = groups[boot_slot].slots;
+	struct context *self = slots + curthread->t_tid - 1;
+	if (addr) {
+		timespec32_t ts;
+		if (copyin((void *)(uintptr_t)addr, &ts, sizeof (ts)))
+			return -EFAULT;
+		if (ts.tv_sec < 0 || (unsigned)ts.tv_nsec >= NANOSEC)
+			return -EINVAL;
+		self->deadline = gethrtime() + (hrtime_t)ts.tv_sec * NANOSEC + ts.tv_nsec;
+		self->timeout = addr;
+	}
 	if (curthread->t_unpark) {
 		curthread->t_unpark = 0;
-		/* The permit prevents sleeping. Still let another runnable
-		 * LWP make progress when libc repeatedly self-unparks. */
-		return switch_lwp(0);
+		/* A permit wins over a simultaneous timeout. */
+		int error = finish_timeout(self, gethrtime());
+		return error == -EFAULT ? error : switch_lwp(0);
 	}
-	int next = switch_lwp(1);
-	return next ? next : -EAGAIN;
+	for (;;) {
+		hrtime_t first = expire_waiters(slots);
+		if (addr && self->deadline <= gethrtime())
+			return finish_timeout(self, gethrtime());
+		int next = switch_lwp(1);
+		if (next)
+			return next;
+		if (addr)
+			first = MIN(first, self->deadline);
+		if (first == INT64_MAX)
+			return -EAGAIN;
+		hrtime_t left = first - gethrtime();
+		if (left > 0)
+			idle_ns(left);
+	}
 }

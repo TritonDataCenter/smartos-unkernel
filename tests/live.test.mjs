@@ -148,6 +148,7 @@ test('stock init launches configd and checkpoints the archive repository byte fo
     assert.ok(!result.opens.some(o => o.path === '/etc/svc/volatile/db_errors'));
     assert.deepEqual(result.attachments[0], {pid: 7, path: '/etc/svc/volatile/repository_door'});
     assert.doesNotMatch(result.output, /Backend copy failed|unable to create checkpoint/);
+    assert.ok(result.opens.some(o => o.path === '/etc/svc/volatile/repository_door' && o.result >= 0));
     assert.ok(result.servers.includes(7));
     assert.equal(ports[0], 0x100);
     assert.ok(result.children.some(child => child.pid === 6 && child.code === 0));
@@ -767,5 +768,38 @@ test('event ports keep user events across fork and release them on final close',
         assert.equal(port(5, fd, 4096), -9);
         assert.equal(port(0x100), fd);
         assert.equal(port(5, fd, 4096), -11);
+    }});
+});
+
+test('timed park copies residual time, expires once, and idles with no runnable peer', pi, async () => {
+    const {vm} = guest(cpu);
+    const data = new DataView(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
+    await run({vm, async enter(sys) {
+        const park = WebAssembly.promising(sys.park);
+        assert.equal(await park(0, 8192), -14);
+        data.setInt32(1024, -1, true);
+        assert.equal(await park(0, 5120), -22);
+        data.setInt32(1024, 0, true);
+        data.setInt32(1028, 1000000, true);
+        const start = sys.monotonic();
+        assert.equal(await park(0, 5120), -62);
+        assert.ok(sys.monotonic() - start >= 1000000n);
+        assert.equal(data.getBigUint64(1024, true), 0n);
+        assert.equal(sys.context32(0, 4096, 0xdfff0000, 0xe0000000), 0);
+        data.setUint32(36, 56 * 8 + 3, true);
+        assert.equal(sys.createLwp(4096, 0, 0), 2);
+        data.setInt32(1024, 60, true);
+        assert.equal(await park(0, 5120), 2);
+        assert.equal(sys.unpark(1, 0), 0);
+        assert.ok(data.getInt32(1024, true) > 0);
+        assert.equal(sys.switchLwp(0), 1);
+        assert.equal(sys.parkError(), 0);
+        data.setInt32(1024, 0, true);
+        data.setInt32(1028, 20000000, true);
+        assert.equal(await park(0, 5120), 2);
+        assert.equal(await park(0, 0), 1);
+        assert.equal(sys.parkError(), -62);
+        assert.equal(sys.parkError(), 0);
+        assert.equal(data.getBigUint64(1024, true), 0n);
     }});
 });
