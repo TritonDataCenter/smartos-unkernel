@@ -21,6 +21,7 @@ export async function start(module, mib = 16, read, {clock = realtime, guest} = 
     const vm = guest?.vm;
     const user = {
         load8: vm?.load8 ?? (() => -1),
+        reg32: vm?.reg32 ?? (() => 0),
         store: vm?.store ?? (() => -1),
         segment(addr, length, ptr, size, prot) {
             guest.segment(addr >>> 0, length,

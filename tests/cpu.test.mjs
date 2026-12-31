@@ -34,3 +34,19 @@ test('reject bad mappings and enforce execute permission', () => {
     assert.equal(vm.run(10), 2);
     assert.equal(vm.fault(), 4096n);
 });
+
+test('i386 GS accesses the thread descriptor and exposes the illumos selector', () => {
+    const vm = cpu();
+    const code = Number(vm.map(0x1000n, 5));
+    new Uint8Array(vm.memory.buffer, code, 8).set([0x65, 0xa1, 0, 0, 0, 0, 0xcd, 0x91]);
+    vm.map(0x2000n, 6);
+    vm.store(0x2120, 42);
+    assert.equal(vm.start(0x1000n, 0x2ff0n, 32), 1);
+    assert.equal(vm.private32(2, 0x2120), -48);
+    assert.equal(vm.private32(1, 0x2120), 0x1c3);
+    assert.equal(vm.run(100), 256);
+    assert.equal(vm.reg32(0), 0x1c3);
+    assert.equal(vm.reg32(11), 42);
+    assert.equal(vm.reg32(14), 0x1008);
+    assert.equal(vm.reg32(17), 0x2ff0);
+});

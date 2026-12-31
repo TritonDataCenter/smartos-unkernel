@@ -28,13 +28,25 @@ __attribute__((export_name("reserve")))
 int
 reserve(uint32_t hint, uint32_t len, int prot, int flags, int fd, int off)
 {
-	if (!anon || hint || !len || fd != -1 || off ||
+	flags &= ~_MAP_NEW;
+	size_t align = 4096;
+	if (flags & MAP_ALIGN) {
+		flags &= ~MAP_ALIGN;
+		if (hint != 0) {
+			if (hint < 4096 || (hint & (hint - 1)))
+				return -EINVAL;
+			align = hint;
+		}
+	} else if (hint) {
+		return -EINVAL;
+	}
+	if (!anon || !len || fd != -1 || off ||
 	    flags != (MAP_PRIVATE | MAP_ANON) ||
 	    (prot & ~7) || !(prot & PROT_READ))
 		return -EINVAL;
 	if (len > ANON_SIZE)
 		return -ENOMEM;
-	void *base = vmem_alloc(anon, len, VM_NOSLEEP);
+	void *base = vmem_xalloc(anon, len, align, 0, 0, NULL, NULL, VM_NOSLEEP);
 	return base ? (int)(uintptr_t)base : -ENOMEM;
 }
 

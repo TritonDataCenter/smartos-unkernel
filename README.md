@@ -238,3 +238,13 @@ intel/asm/mmu.h because it emits privileged x86 CR4 operations. The wasm
 platform needs to describe its linear memory and page tables directly.
 The x86 ABI definitions used in this cross-compile are provisional.
 The early startup target has no VFS root mount or user processes yet.
+
+### Initial i386 thread
+
+The interpreter's PT_SUNWDTRACE supplies the initial %gs base. The CPU
+adapter installs a kwemu TLS descriptor and exposes the illumos selector.
+libc can allocate aligned private pages with MAP_ALIGN, read the fixed
+64 KiB stack limit, query its initial context and register a stack pointer.
+This covers general registers, stack and an empty initial signal mask.
+Restoring contexts, saving floating-point state and creating LWPs remain
+outside this early worker.

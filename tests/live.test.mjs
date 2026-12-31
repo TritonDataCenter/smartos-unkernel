@@ -82,3 +82,21 @@ test('PI stat64, read-only opens and mmapobj result records', pi, async () => {
     };
     await run(runtime);
 });
+
+test('initial user stack limit and stack registration share the guest address space', pi, async () => {
+    const {vm} = guest(cpu);
+    const data = new DataView(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
+    await run({vm, enter(sys) {
+        assert.equal(sys.stackLimit(4096, 65536), 0);
+        assert.equal(data.getUint32(0, true), 65536);
+        assert.equal(data.getUint32(4, true), 65536);
+        const context = (cmd, addr) => sys.context32(cmd, addr, 0xdfff0000, 0xe0000000);
+        assert.equal(context(0, 4096), 0);
+        assert.equal(data.getUint32(24, true), 0xdfff0000);
+        assert.equal(data.getUint32(28, true), 65536);
+        assert.equal(context(3, 8191), -14);
+        assert.equal(context(3, 4120), 0);
+        assert.equal(context(2, 4096), 0);
+        assert.equal(data.getUint32(0, true), 4120);
+    }});
+});

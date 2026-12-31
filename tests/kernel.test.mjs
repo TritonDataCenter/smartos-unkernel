@@ -67,3 +67,14 @@ test('resident check covers each page, wrap and missing pages', () => {
     vm.map(8192n, 6);
     assert.equal(vm.resident(4096, 4097), 1);
 });
+
+test('MAP_ALIGN selects an aligned anonymous range and rejects invalid sizes', () => {
+    const vm = new WebAssembly.Instance(cpu).exports;
+    const sys = new WebAssembly.Instance(kernel, {user: {store: vm.store}}).exports;
+    const alloc = align => sys.reserve(align, 4096, 7, 0x80000302, -1, 0);
+    assert.equal(sys.initArenas(), 1);
+    assert.equal(alloc(0), 0x40000000);
+    assert.equal(alloc(1024), -22);
+    assert.equal(alloc(12288), -22);
+    assert.equal(alloc(65536), 0x40010000);
+});

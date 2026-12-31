@@ -3,6 +3,7 @@ import {openArchive} from './archive.mjs';
 const PAGE = 4096;
 const BASE = 0xd0000000;
 const TOP = 0xe0000000;
+const STACK = 16 * PAGE;
 
 function page(vm, va, flags) {
     const ptr = vm.map(BigInt(va), flags);
@@ -24,6 +25,11 @@ export function load(vm, bytes, base) {
         const p = u32(28) + 32 * i;
         const type = u32(p), offset = u32(p + 4), va = base + u32(p + 8);
         const size = u32(p + 16), length = u32(p + 20), flags = u32(p + 24) & 7;
+        if (type === 0x6ffffffc) { // PT_SUNWDTRACE, see illumos dtrace_safe_phdr
+            if (length < 64 || flags !== 7 || va + length > TOP)
+                throw Error('Invalid PT_SUNWDTRACE');
+            image.thread = va;
+        }
         if (type === 6) image.phdr = va;
         if (type === 3) {
             if (!size || bytes[offset + size - 1] !== 0) throw Error('Invalid PT_INTERP');
@@ -48,7 +54,7 @@ export function load(vm, bytes, base) {
 
 // Initial stack consumed by usr/src/cmd/sgs/rtld/i386/boot.S.
 function stack(vm, app, linker) {
-    for (let i = 16; i > 1; i--) page(vm, TOP - i * PAGE, 6);
+    for (let i = STACK / PAGE; i > 1; i--) page(vm, TOP - i * PAGE, 6);
     const last = page(vm, TOP - PAGE, 6);
     const path = TOP - 64, platform = TOP - 32, random = TOP - 16;
     last.set(new TextEncoder().encode('/sbin/init\0'), path % PAGE);
@@ -105,6 +111,8 @@ function execute(vm, sys, executable, interpreter, trace) {
     const linker = load(vm, interpreter, BASE);
     if (!linker.data || !vm.start(BigInt(linker.entry), BigInt(stack(vm, app, linker)), 32))
         throw Error('Cannot initialize i386');
+    if (linker.thread && vm.private32(1, linker.thread) < 0)
+        throw Error('Cannot initialize i386 thread pointer');
     if (sys && !sys.initArenas()) throw Error('vmem_init failed');
     const queries = [], mappings = [], paths = [], objects = [];
     const fds = new Map();
@@ -133,6 +141,12 @@ function execute(vm, sys, executable, interpreter, trace) {
                 page(vm, base + off, flags);
             mappings.push({base, length, prot});
             vm.result32(base);
+        } else if (sys?.context32 && event === 256 && vm.ax() === 100n && [0, 2, 3].includes(args[0])) {
+            vm.result32(sys.context32(args[0], args[1], TOP - STACK, TOP));
+        } else if (sys?.stackLimit && event === 256 && vm.ax() === 129n && args[0] === 3) {
+            vm.result32(sys.stackLimit(args[1], STACK));
+        } else if (sys?.config && event === 256 && vm.ax() === 166n && args[0] === 0) {
+            vm.result32(vm.private32(args[1], args[2]));
         } else if (sys?.mapObject && event === 256 && vm.ax() === 127n) {
             const result = sys.mapObject(...args);
             if (!result) objects.push(fds.get(args[0]));

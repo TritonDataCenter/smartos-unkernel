@@ -182,3 +182,44 @@ resident(uint32_t va, uint32_t len)
 			return 0;
 	return 1;
 }
+
+/* kwemu reserves descriptors 12..14 for TLS. Install the i386 descriptor
+ * there, then present illumos's selector number to user-mode code. */
+EXPORT(private32) int
+private32(unsigned which, uint32_t base)
+{
+	if (!regs.is_compat || which > 1)
+		return -48;
+	regs.tls_base[which] = base;
+	regs.tls_limit[which] = 0xfffff;
+	regs.tls_flags[which] = 0x80000011; /* present, 32-bit, pages, read/write */
+	if (kw_x64_load_segment(&regs, 4 + which, ((12 + which) << 3) | 3))
+		return -48;
+	uint16_t sel = ((55 + which) << 3) | 3;
+	if (which)
+		regs.gs = sel;
+	else
+		regs.fs = sel;
+	return sel;
+}
+
+/* Snapshot GPRs in the order of illumos intel/sys/regset.h. */
+EXPORT(reg32) uint32_t
+reg32(unsigned i)
+{
+	static const uint8_t gpr[] = {7, 6, 5, 4, 3, 2, 1, 0};
+	if (i >= 4 && i < 12)
+		return regs.gpr[gpr[i - 4]];
+	switch (i) {
+	case 0: return regs.gs;
+	case 1: return regs.fs;
+	case 2: return regs.es;
+	case 3: return regs.ds;
+	case 14: return regs.rip;
+	case 15: return regs.cs;
+	case 16: return regs.rflags;
+	case 17: return regs.gpr[4];
+	case 18: return regs.ss;
+	default: return 0;
+	}
+}
