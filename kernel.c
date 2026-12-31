@@ -9,6 +9,10 @@ struct utsname utsname = {
 };
 char architecture_32[] = "i386";
 char platform[] = "i86pc";
+char *uts_nodename(void) { return utsname.nodename; }
+char *isa_list = "i386";
+char hw_provider[] = "unkernel";
+char architecture[] = "wasm64";
 static uint_t error_code;
 
 uint_t
@@ -47,20 +51,30 @@ query(int cmd, uint32_t dest, int32_t count)
 	/* This port runs only i386 userland. No 64-bit exec ABI yet. */
 	if (cmd == SI_ARCHITECTURE_32 || cmd == SI_ARCHITECTURE_NATIVE)
 		cmd = SI_ARCHITECTURE;
-	if (cmd != SI_MACHINE && cmd != SI_PLATFORM && cmd != SI_ARCHITECTURE)
-		return -EINVAL;
 	char *buf = (char *)(uintptr_t)dest;
-	long result = cmd == SI_MACHINE ?
-	    systeminfo(SI_MACHINE, buf, count) :
-	    cmd == SI_PLATFORM ? systeminfo(SI_PLATFORM, buf, count) :
-	    systeminfo(SI_ARCHITECTURE, buf, count);
+	long result;
+	switch (cmd) {
+#define QUERY(which) case which: result = systeminfo(which, buf, count); break
+	QUERY(SI_SYSNAME);
+	QUERY(SI_HOSTNAME);
+	QUERY(SI_RELEASE);
+	QUERY(SI_VERSION);
+	QUERY(SI_MACHINE);
+	QUERY(SI_PLATFORM);
+	QUERY(SI_HW_PROVIDER);
+	QUERY(SI_ARCHITECTURE);
+	QUERY(SI_ARCHITECTURE_K);
+	QUERY(SI_ISALIST);
+	QUERY(SI_ADDRESS_WIDTH);
+#undef QUERY
+	default: return -EINVAL;
+	}
 	return error_code ? -(int)error_code : (int)result;
 }
 
 #ifdef SMARTOS_BOOT
 int syscall_errno(void) { return error_code; }
 #include <syscall/uname.c>
-char *uts_nodename(void) { return utsname.nodename; }
 
 __attribute__((export_name("uname32")))
 int

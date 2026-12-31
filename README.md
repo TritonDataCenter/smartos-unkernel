@@ -251,8 +251,10 @@ the first target for the control plane.
 
 kernel.c builds a small standalone wasm64 module from the unchanged
 illumos common/syscall/systeminfo.c implementation. It uses the x86 LP64
-kernel headers for data definitions and restricts calls to SI_MACHINE, SI_ARCHITECTURE and
-SI_PLATFORM. Inlining constant commands lets dead code elimination remove
+kernel headers for data definitions. Read-only system, host, ISA and
+platform queries use the guest identity. The kernel architecture is wasm64
+and the supported executable ISA is i386. Missing hardware and domain
+properties return EINVAL to the command. Inlining constant commands lets dead code elimination remove
 references to services that are unavailable during bring-up. The test
 supplies i86pc as the platform and machine name, implements copyout via
 the CPU's user mappings and converts errno to the i386 carry convention.

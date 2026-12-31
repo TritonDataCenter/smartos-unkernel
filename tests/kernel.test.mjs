@@ -27,6 +27,11 @@ test('illumos platform queries respect count, errno and page permissions', () =>
         assert.equal(query(cmd, 4096, 5), 5);
         assert.equal(Buffer.from(buf.subarray(0, 5)).toString(), 'i386\0');
     }
+    for (const [cmd, value] of [[1,'SunOS'], [2,'unkernel'], [3,'5.11'], [4,'wasm64'],
+        [8,'unkernel'], [514,'i386'], [518,'wasm64'], [520,'64']]) {
+        assert.equal(query(cmd, 4096, 40), value.length + 1);
+        assert.equal(Buffer.from(buf.subarray(0, value.length + 1)).toString(), value + '\0');
+    }
     assert.equal(query(517, 4096, 5), -22);
 });
 

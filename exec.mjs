@@ -250,7 +250,6 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
             vm.realtime(Math.floor(ms / 1000), (ms % 1000) * 1_000_000);
             clocks++;
         } else if (sys && event === 256 && vm.ax() === 139n) {
-            if (args.slice(0, 3).includes(-1) || ![5, 6, 513, 516, 517, 519].includes(args[0])) break;
             const result = sys.query(...args.slice(0, 3));
             queries.push({cmd: args[0], result});
             vm.result32(result);

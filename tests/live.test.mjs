@@ -1550,3 +1550,12 @@ test('completion follows guest mounts and cwd without running any shell text', p
         assert.equal(sys.consoleSize(), 0);
     }});
 });
+
+test('mounted hostname, isalist and Bash use the kernel identity', pi, async () => {
+    const runtime = guest(cpu, undefined, ['/sbin/sh', '-c',
+        'hostname && isalist && bash -c "echo hello"']);
+    runtime.mountUsr = true;
+    const {result} = await run(runtime);
+    assert.equal(result.exitCode, 0);
+    assert.equal(result.output, 'unkernel\ni386\nhello\n');
+});
