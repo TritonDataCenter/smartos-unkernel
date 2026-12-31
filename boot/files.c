@@ -18,6 +18,8 @@
 #include "ramfile.h"
 #include "lofi.h"
 #include "datalink.h"
+#include <sys/socket.h>
+#include "loopback.h"
 #include "volume.h"
 #include "host.h"
 #include "contracts.h"
@@ -42,6 +44,7 @@ static struct description {
 	struct pipe_end *pipe;
 	struct boot_door *door;
 	struct event_queue *port;
+	struct local_udp *udp;
 	size_t offset;
 	int access, refs, append;
 	struct stat64_32 st;
@@ -74,6 +77,8 @@ close_file(unsigned fd)
 			close_port(f->port);
 		if (f->pipe)
 			pipe_close(f->pipe);
+		if (f->udp)
+			udp_close(f->udp);
 	}
 	files[fd] = NULL;
 	fdflags[fd] = 0;
@@ -162,6 +167,42 @@ new_special_fd(void)
 		return -ENFILE;
 	f->refs = 1;
 	files[fd] = f;
+	return fd;
+}
+
+__attribute__((export_name("socketCall")))
+int
+socket_call(int op, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t e, uint32_t g)
+{
+	if (op == SYS_so_socketpair)
+		return -ENOTSUP;
+	if (op != SYS_so_socket) {
+		if (!valid(a))
+			return -EBADF;
+		return files[a]->udp ? udp_call(files[a]->udp, op, b, c, d, e, g) : -ENOTSOCK;
+	}
+	if (a != AF_INET && a != AF_INET6)
+		return -EAFNOSUPPORT;
+	if ((b & SOCK_TYPE_MASK) != SOCK_DGRAM || (c && c != 17) || d)
+		return -EPROTONOSUPPORT;
+	if (b & ~(SOCK_TYPE_MASK | SOCK_NONBLOCK | SOCK_NDELAY | SOCK_CLOEXEC | SOCK_CLOFORK))
+		return -EINVAL;
+	int fd = new_special_fd();
+	if (fd < 0)
+		return fd;
+	struct description *f = files[fd];
+	f->udp = udp_open(a);
+	if (!f->udp) {
+		close_file(fd);
+		return -ENOBUFS;
+	}
+	f->st.st_mode = S_IFSOCK | 0600;
+	f->st.st_dev = 9;
+	f->st.st_nlink = 1;
+	f->access = O_RDWR | (b & SOCK_NONBLOCK ? O_NONBLOCK : 0) |
+	    (b & SOCK_NDELAY ? O_NDELAY : 0);
+	fdflags[fd] = (b & SOCK_CLOEXEC ? FD_CLOEXEC : 0) |
+	    (b & SOCK_CLOFORK ? FD_CLOFORK : 0);
 	return fd;
 }
 
@@ -502,8 +543,6 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d)
 			return -ENOTDIR;
 		return boot_entries(files[a]->st.st_ino, &files[a]->offset, b, c,
 		    call == SYS_getdents64, files[a]->st.st_dev);
-	case SYS_recv:
-		return valid(a) ? -ENOTSOCK : -EBADF;
 	case SYS_ioctl:
 		if (!valid(a))
 			return -EBADF;
@@ -511,6 +550,8 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d)
 			return lofi_ioctl32(b, c);
 		if (S_ISCHR(files[a]->st.st_mode) && files[a]->st.st_rdev == DLD_CONTROL)
 			return datalink_ioctl(b, c);
+		if (files[a]->udp)
+			return udp_call(files[a]->udp, call, b, c, 0, 0, 0);
 		if (files[a]->endpoint)
 			return boot_ct_ioctl(files[a]->endpoint, b, c);
 		return S_ISCHR(files[a]->st.st_mode) && files[a]->st.st_rdev == 1 ?
@@ -520,6 +561,8 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d)
 		if (!valid(a) || files[a]->port || (call == SYS_write && files[a]->access == O_RDONLY) ||
 		    (call == SYS_read && files[a]->access == O_WRONLY))
 			return -EBADF;
+		if (files[a]->udp)
+			return udp_call(files[a]->udp, call, b, c, 0, 0, 0);
 		if (files[a]->pipe)
 			return pipe_io(files[a]->pipe, call == SYS_write, b, c);
 		if (files[a]->endpoint || files[a]->door)

@@ -95,7 +95,7 @@
 <h3>Session</h3><p>There is no persistent data disk. You can save the kernel and execution logs locally.</p>
 <button id="save">Save logs…</button></section>
 <section id="net" hidden><h2>Network</h2><p>The SmartOS guest is offline.</p>
-<h3>Wisp relay</h3><p>A Wisp server can forward connections from a browser. This port still needs a guest network driver and socket support. No relay is connected.</p></section>
+<h3>Wisp relay</h3><p>A Wisp server can forward connections from a browser. Only guest-local UDP on lo0 is available. No relay or external interface is connected.</p></section>
 <section id="display" hidden><h2>Display</h2>
 <label for="font">Terminal font size <output id="pixels"></output></label>
 <input type="range" id="font" min="12" max="22" step="1" value="14">

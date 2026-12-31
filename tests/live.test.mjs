@@ -1482,3 +1482,46 @@ test('standalone shell mounts /usr for real guest text utilities', pi, async () 
     assert.match(result.output, /^\/sbin:\/usr\/bin:\/usr\/sbin\n.*SmartOS .*\n84\n$/);
     assert.ok(result.execs.some(e => e.name === '/usr/bin/grep'));
 });
+
+test('UDP loopback is private to a guest with independent IPv4 and IPv6 ports', pi, async () => {
+    const {vm} = guest(cpu);
+    const bytes = new Uint8Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
+    await run({vm, enter({socketCall: sock, fileCall: file}) {
+        for (const af of [2, 26]) {
+            const a = sock(230, af, 1, 0), b = sock(230, af, 1, 17);
+            assert.ok(a >= 3 && b > a);
+            bytes.fill(0);
+            bytes.set([af, 0, 42, 2]);
+            bytes.set(af === 2 ? [127, 0, 0, 1] : [0], 4);
+            const last = af === 2 ? 7 : 23;
+            bytes[last] = 1;
+            assert.equal(sock(232, a, 4096, 32), 0);
+            assert.equal(sock(232, b, 4096, 32), -125);
+            bytes[last] = 2;
+            assert.equal(sock(242, b, 4200, 3, 0, 4096, 32), -128);
+            bytes[last] = 1;
+            assert.equal(sock(235, b, 4096, 32), 0);
+            bytes.set([7, 8, 9], 104);
+            assert.equal(file(4, b, 4200, 3), 3);
+            assert.equal(sock(240, b, 4200, 3, 0), -11);
+            assert.equal(sock(237, a, 4300, 1, 2), 1);
+            assert.equal(file(3, a, 4300, 3), 3);
+            assert.deepEqual([...bytes.slice(204, 207)], [7, 8, 9]);
+            assert.equal(sock(237, a, 4300, 3), -11);
+            assert.equal(file(6, b), 0);
+            assert.equal(sock(237, b, 4300, 3), -9);
+        }
+    }});
+});
+
+test('ifconfig enumerates both families and an absent interface leaves the shell usable', pi, async () => {
+    const shell = guest(cpu, undefined, ['/sbin/sh', '-c',
+        'ifconfig && ifconfig -a && ipadm show-addr; ifconfig bogus; print status=$?; uname -s']);
+    shell.mountUsr = true;
+    const {result} = await run(shell);
+    assert.equal(result.exitCode, 0);
+    assert.equal(result.output.match(/inet 127\.0\.0\.1 netmask ff000000/g)?.length, 2);
+    assert.equal(result.output.match(/inet6 ::1\/128/g)?.length, 2);
+    assert.match(result.output, /127\.0\.0\.1\/8/);
+    assert.match(result.output, /status=1\nSunOS\n$/);
+});

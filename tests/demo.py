@@ -25,7 +25,7 @@ with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server, sync_playwright()
             (!document.querySelector('#choose').hidden && !document.querySelector('#demo').disabled)""", timeout=240000)
         assert page.locator('#command').is_visible(), page.locator('#download').inner_text()
         output = page.locator('#output')
-        for line, check in [('ls -l', 'bin -> usr/bin'), ('uname -a', 'SunOS unkernel'),
+        for line, check in [('ifconfig', 'inet6 ::1/128'), ('ls -l', 'bin -> usr/bin'), ('uname -a', 'SunOS unkernel'),
                             ('grep SmartOS /etc/release', '20261207T202507Z'),
                             ('print $((6*7))', '42'), ('cd /etc', None), ('pwd', '\n/etc\n'),
                             ('ls sock2path.d', 'driver%2Fnetwork%2Fbpf')]:
