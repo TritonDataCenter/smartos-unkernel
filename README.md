@@ -152,17 +152,24 @@ bootstrap root credential and a global zone record. The common illumos
 getpid, getuid, getgid, gtime and umask use that state. It has no PID
 hash registration, fork, exit processing or working service manager.
 On PI 20260831T080059Z, init enters main, checks its zone's init PID
-and tries to create /etc/svc/volatile/init.state. These calls can be
+creates /etc/svc/volatile/init.state and reads /etc/ioctl.syscon. These calls can be
 traced with the guest callback in exec.mjs.
 
 The worker answers page-size and tick-frequency requests with the common
-sysconfig code. boot/files.c supplies up to 29 read-only file descriptors
+sysconfig code. boot/files.c supplies up to 29 file descriptors
 and i386 stat64 metadata. boot/object.c maps ordinary i386 ET_DYN library
 segments from the same archive, returning mmapobj_result32 records. The
 loader adapter uses a reserved address range starting at 0x60000000,
 resident kwemu pages and a maximum of 16 segments per object. It rejects
 padding requests, writes and unsupported layouts. This path does not
-provide demand paging, writable files, or general-purpose mmapobj.
+provide demand paging or general-purpose mmapobj.
+
+Ordinary UFS reads use the descriptor offset with an 8 KiB transfer limit.
+Only direct children of /etc/svc/volatile are writable. boot/ramfile.c
+provides eight private 64 KiB files for creation, replacement and unlink.
+They disappear on restart. This is a flat in-memory directory with no
+vnode or tmpfs mount. The process heap can grow by up to 4 MiB from
+the last ELF load segment. Shrinking it currently returns ENOMEM.
 
 The command-line `make probe` still uses the independent JS UFS reader.
 

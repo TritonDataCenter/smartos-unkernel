@@ -40,6 +40,7 @@ export function load(vm, bytes, base) {
         if (size > length || size + offset > bytes.length || va + length > TOP ||
             va % PAGE !== offset % PAGE)
             throw Error('Invalid PT_LOAD');
+        image.end = Math.max(image.end ?? 0, va + length);
         if (flags & 2) image.data ??= va;
         if ((flags & 1) && image.entry >= va && image.entry < va + size)
             executable = true;
@@ -142,13 +143,21 @@ function execute(vm, sys, executable, interpreter, trace) {
                 page(vm, base + off, flags);
             mappings.push({base, length, prot});
             vm.result32(base);
+        } else if (sys?.brk32 && event === 256 && vm.ax() === 17n) {
+            vm.result32(sys.brk32(app.end, args[0]));
         } else if (sys?.identity && event === 256 && processCall(vm, sys, args, TOP, STACK)) {
             continue;
         } else if (sys?.mapObject && event === 256 && vm.ax() === 127n) {
             const result = sys.mapObject(...args);
             if (!result) objects.push(fds.get(args[0]));
             vm.result32(result);
-        } else if (sys?.fileCall && event === 256 && [5, 6, 215, 217, 225].includes(Number(vm.ax()))) {
+        } else if (sys?.seek && event === 256 && (vm.ax() === 19n || vm.ax() === 175n)) {
+            const wide = vm.ax() === 175n;
+            const offset = wide ? BigInt(args[2] | 0) << 32n | BigInt(args[1]) : BigInt(args[1] | 0);
+            const pos = sys.seek(args[0], offset, args[wide ? 3 : 2]);
+            if (wide && pos >= 0) vm.pair32(BigInt(pos));
+            else vm.result32(pos);
+        } else if (sys?.fileCall && event === 256 && [3, 4, 5, 6, 10, 54, 134, 215, 217, 225].includes(Number(vm.ax()))) {
             const result = sys.fileCall(Number(vm.ax()), ...args.slice(0, 3));
             if (vm.ax() === 5n || vm.ax() === 225n) {
                 const path = readPath(vm, args[0]);

@@ -109,7 +109,7 @@ test('stock init enters main, queries its zone and opens the state file', pi, as
     }));
     assert.equal(times[0], 0x80596ff); // main after time@plt
     assert.ok(calls.some(([op, id, attr]) => op === 2 && id === 0 && attr === 7));
-    assert.ok(result.opens.some(o => o.path === '/etc/svc/volatile/init.state'));
+    assert.ok(result.opens.some(o => o.path === '/etc/svc/volatile/init.state' && o.result >= 3));
 });
 
 test('the worker exposes one process with its own mask and global zone', pi, async () => {
@@ -133,4 +133,59 @@ test('the worker exposes one process with its own mask and global zone', pi, asy
         assert.equal(page[0], 3);
         assert.equal(vm.fpstart(8192, 0, 0), -14);
     }});
+});
+
+test('volatile handles survive replacement, respect limits and stay off UFS', pi, async () => {
+    const {vm} = guest(cpu);
+    const bytes = new Uint8Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
+    const put = (offset, path) => bytes.set(new TextEncoder().encode(path + '\0'), offset);
+    put(0, '/etc/svc/volatile/init.state');
+    put(128, '/etc/svc/volatile/init-next.state');
+    put(256, '/etc/svc/volatile/../escape');
+    put(384, '/sbin/init');
+    await run({vm, enter(sys) {
+        const file = sys.fileCall;
+        const old = file(5, 4096, 0x502, 0o600);
+        assert.equal(old, 3);
+        assert.equal(file(5, 4096, 0x502, 0o600), -17);
+        assert.equal(file(5, 4352, 0x502, 0o600), -30);
+        const next = file(5, 4224, 0x301, 0o600);
+        assert.equal(file(4, next, 4480, 10), 10);
+        assert.equal(file(3, next, 4608, 10), -9);
+        assert.equal(file(6, next), 0);
+        assert.equal(file(134, 4224, 4096), 0);
+        assert.equal(file(3, old, 4608, 10), 0);
+        assert.equal(file(5, 4224, 0), -2);
+        const fd = file(5, 4096, 2);
+        assert.equal(file(10, 4096), 0);
+        assert.equal(file(5, 4096, 0), -2);
+        assert.equal(file(3, fd, 4608, 20), 10);
+        assert.equal(new TextDecoder().decode(bytes.slice(512, 522)), '/sbin/init');
+        assert.equal(sys.seek(fd, 65537n, 0), 65537);
+        assert.equal(file(4, fd, 4480, 1), -27);
+        const elf = file(5, 4480, 0);
+        assert.equal(file(3, elf, 4608, 4), 4);
+        assert.deepEqual([...bytes.slice(512, 516)], [127, 69, 76, 70]);
+        assert.equal(sys.seek(elf, -3n, 1), 1);
+        assert.equal(file(3, elf, 4608, 1), 1);
+        assert.equal(bytes[512], 69);
+        assert.equal(sys.seek(elf, -3n, 1), -22);
+    }});
+});
+
+test('brk grows from the ELF tail, without replacing its final page', pi, async () => {
+    const runtime = guest(cpu);
+    const {vm} = runtime;
+    vm.map(4096n, 6);
+    vm.store(4500, 42);
+    runtime.enter = sys => {
+        assert.equal(sys.brk32(4512, 0), 4512);
+        assert.equal(sys.brk32(4512, 9000), 0);
+        assert.equal(sys.brk32(4512, 0), 9000);
+        assert.equal(vm.load8(4500), 42);
+        assert.equal(vm.load8(8192), 0);
+        assert.equal(sys.brk32(4512, 4096), -12);
+        assert.equal(sys.brk32(4512, 0x40000001), -12);
+    };
+    await run(runtime);
 });

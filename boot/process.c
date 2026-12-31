@@ -112,3 +112,31 @@ process_info(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t 
 		return -ENOSYS;
 	}
 }
+
+__attribute__((import_module("user"), import_name("segment")))
+extern void segment(uint32_t, uint32_t, const void *, uint32_t, uint32_t);
+
+/* Growth only. Preserve any existing data on the last partial ELF page. */
+__attribute__((export_name("brk32")))
+int
+brk32(uint32_t base, uint32_t requested)
+{
+	proc_t *p = curproc;
+	if (p != &child || !base || base >= 0x40000000)
+		return -EINVAL;
+	if (!p->p_brkbase)
+		p->p_brkbase = (caddr_t)(uintptr_t)base;
+	if ((uintptr_t)p->p_brkbase != base)
+		return -EINVAL;
+	uint32_t old = base + p->p_brksize;
+	if (!requested)
+		return old;
+	if (requested < old || requested >= 0x40000000 ||
+	    requested - base > 4 * 1024 * 1024)
+		return -ENOMEM;
+	uint32_t from = (old + 4095) & ~4095;
+	if (requested > from)
+		segment(from, requested - from, NULL, 0, 3);
+	p->p_brksize = requested - base;
+	return 0;
+}
