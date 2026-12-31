@@ -16,6 +16,8 @@ __attribute__((always_inline)) void lgrp_init(lgrp_init_stages_t);
 __attribute__((always_inline)) void lgrp_config(lgrp_config_flag_t, uintptr_t, uintptr_t);
 #include <os/lgrp.c>
 #include <os/main.c>
+#include "host.h"
+unsigned use_archive;
 
 static cpu_t boot_cpu;
 cpu_t *cpu[NCPU] = { &boot_cpu };
@@ -31,11 +33,12 @@ cpu_t *curcpup(void) { return cpu[0]; }
 
 __attribute__((export_name("boot")))
 void
-boot(unsigned mib)
+boot(unsigned mib, unsigned archive)
 {
 	extern unsigned heap_mib;
 	cpu_t *cp = CPU;
 	heap_mib = mib;
+	use_archive = archive;
 	if (cp->cpu_self != NULL)
 		__builtin_trap();
 	cp->cpu_self = cp;

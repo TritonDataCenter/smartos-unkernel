@@ -19,7 +19,8 @@ source. There is no npm dependency tree.
 
 Run `make boot` for a fresh single-CPU kernel instance. This requires
 awk and rpcgen in addition to the tools above. The standalone boot
-target needs the illumos sources only. It does not load the PI.
+target needs the illumos sources only. Leave PI unset to run without
+a disk. Set PI to the unpacked boot_archive to test boot_ufs as well.
 
 The boot entry establishes CPU 0, process 0, LWP 1 and thread 0. It
 uses the common cpu_list_init, lgrp_init stages 1 and 2, and main from
@@ -42,9 +43,21 @@ after the host receives the intentional stop. A trap is a test failure.
 The build in boot.mk uses link-time optimization. The declaration of
 startup as noreturn drops the unreachable remainder of main, and inlining
 the two lgroup stages drops the unused NUMA and later boot paths.
-There are no unresolved kernel imports in this module. Only the host
-reporter and halt callback are imported. The full object link described
+There are no unresolved kernel imports in this module. The only host
+callbacks are reporting, halt and a synchronous read-only block device. The full object link described
 below covers a much larger set of code. It is still incomplete.
+
+### Early UFS reads
+
+With PI set, the dispatcher check is followed by a call to the real
+bufs_ops in illumos usr/src/common/fs/ufsops.c. The adapter in boot/ufs.c
+provides diskread, kernel heap storage for boot metadata and temporary
+vmem buffers for the files. It checks two uncompressed i386 ELFs, copies
+them to the host and unmounts boot_ufs. Use a trusted local PI only.
+The boot reader assumes valid filesystem metadata. It is a standalone
+reader, separate from the kernel VFS and its pathname lookup. The two
+files are limited to 1 MiB each. No process has been started by main.
+The PI test compares every byte to the independent JS archive reader.
 
 ## Independent user-mode test
 

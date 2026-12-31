@@ -37,5 +37,7 @@ stop_before_streams(void)
 			__builtin_trap();
 	}
 	report(5, dp->disp_npri, dp->disp_nrunnable);
+	if (use_archive)
+		read_archive();
 	host_stop();
 }

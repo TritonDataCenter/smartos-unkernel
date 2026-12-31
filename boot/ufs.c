@@ -1,0 +1,74 @@
+/* Read ordinary, uncompressed files with illumos boot_ufs. There is
+ * one active read per descriptor, including uncached indirect blocks. */
+#include <sys/param.h>
+#include <sys/vnode.h>
+#include <sys/filep.h>
+#include <sys/bootvfs.h>
+#include <sys/kmem.h>
+#include <sys/kobj.h>
+#include <sys/elf.h>
+#include <sys/vmem.h>
+#include <vm/seg_kmem.h>
+#include "host.h"
+
+extern struct boot_fs_ops bufs_ops;
+int bootrd_debug;
+
+__attribute__((import_module("host"), import_name("read")))
+extern void read_blocks(unsigned, void *, unsigned);
+
+int
+diskread(fileid_t *fp)
+{
+	if (fp->fi_blocknum < 0 || fp->fi_blocknum > UINT32_MAX / DEV_BSIZE ||
+	    !fp->fi_count || fp->fi_count > sizeof (fp->fi_buf))
+		__builtin_trap();
+	if (!fp->fi_memp)
+		fp->fi_memp = fp->fi_buf;
+	read_blocks(fp->fi_blocknum * DEV_BSIZE, fp->fi_memp, fp->fi_count);
+	return 0;
+}
+
+void *bkmem_alloc(size_t n) { return kmem_zalloc(n, KM_SLEEP); }
+void bkmem_free(void *p, size_t n) { kmem_free(p, n); }
+void kobj_printf(char *fmt, ...) { __builtin_trap(); }
+int cf_check_compressed(fileid_t *fp) { return 0; }
+void cf_close(fileid_t *fp) {}
+void cf_seek(fileid_t *fp, off_t off, int whence) { __builtin_trap(); }
+int cf_read(fileid_t *fp, caddr_t buf, size_t n) { __builtin_trap(); }
+
+static void
+read_elf(char *path, unsigned stage)
+{
+	int fd = bufs_ops.fsw_open(path, 0);
+	struct bootstat st;
+	if (fd < 0 || bufs_ops.fsw_fstat(fd, &st) || st.st_mode != S_IFREG ||
+	    st.st_size < sizeof (Elf32_Ehdr) || st.st_size > 1024 * 1024)
+		__builtin_trap();
+
+	/* File buffers use resident pages directly. Oversized slab requests
+	 * can enter the firmware redzone allocator during early boot. */
+	Elf32_Ehdr *elf = vmem_alloc(heap_arena, st.st_size, VM_NOSLEEP);
+	if (!elf || bufs_ops.fsw_read(fd, (char *)elf, st.st_size) != st.st_size ||
+	    bufs_ops.fsw_close(fd))
+		__builtin_trap();
+	unsigned char *id = elf->e_ident;
+	if (id[EI_MAG0] != ELFMAG0 || id[EI_MAG1] != ELFMAG1 ||
+	    id[EI_MAG2] != ELFMAG2 || id[EI_MAG3] != ELFMAG3 ||
+	    id[EI_CLASS] != ELFCLASS32 || id[EI_DATA] != ELFDATA2LSB ||
+	    elf->e_machine != EM_386)
+		__builtin_trap();
+	report(stage, (uintptr_t)elf, st.st_size);
+	vmem_free(heap_arena, elf, st.st_size);
+}
+
+void
+read_archive(void)
+{
+	if (bufs_ops.fsw_mountroot("boot_archive"))
+		__builtin_trap();
+	read_elf("/sbin/init", 6);
+	read_elf("/lib/ld.so.1", 7);
+	if (bufs_ops.fsw_unmountroot())
+		__builtin_trap();
+}
