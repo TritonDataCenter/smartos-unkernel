@@ -76,6 +76,17 @@ export function processCall(vm, sys, args, top, size) {
             vm.result32(Math.min(0, id));
             break;
         }
+        case 160: {
+            const from = Number(sys.identity(164));
+            const to = sys.exitLwp();
+            if (to < 1) return false;
+            vm.switchLwp(from, to);
+            break;
+        }
+        case 163: // libc probes a retired thread ID before reusing its stack
+            if (b) return false;
+            vm.result32(sys.lwpRegs(a) ? 0 : -3);
+            break;
         case 161:
             vm.result32(sys.suspendLwp(a));
             break;

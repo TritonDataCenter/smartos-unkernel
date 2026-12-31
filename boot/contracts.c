@@ -87,6 +87,14 @@ boot_ct_lwp(unsigned id)
 }
 
 void
+boot_ct_lwp_exit(unsigned id)
+{
+	struct owner *owner = &owners[boot_slot][id - 1];
+	activate(owner, NULL);
+	owner->latest = 0;
+}
+
+void
 boot_ct_fork(unsigned child)
 {
 	struct owner *owner = current();

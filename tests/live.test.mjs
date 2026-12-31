@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {closeSync, openSync, readSync, readFileSync} from 'node:fs';
 import {start} from '../boot/start.mjs';
 import {guest} from '../exec.mjs';
+import {processCall} from '../process.mjs';
 
 const wasm = name => new WebAssembly.Module(readFileSync('build/' + name + '.wasm'));
 const boot = wasm('boot'), cpu = wasm('cpu');
@@ -967,5 +968,38 @@ test('a sleeping door call can reply while another LWP is using the server', pi,
         assert.equal(data.getUint32(5100 - 4096, true), 99);
         assert.equal(sys.switchLwp(0), 1);
         assert.equal(data.getUint32(5000 - 4096, true), 77);
+    }});
+});
+
+test('detached LWP exit releases its slot, clock and scheduler state', pi, async () => {
+    const {vm} = guest(cpu);
+    const data = new DataView(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
+    await run({vm, enter(sys) {
+        assert.equal(sys.context32(0, 4096, 0xdfff0000, 0xe0000000), 0);
+        data.setUint32(36, 56 * 8 + 3, true);
+        assert.equal(sys.createLwp(4096, 0, 0), 2);
+        assert.equal(sys.switchLwp(0), 2);
+        assert.equal(sys.exitLwp(), -48);
+        assert.equal(sys.continueLwp(2, 1), 0);
+        let result;
+        const probe = {ax: () => 163n, result32: value => { result = value; }};
+        assert.equal(processCall(probe, sys, [2, 0]), true);
+        assert.equal(result, 0);
+        assert.equal(processCall(probe, sys, [2, 15]), false);
+        const addr = sys.schedPage(6144);
+        assert.equal(sys.userTime(123n), 123n);
+        assert.equal(sys.exitLwp(), 1);
+        assert.equal(vm.load8(addr), 0);
+        assert.equal(sys.unpark(2, 0), -3);
+        assert.equal(sys.lwpRegs(2), 0n);
+        assert.equal(processCall(probe, sys, [2, 0]), true);
+        assert.equal(result, -3);
+        for (let id = 3; id <= 256; id++)
+            assert.equal(sys.createLwp(4096, 128, 0), id);
+        assert.equal(sys.createLwp(4096, 64, 0), 2);
+        assert.equal(sys.switchLwp(0), 2);
+        assert.equal(sys.userTime(0n), 0n);
+        assert.equal(sys.exitLwp(), 1);
+        assert.equal(sys.switchLwp(0), 0);
     }});
 });

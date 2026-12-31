@@ -71,8 +71,13 @@ create_lwp(uint32_t addr, unsigned flags, uint32_t out)
 	if (!(uc.uc_flags & UC_CPU) || uc.uc_mcontext.gregs[GS] != ((56 << 3) | 3))
 		return -ENOTSUP;
 	id_t id = curproc->p_lwpid + 1;
-	if (id > NLWP_BOOT)
-		return -EAGAIN;
+	if (id > NLWP_BOOT) {
+		for (id = 2; id <= NLWP_BOOT; id++)
+			if (groups[boot_slot].slots[id - 1].state == EMPTY)
+				break;
+		if (id > NLWP_BOOT)
+			return -EAGAIN;
+	}
 	if (out && copyout(&id, (void *)(uintptr_t)out, sizeof (id)))
 		return -EFAULT;
 	struct group *g = &groups[boot_slot];
@@ -85,7 +90,8 @@ create_lwp(uint32_t addr, unsigned flags, uint32_t out)
 	sigutok(&uc.uc_sigmask, &c->mask);
 	bcopy(uc.uc_mcontext.gregs, c->regs, sizeof (c->regs));
 	boot_ct_lwp(id);
-	curproc->p_lwpid = id;
+	if (id > curproc->p_lwpid)
+		curproc->p_lwpid = id;
 	curproc->p_lwpcnt++;
 	if (c->state == READY)
 		curproc->p_lwprcnt++;
@@ -98,7 +104,8 @@ lwp_regs(unsigned id)
 {
 	if (!id || id > curproc->p_lwpid)
 		return 0;
-	return (uintptr_t)groups[boot_slot].slots[id - 1].regs;
+	struct context *c = &groups[boot_slot].slots[id - 1];
+	return c->state == EMPTY ? 0 : (uintptr_t)c->regs;
 }
 
 /* libc suspends other LWPs around fork1, including parked waiters. */
@@ -257,6 +264,28 @@ switch_lwp(int park)
 			return 0;
 	} while (slots[to].state != READY);
 	return switch_to(to, park);
+}
+
+/* Detached LWPs have no join result. Retire one after the worker
+ * has switched to a runnable peer, leaving the process intact. */
+__attribute__((export_name("exitLwp")))
+int
+exit_lwp(void)
+{
+	id_t id = curthread->t_tid;
+	struct group *g = &groups[boot_slot];
+	struct context *old = &g->slots[id - 1];
+	if (old->lwp == g->initial || !(old->flags & LWP_DETACHED))
+		return -ENOTSUP;
+	int next = switch_lwp(1);
+	if (!next)
+		return -EAGAIN;
+	sched_state(old, SC_FREE);
+	boot_ct_lwp_exit(id);
+	bzero(old->lwp, sizeof (*old->lwp));
+	bzero(old, sizeof (*old));
+	curproc->p_lwpcnt--;
+	return next;
 }
 
 /* syslwp_park's permit operations. A wake before park is consumed once. */

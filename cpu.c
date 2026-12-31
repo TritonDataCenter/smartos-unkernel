@@ -344,6 +344,7 @@ init_lwp(unsigned id, uint32_t tls, uint32_t pc, uint32_t sp, uint32_t flags,
 	set_gprs(pc, sp, flags, di, si, bp, bx, dx, cx, ax);
 	if (private32(1, tls) < 0)
 		__builtin_trap();
+	frames[id - 1] = (struct kw_x64_regs){0};
 	saved[id - 1] = regs;
 	regs = old;
 }
