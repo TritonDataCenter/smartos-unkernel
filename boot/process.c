@@ -4,6 +4,7 @@
 #include <sys/systm.h>
 #include <sys/proc.h>
 #include <sys/pgrpsys.h>
+#include <sys/session.h>
 #include <sys/ulimit.h>
 #include "host.h"
 #include <sys/cred_impl.h>
@@ -19,6 +20,7 @@ extern void console_init(void);
 extern int64_t getpid(void), getuid(void), getgid(void);
 
 static struct pid parent_id, child_id = { .pid_id = 1, .pid_ref = 1 };
+static sess_t session = { .s_sidp = &child_id };
 static struct plock lock;
 static struct as space;
 static zone_t boot_zone = { .zone_id = GLOBAL_ZONEID, .zone_name = "global" };
@@ -38,6 +40,7 @@ run_process(void)
 	p->p_parent = &p0;
 	p->p_ppid = p0.p_pid;
 	p->p_pgidp = p->p_pidp = &child_id;
+	p->p_sessp = &session;
 	p->p_lockp = &lock;
 	p->p_zone = &boot_zone;
 	boot_zone.zone_proc_initpid = p->p_pid;
@@ -93,6 +96,7 @@ identity(int call)
 	}
 }
 
+extern int group_call(int, pid_t, pid_t);
 extern int umask(int);
 extern time_t gtime(void);
 
@@ -113,15 +117,9 @@ process_info(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t 
 	case SYS_ulimit:
 		return a == UL_GDESLIM ? BOOT_NFDS : -ENOTSUP;
 	case SYS_pgrpsys:
-		if (a == PGRPSYS_SETPGRP) {
-			curproc->p_pgidp = curproc->p_pidp;
-			return curproc->p_pgrp;
-		}
-		if (a == PGRPSYS_GETPGRP)
-			return curproc->p_pgrp;
-		if (a == PGRPSYS_GETSID || a == PGRPSYS_GETPGID)
-			return (!b || b == curproc->p_pid) ? curproc->p_pgrp : -ESRCH;
-		return -EPERM;
+		return group_call(a, b, c);
+	case SYS_kill:
+		return b ? -ENOTSUP : group_call(-1, a, 0);
 	case SYS_getcwd:
 		if (b < 2)
 			return -ERANGE;

@@ -6,6 +6,8 @@
 #include <sys/cpuvar.h>
 #include <sys/errno.h>
 #include <sys/fork.h>
+#include <sys/session.h>
+#include <sys/pgrpsys.h>
 #include <sys/wait.h>
 #include <vm/as.h>
 
@@ -55,6 +57,7 @@ fork32(int op, unsigned flags)
 	p->p_pidp = &id;
 	p->p_parent = parent;
 	p->p_ppid = parent->p_pid;
+	p->p_sessp = parent->p_sessp;
 	p->p_pgidp = parent->p_pgidp;
 	p->p_model = parent->p_model;
 	p->p_cred = parent->p_cred;
@@ -142,6 +145,7 @@ void
 commit_exec(void)
 {
 	proc_t *p = curproc;
+	p->p_flag |= SEXECED;
 	commit_image();
 	exec_files();
 	p->p_brkbase = NULL;
@@ -155,4 +159,47 @@ commit_exec(void)
 			setsigact(sig, SIG_DFL, &nullsmask, 0);
 	}
 	mutex_exit(&p->p_lock);
+}
+
+/* Only the current process and its single child are addressable. */
+int
+group_call(int op, pid_t pid, pid_t pgid)
+{
+	static sess_t session;
+	proc_t *p = curproc;
+	if (op == -1) { /* kill(pid, 0) */
+		if (pid == 0 || pid == -1 || pid == p->p_pid || pid == -p->p_pgrp)
+			return 0;
+		p = p->p_child;
+		return p && (pid == p->p_pid || pid == -p->p_pgrp) ? 0 : -ESRCH;
+	}
+	if (op == PGRPSYS_GETPGRP)
+		return p->p_pgrp;
+	if (op == PGRPSYS_SETPGRP || op == PGRPSYS_SETSID) {
+		if (p->p_pid == p->p_pgrp)
+			return op == PGRPSYS_SETSID ? -EPERM : p->p_sessp->s_sid;
+		session.s_sidp = p->p_pgidp = p->p_pidp;
+		p->p_sessp = &session;
+		return p->p_pid;
+	}
+	if (pid && pid != p->p_pid) {
+		p = p->p_child;
+		if (!p || pid != p->p_pid)
+			return -ESRCH;
+	}
+	if (op == PGRPSYS_GETSID)
+		return p->p_sessp->s_sid;
+	if (op == PGRPSYS_GETPGID)
+		return p->p_pgrp;
+	if (op != PGRPSYS_SETPGID || pgid < 0)
+		return -EINVAL;
+	if (p != curproc && (p->p_flag & SEXECED))
+		return -EACCES;
+	if (p->p_sessp->s_sid == p->p_pid || p->p_sessp != curproc->p_sessp)
+		return -EPERM;
+	if (!pgid || pgid == p->p_pid)
+		p->p_pgidp = p->p_pidp;
+	else if (pgid != p->p_pgrp)
+		return -EPERM;
+	return 0;
 }

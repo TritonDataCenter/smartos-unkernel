@@ -288,13 +288,18 @@ memory, variables and descriptors. Try the following lines separately.
     x=21
     print $((x * 2))
     print $KSH_VERSION
+    uname -a
+    cat /etc/release
+    ls /etc/sock2path.d
     pwd
     exit
 
 Restart discards this worker and begins the init path again. The shell
-accepts 4095 bytes per line with a 64 KiB transcript. Builtins work
-within the available syscall subset. Forking other commands, job control,
-pipes and a full tty line discipline are not available.
+accepts 4095 bytes per line with a 64 KiB transcript. It can run
+foreground commands using fork, exec and waitid. PID and process group
+queries are local to the guest. Background job scheduling, pipelines and
+a full tty line discipline are not available. An unsupported call can
+end the session and show its trace.
 
 ### Console
 

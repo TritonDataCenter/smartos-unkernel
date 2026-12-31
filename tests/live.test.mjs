@@ -275,7 +275,7 @@ test('uname reports the port identity and cat returns the actual PI release file
 });
 
 test('shell resumes on input with variables intact and exits through the worker', pi, async () => {
-    const lines = ['x=21', 'print $((x*2))', 'exit 7'];
+    const lines = ['x=21', 'uname -a', 'ls /etc/sock2path.d', 'print $((x*2))', 'exit 7'];
     const prompts = [];
     const shell = guest(cpu, undefined, ['/sbin/sh', '-i', '-p'], async text => {
         prompts.push(text);
@@ -283,8 +283,11 @@ test('shell resumes on input with variables intact and exits through the worker'
         return lines.shift();
     });
     const {result, events} = await run(shell);
-    assert.equal(prompts.length, 3);
-    assert.match(prompts[2], /\n42\nsmartos# $/);
+    assert.equal(prompts.length, 5);
+    assert.deepEqual(result.children, [{pid: 2, code: 0}, {pid: 3, code: 0}]);
+    assert.match(prompts[2], /SunOS unkernel/);
+    assert.match(prompts[3], /system%2Fkernel/);
+    assert.match(prompts[4], /\n42\nsmartos# $/);
     assert.equal(result.exitCode, 7);
     assert.deepEqual(events.at(-1), [9, 6, 0]);
 });

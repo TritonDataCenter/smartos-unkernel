@@ -4,6 +4,7 @@
 #include <sys/errno.h>
 #include <sys/stat.h>
 #include <sys/proc.h>
+#include <sys/session.h>
 #include <sys/poll.h>
 #include <sys/termio.h>
 
@@ -13,6 +14,7 @@ static struct termios tty = {
 };
 static char output[65536];
 static unsigned used;
+static pid_t foreground = 1;
 
 __attribute__((export_name("consoleBytes")))
 uintptr_t console_bytes(void) { return (uintptr_t)output; }
@@ -51,15 +53,20 @@ console_ioctl(unsigned cmd, uint32_t addr)
 	struct winsize win = { .ws_row = 24, .ws_col = 80 };
 	struct termio old = {0};
 	struct termios next;
-	pid_t group = curproc->p_pgrp;
+	pid_t group;
 	switch (cmd) {
-	case TIOCGSID:
 	case TIOCGPGRP:
+	case TIOCGSID:
+		group = cmd == TIOCGSID ? curproc->p_sessp->s_sid : foreground;
 		return -copyout(&group, buf, sizeof (group));
 	case TIOCSPGRP:
 		if (copyin(buf, &group, sizeof (group)))
 			return -EFAULT;
-		return group == curproc->p_pgrp ? 0 : -EPERM;
+		if (group != curproc->p_pgrp && (!curproc->p_child ||
+		    group != curproc->p_child->p_pgrp))
+			return -EPERM;
+		foreground = group;
+		return 0;
 	case TCGETA:
 		old.c_iflag = tty.c_iflag;
 		old.c_oflag = tty.c_oflag;
