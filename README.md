@@ -510,6 +510,9 @@ The bootstrap fork adapter supports one foreground child per parent and six
 child slots per worker, including waiting servers. At forksys, the
 worker copies the stopped kwemu instance into a second instance. Like
 Unkernel's snapshot handling of free pages, it skips untouched RAM.
+Before resuming the child it clears private anonymous pages marked with
+MC_INHERIT_ZERO. The parent retains its contents. The mark survives a
+second fork and is cleared on unmap.
 The allocator keeps recycled frames below its high-water mark, so
 the untouched region is one interval. The copy includes the CPU data on both sides. It runs
 the child first with its own proc_t, LWP, memory and descriptor table.

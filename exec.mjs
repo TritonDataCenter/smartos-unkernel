@@ -200,6 +200,7 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
             const end = Number(vm.unusedEnd());
             dst.set(src.subarray(0, Number(vm.unusedStart())));
             dst.set(src.subarray(end), end);
+            clone.afterFork();
             runtime.vm = vm = clone;
             fds = new Map(fds);
             vm.pair32(1n << 32n | BigInt(parentId));
@@ -298,7 +299,8 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
             }
             const length = args[1], prot = args[2];
             if (!file && prot) segment(vm, base, length, new Uint8Array(), prot);
-            mappings.push({base, length, prot});
+            const privateAnon = !file && (args[3] & 0x103) === 0x102;
+            mappings.push({base, length, prot, privateAnon});
             vm.result32(base);
         } else if (sys?.brk32 && event === 256 && vm.ax() === 17n) {
             vm.result32(sys.brk32(app.end, args[0]));
@@ -431,6 +433,13 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
             const result = sys.resolve(...args.slice(0, 3));
             paths.push({path, result});
             vm.result32(result);
+        } else if (sys?.identity && event === 256 && vm.ax() === 131n && args[2] === 8) {
+            // memcntl(MC_INHERIT_ZERO) applies only to private anonymous memory.
+            const [addr, len] = args;
+            const valid = !args[3] && !args[4] && !args[5] &&
+                mappings.some(m => m.privateAnon && addr >= m.base &&
+                    addr + len <= m.base + Math.ceil(m.length / PAGE) * PAGE);
+            vm.result32(valid ? vm.inheritZero(addr, len) : -22);
         } else if (sys?.identity && event === 256 && vm.ax() === 131n && args[2] === 7) {
             // No HAT large pages. libumem can retry using base pages.
             vm.result32(-48);

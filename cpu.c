@@ -18,6 +18,7 @@ static unsigned next = 2; /* Reserve frame zero and the root table. */
 /* Recycle leaf frames below the high-water mark. Fork skips only
  * untouched RAM, preserving the free list stored inside released pages. */
 static unsigned free_frame;
+static uint8_t zero_on_fork[NPAGES];
 
 static unsigned
 alloc_frame(void)
@@ -228,6 +229,28 @@ resident(uint32_t va, uint32_t len)
 	return 1;
 }
 
+/* The fork snapshot copies the bitmap too, so the same rule holds
+ * when the child forks again. Frame recycling clears the mark. */
+EXPORT(inheritZero) int
+inherit_zero(uint32_t addr, uint32_t len)
+{
+	if ((addr & (PAGE - 1)) || !len)
+		return -22;
+	if (!resident(addr, len))
+		return -12;
+	for (uint64_t va = addr; va < (uint64_t)addr + len; va += PAGE)
+		zero_on_fork[*walk(va, 0) >> 10] = 1;
+	return 0;
+}
+
+EXPORT(afterFork) void
+after_fork(void)
+{
+	for (unsigned i = 2; i < next; i++)
+		if (zero_on_fork[i])
+			__builtin_memset(ram[i], 0, PAGE);
+}
+
 /* kwemu reserves descriptors 12..14 for TLS. Install the i386 descriptor
  * there, then present illumos's selector number to user-mode code. */
 EXPORT(private32) int
@@ -297,6 +320,7 @@ unmap32(uint32_t addr, uint32_t len)
 			continue;
 		unsigned frame = *pte >> 10;
 		*pte = 0;
+		zero_on_fork[frame] = 0;
 		ram[frame][0] = free_frame;
 		free_frame = frame;
 	}

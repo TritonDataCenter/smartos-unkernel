@@ -24,6 +24,33 @@ for (const [bits, opcode, event] of [
     });
 }
 
+test('MC_INHERIT_ZERO clears child pages and forgets recycled frames', () => {
+    const parent = cpu(), child = cpu();
+    for (const va of [4096, 8192, 12288]) {
+        assert.ok(parent.map(BigInt(va), 6));
+        parent.store(va, 42);
+    }
+    assert.equal(parent.inheritZero(4097, 1), -22);
+    assert.equal(parent.inheritZero(12288, 4097), -12);
+    assert.equal(parent.inheritZero(4096, 4097), 0);
+    const src = new Uint8Array(parent.memory.buffer), dst = new Uint8Array(child.memory.buffer);
+    dst.set(src.subarray(0, Number(parent.unusedStart())));
+    const end = Number(parent.unusedEnd());
+    dst.set(src.subarray(end), end);
+    child.afterFork();
+    assert.equal(parent.load8(4096), 42);
+    assert.equal(child.load8(4096), 0);
+    assert.equal(child.load8(8192), 0);
+    assert.equal(child.load8(12288), 42);
+    assert.equal(child.unmap32(4096, 1), 0);
+    assert.ok(child.map(4096n, 6));
+    child.store(4096, 73);
+    child.store(8192, 1);
+    child.afterFork();
+    assert.equal(child.load8(4096), 73);
+    assert.equal(child.load8(8192), 0);
+});
+
 test('reject bad mappings and enforce execute permission', () => {
     const vm = cpu();
     for (const va of [0n, 1n, 1n << 48n])
