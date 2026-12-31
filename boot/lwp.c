@@ -14,7 +14,7 @@
 #include "ports.h"
 extern caddr32_t user_stack;
 
-enum state { EMPTY, SUSPENDED, READY, PARKED, PARKED_STOPPED, DOOR_SERVER, DOOR_UNREF_WAIT, SIGNAL_WAIT, EVENT_WAIT, PORT_WAIT, DOOR_CLIENT };
+enum state { EMPTY, SUSPENDED, READY, PARKED, PARKED_STOPPED, DOOR_SERVER, DOOR_UNREF_WAIT, SIGNAL_WAIT, EVENT_WAIT, PORT_WAIT, DOOR_CLIENT, JOIN_WAIT };
 struct context {
 	klwp_t *lwp;
 	k_sigset_t mask;
@@ -28,6 +28,8 @@ struct context {
 	uint32_t event_addr;
 	enum state state;
 	unsigned flags;
+	unsigned join_id;
+	uint32_t departed;
 	greg32_t regs[_NGREG32];
 };
 
@@ -35,6 +37,7 @@ static struct group {
 	struct context slots[NLWP_BOOT];
 	klwp_t extra[NLWP_BOOT - 1];
 	klwp_t *initial;
+	uint8_t zombie[NLWP_BOOT];
 } groups[BOOT_CHILDREN + 1];
 
 void
@@ -73,7 +76,8 @@ create_lwp(uint32_t addr, unsigned flags, uint32_t out)
 	id_t id = curproc->p_lwpid + 1;
 	if (id > NLWP_BOOT) {
 		for (id = 2; id <= NLWP_BOOT; id++)
-			if (groups[boot_slot].slots[id - 1].state == EMPTY)
+			if (groups[boot_slot].slots[id - 1].state == EMPTY &&
+			    !groups[boot_slot].zombie[id - 1])
 				break;
 		if (id > NLWP_BOOT)
 			return -EAGAIN;
@@ -129,6 +133,8 @@ suspend_lwp(unsigned id)
 	return 0;
 }
 
+static int wake_joiners(struct group *, unsigned, int);
+
 __attribute__((export_name("continueLwp")))
 int
 continue_lwp(unsigned id, int detach)
@@ -142,6 +148,7 @@ continue_lwp(unsigned id, int detach)
 		if (c->flags & LWP_DETACHED)
 			return -EINVAL;
 		c->flags |= LWP_DETACHED;
+		(void) wake_joiners(&groups[boot_slot], id, 1);
 	} else if (c->state == PARKED_STOPPED) {
 		c->state = PARKED;
 	} else if (c->state == SUSPENDED) {
@@ -235,6 +242,7 @@ switch_to(unsigned to, int park)
 		case 5: old->state = EVENT_WAIT; break;
 		case 6: old->state = PORT_WAIT; break;
 		case 7: old->state = DOOR_CLIENT; break;
+		case 8: old->state = JOIN_WAIT; break;
 		default: old->state = PARKED; break;
 		}
 		curproc->p_lwprcnt--;
@@ -272,8 +280,57 @@ switch_lwp(int park)
 	return switch_to(to, park);
 }
 
-/* Detached LWPs have no join result. Retire one after the worker
- * has switched to a runnable peer, leaving the process intact. */
+static int
+departed_id(unsigned id, uint32_t addr)
+{
+	return addr && copyout(&id, (void *)(uintptr_t)addr, sizeof (id)) ? -EFAULT : 0;
+}
+
+/* Join a specific secondary LWP. Like a port wait, a positive return
+ * names the runnable peer to switch to, not a user-space return value. */
+__attribute__((export_name("waitLwp")))
+int
+wait_lwp(unsigned id, uint32_t addr)
+{
+	struct group *g = &groups[boot_slot];
+	if (!id || id == 1)
+		return -ENOTSUP;
+	if (id == curthread->t_tid)
+		return -EDEADLK;
+	if (id > curproc->p_lwpid)
+		return -ESRCH;
+	if (g->zombie[id - 1]) {
+		g->zombie[id - 1] = 0;
+		return departed_id(id, addr);
+	}
+	struct context *target = &g->slots[id - 1];
+	if (target->state == EMPTY || (target->flags & LWP_DETACHED))
+		return -ESRCH;
+	struct context *self = &g->slots[curthread->t_tid - 1];
+	int next = switch_lwp(8);
+	if (!next)
+		return -EDEADLK;
+	self->join_id = id;
+	self->departed = addr;
+	return next;
+}
+
+static int
+wake_joiners(struct group *g, unsigned id, int detached)
+{
+	int consumed = detached;
+	for (struct context *c = g->slots; c < g->slots + NLWP_BOOT; c++) {
+		if (c->state != JOIN_WAIT || c->join_id != id)
+			continue;
+		c->error = consumed ? -ESRCH : departed_id(id, c->departed);
+		consumed = 1;
+		c->state = READY;
+		sched_state(c, SC_RUN);
+		curproc->p_lwprcnt++;
+	}
+	return consumed;
+}
+
 __attribute__((export_name("exitLwp")))
 int
 exit_lwp(void)
@@ -281,11 +338,13 @@ exit_lwp(void)
 	id_t id = curthread->t_tid;
 	struct group *g = &groups[boot_slot];
 	struct context *old = &g->slots[id - 1];
-	if (old->lwp == g->initial || !(old->flags & LWP_DETACHED))
+	if (old->lwp == g->initial)
 		return -ENOTSUP;
+	int consumed = wake_joiners(g, id, old->flags & LWP_DETACHED);
 	int next = switch_lwp(1);
 	if (!next)
 		return -EAGAIN;
+	g->zombie[id - 1] = !consumed;
 	sched_state(old, SC_FREE);
 	boot_ct_lwp_exit(id);
 	bzero(old->lwp, sizeof (*old->lwp));

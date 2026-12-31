@@ -355,10 +355,12 @@ The worker supports up to 256 i386 LWP IDs per image. libc builds a
 new stack via uucopy and supplies its TLS base in ESP and stack in UESP.
 The worker switches kwemu registers, signal masks and stack pointers at
 continue, yield and park. The LWPs share memory and descriptors.
-Detached secondary LWPs can exit when a peer is runnable. Exit releases
+Secondary LWPs can exit when a peer is runnable. A wait for a specific
+joinable secondary LWP works before or after exit. The first waiter
+consumes the departed ID, and subsequent waits return ESRCH. Exit releases
 the active contract template and marks the schedctl slot free. The
 worker answers lwp_kill(id, 0) probes and reuses retired IDs after
-reaching the ID limit. General join,
+reaching the ID limit. Waiting for any LWP, joining the initial LWP,
 last-thread process exit and preemption remain unavailable.
 In svc.startd the second LWP enters the configd launch path. During
 fork1 libc suspends the main LWP while it waits for the repository.

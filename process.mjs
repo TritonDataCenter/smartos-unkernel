@@ -102,6 +102,13 @@ export function processCall(vm, sys, args, top, size) {
             vm.result32(Math.min(0, id));
             break;
         }
+        case 167: {
+            const from = Number(sys.identity(164));
+            const to = sys.waitLwp(a, b);
+            vm.result32(Math.min(0, to));
+            if (to > 0) vm.switchLwp(from, to);
+            break;
+        }
         case 160: {
             const from = Number(sys.identity(164));
             const to = sys.exitLwp();
