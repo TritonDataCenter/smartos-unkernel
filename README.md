@@ -222,6 +222,9 @@ Run `python3 tests/demo.py` after `make site` for the optional network
 and browser check. The regular tests do not download the image.
 
 Alternatively choose a trusted, unpacked boot_archive or drop it on the terminal.
+By default, the Console opens with the cursor at the `smartos#` prompt.
+For startup diagnostics, select **Settings → Machine → Run init** and click
+**Reboot**. Open **Trace** to follow service startup.
 The worker reads the file locally using FileReaderSync. The server
 exposes only build/site. The console shows progress, Kernel shows the
 illumos startup log and Trace shows guest operations. A boot times out
@@ -465,7 +468,7 @@ There is no emulated entropy pool or blocking distinction between devices.
 
 ### Interactive browser shell
 
-Select a trusted PI in the browser, then choose **Start shell** to run
+Opening a trusted PI in the browser runs the standalone shell by default, using
 `/usr/bin/amd64/ksh93 -i -p` after mounting /usr. Boot diagnostics and
 images lacking the amd64 shell use /sbin/sh (the i386 recovery Korn shell). The -p option skips the normal startup scripts
 and their full-screen editing setup. It grants no host permissions.
@@ -524,7 +527,7 @@ to 8192 bytes. Empty reads and full queues return EAGAIN. There is no
 general blocking wait, TCP, multicast, external link or Wisp connection.
 See [loopback networking](NETWORK.md) for the ping and socket limits.
 
-Restart discards this worker and begins the init path again. The shell
+Restart discards this worker and uses the selected startup mode. The shell
 accepts 4095 bytes per line with a 64 KiB transcript. It can run
 foreground commands using fork, exec and waitid. PID and process group
 queries are local to the guest. Each process has a working directory on

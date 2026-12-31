@@ -23,7 +23,7 @@
 <button id="max" aria-label="Maximize" title="Maximize"><svg viewBox="0 0 24 24"><path d="m5 15 7-7 7 7"/></svg></button></header>
 <nav aria-label="Terminal actions">
 <button id="open"><svg><use href="#folder"/></svg>Open image</button>
-<button id="restart" title="Restart init in a fresh worker"><svg><use href="#again"/></svg>Restart</button>
+<button id="restart" title="Restart with the selected startup mode"><svg><use href="#again"/></svg>Restart</button>
 <button id="shell" title="Start Korn shell in a fresh worker" disabled><svg><use href="#term"/></svg>Start shell</button>
 <button id="config" aria-label="Settings" title="Settings"><svg><use href="#gear"/></svg></button>
 </nav>
@@ -50,7 +50,7 @@
 <div class="actions"><button id="demo" class="primary">Download and start shell</button>
 <button id="cancel" hidden>Cancel</button></div>
 <div id="download" role="status"></div>
-<p>Or boot a trusted local <code>boot_archive</code>. Drop the unpacked file here or choose it below. It stays on this device.</p>
+<p>Or open the shell with a trusted local <code>boot_archive</code>. Drop the unpacked file here or choose it below. It stays on this device.</p>
 <button id="pick">Choose boot archive…</button></div>
 </div>
 </div>
@@ -86,9 +86,10 @@
 <div class="marks"><span>16 MiB</span><span>128 MiB</span><span>1 GiB</span><span>8 GiB</span></div>
 <p>128 MiB by default. Larger heaps require browser support. Each x86 process has a separate 288 MiB memory limit.</p>
 <h3>Startup</h3>
-<label><input type="radio" name="mode" value="init" checked> Run init</label>
-<label><input type="radio" name="mode" value="shell"> Open Korn shell directly</label>
-<p>Direct shell opens the amd64 Korn shell in a new worker and skips service startup. The i386 recovery shell is available if the image lacks the amd64 shell.</p>
+<label><input type="radio" name="mode" value="shell" checked> Open Korn shell directly</label>
+<p>Start the amd64 shell without starting services. Images without the amd64 shell use the i386 recovery shell.</p>
+<label><input type="radio" name="mode" value="init"> Run init</label>
+<p>Trace service startup for diagnostics. This can take several minutes.</p>
 <label><input type="checkbox" id="verbose"> Verbose boot messages</label>
 </section>
 <section id="media" hidden><h2>Storage</h2>
