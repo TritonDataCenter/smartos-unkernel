@@ -56,6 +56,7 @@
 </div>
 </div>
 <footer><button data-show="screen">Console</button><button data-show="boot">Kernel</button><button data-show="trace">Trace</button>
+<button id="interrupt" title="Stop foreground command (Ctrl+C)" hidden>Stop</button>
 <span id="state" role="status"></span></footer>
 </section>
 <span id="credit">Paul Jarvis</span>
@@ -111,7 +112,7 @@
 <p>Service startup is incomplete. Open Trace for the last guest operation.</p>
 <h3>In the shell</h3><pre>cat /etc/release
 uname -a
-ls /etc</pre><p>Use Tab to complete a command or path, Shift+Tab to leave the prompt, and ↑ or ↓ for history. Type <code>exit</code> to end the session.</p>
+ls /etc</pre><p>Use Tab to complete a command or path, Shift+Tab to leave the prompt, and ↑ or ↓ for history. Use Stop or Ctrl+C to end a running monitor. Type <code>exit</code> to end the session.</p>
 <p>Wallpaper by Paul Jarvis on Unsplash.</p></section>
 </article></div>
 <footer><span>Machine changes apply on restart.</span><button id="reboot">Reboot</button><button class="primary" id="done">Done</button></footer>

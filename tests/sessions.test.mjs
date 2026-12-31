@@ -153,3 +153,21 @@ test('a noninteractive shell has boot time without a console login', pi, async (
     assert.equal(result.exitCode, 0, result.output);
     assert.match(result.output, /up .*0 users,\s+load average:/);
 });
+
+test('interrupting prstat between samples resumes the same interactive shell', pi, async () => {
+    const lines = ['x=41', 'prstat -Z', 'print status=$? answer=$((x+1))', 'exit 0'];
+    const shell = guest(cpu, undefined, ['/sbin/sh', '-i', '-p'], () => lines.shift());
+    shell.mountUsr = true;
+    let samples = 0;
+    shell.onPause = (ns, output) => {
+        assert.match(output, /ZONEID[\s\S]+global/);
+        samples++;
+        shell.interrupted = true;
+        return 1;
+    };
+    const {result} = await run(shell);
+    assert.equal(samples, 1);
+    assert.equal(result.exitCode, 0, result.output);
+    assert.deepEqual(result.failures, []);
+    assert.match(result.output, /status=130 answer=42/);
+});

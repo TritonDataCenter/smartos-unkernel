@@ -112,6 +112,11 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
         vm.pair32(BigInt(parent.pid));
         parent = parent.previous;
     }
+    function notice(text) {
+        const bytes = new TextEncoder().encode(text);
+        const dest = Number(sys.consoleNotice(bytes.length));
+        if (dest) new Uint8Array(sys.memory.buffer, dest, bytes.length).set(bytes);
+    }
     // Only unwind a foreground child of a shell. A stopped init chain or
     // in-flight door still needs the original register and server state.
     function failCommand() {
@@ -122,16 +127,25 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
         failures.push({pid:parent.pid, kind, code, pc});
         const text = '\nPID ' + parent.pid + ' · ' + kind + ' ' + code +
             ' at ' + pc + ' · command stopped (125)\n';
-        const bytes = new TextEncoder().encode(text);
-        const dest = Number(sys.consoleNotice(bytes.length));
-        if (dest) new Uint8Array(sys.memory.buffer, dest, bytes.length).set(bytes);
+        notice(text);
         exitChild(125);
         return true;
     }
     const dispatchLimit = 2_097_152;
     const progressInterval = 32_000_000n;
     let nextProgress = progressInterval;
+    if (readLine && runtime?.onPause)
+        runtime.pause = ns => runtime.onPause(ns, consoleText(sys));
     for (let step = 0; step <= dispatchLimit; step++) {
+        if (readLine && runtime) {
+            runtime.canStop = Boolean(parent && !caller);
+            if (runtime.interrupted && runtime.canStop) {
+                runtime.interrupted = false;
+                notice('^C\n');
+                do { exitChild(130); } while (parent);
+                runtime.canStop = false;
+            }
+        }
         const error = sys?.parkError?.();
         if (error === 1) vm.pair32(62n << 32n);
         else if (error) vm.result32(error);
@@ -151,7 +165,7 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
             break;
         }
         if (readLine && runtime?.commandProgress && instructions - origin >= nextProgress) {
-            runtime.commandProgress(instructions - origin);
+            await runtime.commandProgress(instructions - origin, consoleText(sys));
             nextProgress = instructions - origin + progressInterval;
         }
         if (event === 0) continue;

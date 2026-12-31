@@ -15,7 +15,7 @@
 __attribute__((import_module("host"), import_name("now")))
 extern hrtime_t monotonic_ns(void);
 __attribute__((import_module("host"), import_name("idle")))
-extern void idle_ns(hrtime_t);
+extern int idle_ns(hrtime_t);
 
 #define BOOT_HZ 100
 int hz = BOOT_HZ;
@@ -113,7 +113,8 @@ clock_call(int op, uint32_t a, uint32_t b, int64_t wall_ms)
 		hrtime_t left = (hrtime_t)pair[0] * NANOSEC + pair[1];
 		hrtime_t deadline = gethrtime() + left;
 		while (left > 0) {
-			idle_ns(left > 60LL * NANOSEC ? 60LL * NANOSEC : left);
+			if (idle_ns(left > 60LL * NANOSEC ? 60LL * NANOSEC : left))
+				return -EINTR;
 			left = deadline - gethrtime();
 		}
 		return 0;

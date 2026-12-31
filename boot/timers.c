@@ -86,7 +86,7 @@ timer_armed(void)
 }
 
 __attribute__((import_module("host"), import_name("idle")))
-extern void idle_ns(hrtime_t);
+extern int idle_ns(hrtime_t);
 
 extern uint64_t deliver_signal(int, uint32_t, uint32_t, uint32_t);
 
@@ -100,7 +100,8 @@ wait_timer(uint32_t bottom, uint32_t top)
 		return 0;
 	hrtime_t left;
 	while ((left = t->deadline - gethrtime()) > 0)
-		idle_ns(left > 60LL * NANOSEC ? 60LL * NANOSEC : left);
+		if (idle_ns(left > 60LL * NANOSEC ? 60LL * NANOSEC : left))
+			return 0;
 	t->deadline = 0;
 	return deliver_signal(SIGALRM, 0, bottom, top);
 }

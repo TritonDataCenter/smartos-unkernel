@@ -146,7 +146,13 @@ Mappings are confined to the low 4 GiB and the resident frame limit still
 applies. The guest kernel identifies itself as wasm64. Signal delivery
 frames, secondary LWP creation and several device ABIs still require i386.
 See [process reporting](procfs.md) and [session accounting](sessions.md)
-for the fields currently available. Use a finite sample count for prstat.
+for the fields currently available. In the browser, run
+`prstat -Z` for repeated samples or `prstat -c -Z 1 1` for a snapshot.
+The worker streams its console at guest sleeps and progress updates.
+Stop or Ctrl+C ends the current foreground child chain with status 130
+and returns to the same prompt. This is cooperative cancellation, without
+SIGINT handler delivery. It cannot interrupt shell builtins or active door
+calls. Selecting text preserves Ctrl+C for copying.
 
 ### Native-zone prerequisites
 

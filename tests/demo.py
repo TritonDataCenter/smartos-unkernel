@@ -49,6 +49,18 @@ with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server, sync_playwright()
             expect(page.locator('#command')).to_be_enabled()
             if check:
                 expect(output).to_contain_text(check)
+        previous_samples = output.inner_text().count('Total:')
+        command.fill('prstat -Z')
+        command.press('Enter')
+        stop = page.locator('#interrupt')
+        expect(stop).to_be_visible()
+        page.wait_for_function("""n => document.querySelector('#output').textContent.split('Total:').length > n + 1""",
+                               arg=previous_samples, timeout=10000)
+        page.keyboard.press('Control+c')
+        expect(command).to_be_enabled()
+        command.fill('print interrupted=$?')
+        command.press('Enter')
+        expect(output).to_contain_text('interrupted=130')
         # The guest loads Node and runs its own zoneadm and zfs children.
         # Slow browsers can exceed a single watchdog interval.
         command.fill("imgadm import 2f1dc911-6401-4fa4-8e9d-67ea2e39c271")

@@ -10,7 +10,22 @@ function disk(file) {
         new Uint8Array(reader.readAsArrayBuffer(file.slice(offset, offset + length))));
 }
 
-let pending, runtime;
+let pending, runtime, wake;
+
+// The worker yields on guest sleeps and periodically in CPU-bound commands.
+// Interrupt the suspended wait so Stop also works between monitor samples.
+function pause(ns, output) {
+    postMessage({live: true, output});
+    return new Promise(resolve => {
+        const timer = setTimeout(() => { wake = undefined; resolve(0); },
+            Math.min(0x7fffffff, Math.ceil(Number(ns) / 1e6)));
+        wake = () => {
+            clearTimeout(timer);
+            wake = undefined;
+            resolve(1);
+        };
+    });
+}
 function readLine(output, events, program = '/sbin/sh') {
     pending = Promise.withResolvers();
     postMessage({target: 'boot', text: formatBoot(events, program), output, waiting: true});
@@ -28,7 +43,14 @@ async function offerDiagnostics(boot, events) {
     if (await pending.promise === true) return output => readLine(output, events, boot.program);
 }
 
-self.onmessage = async ({data: {file, shell, line, inspect, completion, heap}}) => {
+self.onmessage = async ({data: {file, shell, line, inspect, completion, heap, interrupt}}) => {
+    if (interrupt) {
+        if (runtime?.canStop && !pending) {
+            runtime.interrupted = true;
+            wake?.();
+        }
+        return;
+    }
     if (completion) {
         if (pending && runtime?.kernel) {
             const {prefix, id} = completion;
@@ -46,7 +68,13 @@ self.onmessage = async ({data: {file, shell, line, inspect, completion, heap}}) 
         const module = await compile('boot');
         runtime = file && guest(await compile('cpu'), undefined,
             shell ? ['/sbin/sh', '-i', '-p'] : undefined, shell ? readLine : undefined);
-        if (runtime) runtime.commandProgress = count => postMessage({instructions: count});
+        if (runtime) {
+            runtime.onPause = pause;
+            runtime.commandProgress = async (instructions, output) => {
+                postMessage({instructions, live: runtime.canStop, output});
+                await new Promise(resolve => setTimeout(resolve, 0));
+            };
+        }
         if (runtime && shell) runtime.mountUsr = true;
         if (runtime && !shell) {
             runtime.diagnostics = offerDiagnostics;

@@ -48,6 +48,20 @@ function run(interactive = false) {
     const worker = new Worker('./boot/worker.mjs', {type:'module'});
     const detailed = verbose(), heap = heapSize();
 
+    const interrupt = $('interrupt');
+    interrupt.hidden = true;
+    interrupt.onclick = () => {
+        interrupt.disabled = true;
+        worker.postMessage({interrupt: true});
+    };
+    function onInterrupt(event) {
+        if (interrupt.hidden || event.key !== 'c' || !event.ctrlKey || event.metaKey ||
+            event.altKey || event.shiftKey || getSelection().toString() ||
+            document.querySelector('dialog').open) return;
+        event.preventDefault();
+        interrupt.click();
+    }
+    document.addEventListener('keydown', onInterrupt);
     let commandDeadline = 0;
     function arm() {
         clearTimeout(timer);
@@ -58,6 +72,9 @@ function run(interactive = false) {
     function finish(status) {
         clearTimeout(timer);
         worker.onmessage = worker.onerror = form.onsubmit = command.onkeydown = null;
+        document.removeEventListener('keydown', onInterrupt);
+        interrupt.hidden = true;
+        interrupt.onclick = null;
         worker.terminate();
         inspect.hidden = true;
         inspect.onclick = null;
@@ -111,9 +128,12 @@ function run(interactive = false) {
     };
     worker.onerror = event => fail(event.message || 'Could not load the startup worker.');
     worker.onmessage = ({data}) => {
-        if (data.instructions) {
+        if (data.live || data.instructions) {
             if (commandDeadline) {
-                $('state').textContent = 'Running · ' + data.instructions / 1000000n + 'M instructions';
+                interrupt.hidden = !data.live;
+                $('output').textContent = data.output;
+                screen.scrollTop = screen.scrollHeight;
+                if (data.instructions) $('state').textContent = 'Running · ' + data.instructions / 1000000n + 'M instructions';
                 arm();
             }
             return;
@@ -186,6 +206,8 @@ function run(interactive = false) {
             arm();
         }
         if (data.waiting) {
+            interrupt.hidden = true;
+            interrupt.disabled = false;
             commandDeadline = 0;
             clearTimeout(timer);
             if (form.hidden) step(diagnostic ? 'Korn shell · boot diagnostics' : 'Korn shell · standalone session');

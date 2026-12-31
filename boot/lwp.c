@@ -399,7 +399,7 @@ unpark(unsigned id, int cancel)
 }
 
 __attribute__((import_module("host"), import_name("idle")))
-extern void idle_ns(hrtime_t);
+extern int idle_ns(hrtime_t);
 
 /* nanosleep has no unpark permit and never writes the request back.
  * If no peer can run, the caller uses clockCall's normal idle path. */
@@ -465,8 +465,8 @@ boot_park(unsigned wake, uint32_t addr, int defer)
 			return -EAGAIN;
 		}
 		hrtime_t left = first - gethrtime();
-		if (left > 0)
-			idle_ns(left);
+		if (left > 0 && idle_ns(left))
+			return -EINTR;
 	}
 }
 
