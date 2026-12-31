@@ -6,6 +6,8 @@
 #include <sys/errno.h>
 #include <netinet/in.h>
 #include "loopback.h"
+#include "tcp.h"
+extern int dns_reply(struct local_udp *, uint32_t, unsigned, uint16_t);
 
 #define SOCKETS 32
 static struct local_udp pool[SOCKETS];
@@ -153,6 +155,8 @@ udp_call(struct local_udp *s, int op, uint32_t buf, uint32_t len, uint32_t flags
 			return -EDESTADDRREQ;
 		autobind(s);
 		struct local_udp *to = find(s->af, port);
+		if (!to && port == __builtin_bswap16(53) && tcp_enabled())
+			return dns_reply(s, buf, len, port);
 		if (!to || (to->peer && to->peer != s->port))
 			return -ECONNREFUSED;
 		if (to->source)

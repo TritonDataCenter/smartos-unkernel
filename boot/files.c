@@ -20,6 +20,7 @@
 #include <sys/socket.h>
 #include <netinet/in.h>
 #include "loopback.h"
+#include "tcp.h"
 #include "counter.h"
 #include "kstats.h"
 #include "procfs.h"
@@ -52,6 +53,7 @@ static struct description {
 	struct boot_door *door;
 	struct event_queue *port;
 	struct local_udp *udp;
+	struct tcp_stream tcp;
 	struct counter event;
 	size_t offset;
 	int access, refs, append;
@@ -87,6 +89,7 @@ close_file(unsigned fd)
 			close_port(f->port);
 		if (f->pipe)
 			pipe_close(f->pipe);
+		tcp_close(&f->tcp);
 		if (f->udp)
 			udp_close(f->udp);
 	}
@@ -156,8 +159,7 @@ console_fd(unsigned fd)
 
 extern int poll_input(uint32_t);
 
-/* Guest execution is serialized. Only the console can receive new
- * external data while this process is waiting. */
+/* A worker retries the complete poll list when Wisp signals activity. */
 __attribute__((export_name("pollFiles")))
 int
 poll_files(uint32_t addr, unsigned count, int timed)
@@ -168,7 +170,7 @@ poll_files(uint32_t addr, unsigned count, int timed)
 	unsigned bytes = sizeof (list[0]) * count;
 	if (copyin((void *)(uintptr_t)addr, list, bytes))
 		return -EFAULT;
-	int ready = 0;
+	int ready = 0, stream = 0;
 	for (unsigned i = 0; i < count; i++) {
 		struct pollfd *p = &list[i];
 		p->revents = 0;
@@ -179,7 +181,10 @@ poll_files(uint32_t addr, unsigned count, int timed)
 		} else {
 			struct description *f = files[p->fd];
 			int events = POLLIN | POLLRDNORM | POLLOUT;
-			if (f->udp) {
+			if (f->tcp.peer.sin_family) {
+				stream = 1;
+				events = tcp_events(&f->tcp);
+			} else if (f->udp) {
 				if (!udp_ready(f->udp))
 					events &= ~(POLLIN | POLLRDNORM);
 			} else if (is_counter(&f->st)) {
@@ -198,13 +203,15 @@ poll_files(uint32_t addr, unsigned count, int timed)
 			    !(S_ISCHR(f->st.st_mode) && f->st.st_rdev == 2)) {
 				return -ENOTSUP;
 			}
-			p->revents = p->events & events;
+			p->revents = (p->events | POLLHUP | POLLERR) & events;
 		}
 		if (p->revents)
 			ready++;
 	}
 	if (copyout(list, (void *)(uintptr_t)addr, bytes))
 		return -EFAULT;
+	if (!ready && stream)
+		return TCP_WAIT;
 	return ready || timed ? ready : -ENOTSUP;
 }
 
@@ -246,7 +253,7 @@ new_special_fd(void)
 static int
 local_stream(struct description *f)
 {
-	return S_ISSOCK(f->st.st_mode) && !f->udp;
+	return S_ISSOCK(f->st.st_mode) && !f->udp && !f->tcp.peer.sin_family;
 }
 
 static int
@@ -280,6 +287,8 @@ socket_call(int op, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t e, 
 	if (op != SYS_so_socket) {
 		if (!valid(a))
 			return -EBADF;
+		if (files[a]->tcp.peer.sin_family)
+			return tcp_call(&files[a]->tcp, &files[a]->access, op, b, c, d, e);
 		if (local_stream(files[a])) {
 			if (!files[a]->pipe)
 				return -ENOTCONN;
@@ -291,10 +300,14 @@ socket_call(int op, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t e, 
 	}
 	if (a != AF_INET && a != AF_INET6 && a != AF_UNIX)
 		return -EAFNOSUPPORT;
+	int tcp = a == AF_INET && (b & SOCK_TYPE_MASK) == SOCK_STREAM;
 	int raw = (b & SOCK_TYPE_MASK) == SOCK_RAW;
 	if (raw) {
 		if (d || !((a == AF_INET && c == IPPROTO_ICMP) ||
 		    (a == AF_INET6 && c == IPPROTO_ICMPV6)))
+			return -EPROTONOSUPPORT;
+	} else if (tcp) {
+		if (d || (c && c != IPPROTO_TCP) || !tcp_enabled())
 			return -EPROTONOSUPPORT;
 	} else if (a == AF_UNIX) {
 		if ((b & SOCK_TYPE_MASK) != SOCK_STREAM || c || d)
@@ -307,7 +320,9 @@ socket_call(int op, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t e, 
 	if (fd < 0)
 		return fd;
 	struct description *f = files[fd];
-	if (a != AF_UNIX && !(f->udp = udp_open(a, raw))) {
+	if (tcp)
+		f->tcp.peer.sin_family = AF_INET;
+	else if (a != AF_UNIX && !(f->udp = udp_open(a, raw))) {
 		close_file(fd);
 		return -ENOBUFS;
 	}
@@ -695,6 +710,11 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t hig
 			files[c]->refs++;
 			fdflags[c] = b == F_DUPFD ? 0 : FD_CLOEXEC;
 			return c;
+		case F_SETFL:
+			if (!files[a]->tcp.peer.sin_family)
+				return -ENOTSUP;
+			files[a]->access = O_RDWR | (c & (O_NONBLOCK | O_NDELAY));
+			return 0;
 		case F_GETFL: return files[a]->access | files[a]->append;
 		case F_GETFD: return fdflags[a];
 		case F_SETFD: fdflags[a] = c & (FD_CLOEXEC | FD_CLOFORK); return 0;
@@ -736,7 +756,9 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t hig
 			return datalink_ioctl(b, c);
 		if (is_counter(&files[a]->st))
 			return counter_call(&files[a]->event, call, b, c);
-		if (files[a]->udp)
+		if (files[a]->tcp.peer.sin_family)
+			return tcp_call(&files[a]->tcp, &files[a]->access, call, b, c, 0, 0);
+		if (files[a]->udp != NULL)
 			return udp_call(files[a]->udp, call, b, c, 0, 0, 0);
 		if (files[a]->endpoint)
 			return boot_ct_ioctl(files[a]->endpoint, b, c);
@@ -769,7 +791,9 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t hig
 		if (!valid(a) || files[a]->port || (call == SYS_write && files[a]->access == O_RDONLY) ||
 		    (call == SYS_read && files[a]->access == O_WRONLY))
 			return -EBADF;
-		if (files[a]->udp)
+		if (files[a]->tcp.peer.sin_family)
+			return tcp_call(&files[a]->tcp, &files[a]->access, call, b, c, 0, 0);
+		if (files[a]->udp != NULL)
 			return udp_call(files[a]->udp, call, b, c, 0, 0, 0);
 		if (is_counter(&files[a]->st))
 			return counter_call(&files[a]->event, call, b, c);

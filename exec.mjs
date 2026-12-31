@@ -1,8 +1,9 @@
+import {retryStream, tcpWait} from './boot/transport.mjs';
 import {spawnArgs} from './spawn.mjs';
 import {amd64Args, processCall} from './process.mjs';
 import {openArchive} from './archive.mjs';
 
-import {PAGE, TOP, STACK, page, commitAnonymous, initialize, readPath, readVector} from './image.mjs';
+import {initialEnvironment, PAGE, TOP, STACK, page, commitAnonymous, initialize, readPath, readVector} from './image.mjs';
 export {load} from './image.mjs';
 
 export async function probe(module, archive, kernel) {
@@ -68,7 +69,8 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
         argv = ['/usr/bin/amd64/ksh93', ...argv.slice(1)];
         executable = runtime.image;
     }
-    let {app, linker} = initialize(vm, executable, native ? runtime.linker64 : interpreter, argv[0], argv);
+    let {app, linker} = initialize(vm, executable, native ? runtime.linker64 : interpreter,
+        argv[0], argv, initialEnvironment(argv[0], runtime?.network));
     if (sys && rootPid === 1 && !sys.initArenas()) throw Error('vmem_init failed');
     if (native) sys.commitExec(64);
     function recordArgs(vector) {
@@ -445,7 +447,10 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
             if (wide && pos >= 0) vm.pair32(BigInt(pos));
             else vm.result32(pos);
         } else if (sys?.socketCall && event === 256 && vm.ax() >= 230n && vm.ax() <= 246n) {
-            vm.result32(sys.socketCall(Number(vm.ax()), ...args));
+            const call = Number(vm.ax());
+            const invoke = () => sys.socketCall(call, ...args);
+            const rc = invoke();
+            vm.result32(rc === tcpWait ? await retryStream(runtime, invoke, false) : rc);
         } else if (sys?.fileCall && event === 256 && [3, 4, 5, 6, 10, 12, 15, 16, 18, 28, 33, 41, 42, 54, 58, 62, 66, 67, 68, 69, 80, 81, 88, 90, 103, 104, 110, 113, 118, 120, 134, 173, 174, 183, 185, 200, 213, 215, 216, 217, 218, 219, 222, 223, 225, 255].includes(Number(vm.ax()))) {
             const call = Number(vm.ax());
             const at = call >= 66 && call <= 69;
@@ -472,6 +477,10 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
                 (args[3] ? -48 : sys.pollFiles(args[0], args[1], Boolean(args[2] || timedBySignal))) :
                 sys.fileCall(fdCall, ...params);
             let result = invoke();
+            if (result === tcpWait) {
+                vm.result32(await retryStream(runtime, invoke, call === 183, args[2], app.wide));
+                continue;
+            }
             if (timedBySignal && !result) {
                 const frame = await waitTimer(TOP - STACK, TOP);
                 if (frame) {
@@ -480,8 +489,19 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
                 }
                 result = -48;
             }
-            if (call === 183 && !result && args[2])
+            if (call === 183 && !result && args[2]) {
+                // Let the threaded resolver run while curl polls its wake-up fd.
+                if (runtime?.network && !app.wide) {
+                    const from = Number(sys.identity(164));
+                    const to = sys.switchLwp(0);
+                    if (to > 0) {
+                        vm.result32(0);
+                        vm.switchLwp(from, to);
+                        continue;
+                    }
+                }
                 result = await clockCall(199, args[2], 0, 0n);
+            }
             if (call === 54 && result === -11 && [0x63746501, 0x63746502].includes(args[1])) {
                 const from = Number(sys.identity(164));
                 const to = sys.switchLwp(5);

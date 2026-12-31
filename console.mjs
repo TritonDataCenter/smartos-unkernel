@@ -1,4 +1,4 @@
-import {limitHeap, directShell, heapSize, show, verbose} from './desktop/window.mjs';
+import {limitHeap, directShell, heapSize, networkStatus, show, verbose, wispUrl} from './desktop/window.mjs';
 
 import {downloadRelease} from './release.mjs';
 
@@ -22,6 +22,10 @@ function step(text, busy = false) {
 function run(interactive = false) {
     cancelTransfer();
     stop?.();
+    const networkError = $('networkError');
+    networkError.hidden = true;
+    networkError.textContent = '';
+    networkStatus(file && wispUrl ? 'Connecting to Wisp…' : undefined);
     const inspect = $('inspect');
     inspect.hidden = true;
     const history = [];
@@ -76,6 +80,7 @@ function run(interactive = false) {
         interrupt.hidden = true;
         interrupt.onclick = null;
         worker.terminate();
+        if (networkError.hidden) networkStatus();
         inspect.hidden = true;
         inspect.onclick = null;
         form.hidden = true;
@@ -129,6 +134,14 @@ function run(interactive = false) {
     worker.onerror = event => fail(event.message || 'Could not load the startup worker.');
     worker.onmessage = ({data}) => {
         if (data.compat) return limitHeap();
+        if (typeof data.network === 'string') {
+            networkStatus(data.network);
+            const failed = /failed|unavailable|disconnected|error/i.test(data.network);
+            networkError.hidden = !failed;
+            networkError.textContent = failed ? data.network + '. Check Settings → Network.' : '';
+            if (failed) screen.scrollTop = screen.scrollHeight;
+            return;
+        }
         if (data.live || data.instructions) {
             if (commandDeadline) {
                 interrupt.hidden = !data.live;
@@ -225,7 +238,7 @@ function run(interactive = false) {
     };
     arm();
     stop = finish;
-    worker.postMessage({file, shell: interactive, heap});
+    worker.postMessage({file, shell: interactive, heap, wispUrl});
 }
 
 function cancelTransfer(message = '') {

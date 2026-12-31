@@ -1,5 +1,6 @@
 // Window controls and local preferences stay independent of the running guest.
 import {compatMaxMiB} from '../boot/continuations.mjs';
+import {validateWispUrl} from '../wisp.mjs';
 
 const $ = id => document.getElementById(id);
 const dialog = document.querySelector('dialog');
@@ -9,6 +10,45 @@ const modes = name => document.querySelector('input[name=' + name + ']:checked')
 export const heapSize = () => 16 << Number($('heap').value);
 export const directShell = () => modes('mode') === 'shell';
 export const verbose = () => $('verbose').checked;
+
+// Keep the next boot's relay in this page only. A dismissed or invalid
+// draft must never switch the running guest or opt the next one in.
+export let wispUrl = '';
+const enabled = $('wispEnabled'), relay = $('wispUrl');
+function editNetwork() {
+    relay.disabled = !enabled.checked;
+    relay.removeAttribute('aria-invalid');
+    $('wispError').hidden = true;
+}
+function resetNetwork() {
+    enabled.checked = Boolean(wispUrl);
+    relay.value = wispUrl;
+    editNetwork();
+}
+function saveNetwork() {
+    try {
+        wispUrl = enabled.checked ? validateWispUrl(relay.value.trim()) : '';
+    } catch {
+        preferences('net');
+        relay.setAttribute('aria-invalid', 'true');
+        $('wispError').textContent = 'Enter a wss:// URL without credentials, a query or a fragment.' +
+            (location.protocol === 'http:' ? ' A local relay can also use ws://localhost.' : '');
+        $('wispError').hidden = false;
+        relay.focus();
+        return false;
+    }
+    return true;
+}
+enabled.onchange = relay.oninput = editNetwork;
+dialog.onclose = resetNetwork;
+resetNetwork();
+
+export function networkStatus(text = 'Guest network offline') {
+    $('networkStatus').textContent = text;
+    $('network').title = text;
+    $('network').setAttribute('aria-label', text);
+    $('network').classList.toggle('connected', text === 'Wisp connected');
+}
 
 function apply() {
     const size = heapSize() < 1024 ? heapSize() + ' MiB' : heapSize() / 1024 + ' GiB';
@@ -92,9 +132,16 @@ for (const button of dialog.querySelectorAll('[data-panel]'))
 for (const [button, panel] of Object.entries({
     config:'machine', settings:'machine', about:'details', network:'net', storage:'media'
 })) $(button).onclick = () => settings(panel);
-$('close').onclick = $('done').onclick = () => dialog.close();
-$('reboot').onclick = () => { dialog.close(); minimize(false); $('restart').click(); };
-$('change').onclick = () => { dialog.close(); minimize(false); $('open').click(); };
+$('close').onclick = () => dialog.close();
+$('done').onclick = () => { if (saveNetwork()) dialog.close(); };
+for (const [button, action] of [['reboot','restart'], ['change','open']]) {
+    $(button).onclick = () => {
+        if (!saveNetwork()) return;
+        dialog.close();
+        minimize(false);
+        $(action).click();
+    };
+}
 $('save').onclick = () => {
     const blob = new Blob([$('boot').textContent, '\n\n', $('trace').textContent], {type:'text/plain'});
     const link = document.createElement('a');

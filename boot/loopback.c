@@ -1,4 +1,4 @@
-/* Read-only interface configuration for the guest's private loopback. */
+/* Read-only interface configuration for the guest's loopback and optional Wisp link. */
 #include <sys/param.h>
 #include <sys/systm.h>
 #include <sys/socket.h>
@@ -9,10 +9,19 @@
 #include <net/if.h>
 #include <net/if_types.h>
 #include "loopback.h"
+#include "tcp.h"
 
 static void
 address(struct lifreq *r, unsigned af, int mask)
 {
+	if (!strncmp(r->lifr_name, "wisp0", 6)) {
+		struct sockaddr_in *a = (void *)&r->lifr_addr;
+		r->lifr_type = IFT_OTHER;
+		r->lifr_addrlen = 32;
+		a->sin_family = AF_INET;
+		a->sin_addr.s_addr = mask ? 0xffffffff : __builtin_bswap32(0xc0000201);
+		return;
+	}
 	r->lifr_type = IFT_LOOP;
 	r->lifr_addrlen = af == AF_INET ? 8 : 128;
 	if (af == AF_INET) {
@@ -34,17 +43,20 @@ list(unsigned af, int flags, uint32_t dst, int len)
 {
 	if (af && af != AF_INET && af != AF_INET6)
 		return -EAFNOSUPPORT;
-	if (flags & LIFC_EXTERNAL_SOURCE)
-		return 0;
-	struct lifreq records[2] = {0};
+	struct lifreq records[3] = {0};
 	unsigned n = 0;
 	for (unsigned family = AF_INET; ; family = AF_INET6) {
-		if (!af || af == family) {
+		if (!(flags & LIFC_EXTERNAL_SOURCE) && (!af || af == family)) {
 			bcopy("lo0", records[n].lifr_name, 4);
 			address(&records[n++], family, 0);
 		}
 		if (family == AF_INET6)
 			break;
+	}
+	/* libresolv_joy checks LIFC_EXTERNAL_SOURCE before sending DNS. */
+	if (tcp_enabled() && (!af || af == AF_INET)) {
+		bcopy("wisp0", records[n].lifr_name, 6);
+		address(&records[n++], AF_INET, 0);
 	}
 	if (len < 0)
 		return n;
@@ -77,24 +89,25 @@ udp_ioctl(unsigned af, unsigned cmd, uint32_t ptr)
 	struct lifreq r = {0};
 	if (copyin(buf, r.lifr_name, sizeof (r.lifr_name)))
 		return -EFAULT;
-	if (strncmp(r.lifr_name, "lo0", 4))
+	int wisp = tcp_enabled() && af == AF_INET && !strncmp(r.lifr_name, "wisp0", 6);
+	if (!wisp && strncmp(r.lifr_name, "lo0", 4))
 		return -ENXIO;
-	r.lifr_type = IFT_LOOP;
+	r.lifr_type = wisp ? IFT_OTHER : IFT_LOOP;
 	switch (cmd) {
 	case SIOCGLIFADDR:
 	case SIOCGLIFSUBNET:
 	case SIOCGLIFNETMASK:
 		address(&r, af, cmd == SIOCGLIFNETMASK);
-		if (cmd == SIOCGLIFSUBNET && af == AF_INET)
+		if (!wisp && cmd == SIOCGLIFSUBNET && af == AF_INET)
 			((struct sockaddr_in *)&r.lifr_addr)->sin_addr.s_addr = 127;
 		break;
 	case SIOCGLIFFLAGS:
-		r.lifr_flags = IFF_UP | IFF_LOOPBACK | IFF_RUNNING |
+		r.lifr_flags = IFF_UP | (wisp ? 0 : IFF_LOOPBACK) | IFF_RUNNING |
 		    (af == AF_INET ? IFF_IPV4 : IFF_IPV6);
 		break;
 	case SIOCGLIFDADSTATE: r.lifr_dadstate = DAD_DONE; break;
-	case SIOCGLIFINDEX: r.lifr_index = 1; break;
-	case SIOCGLIFMTU: r.lifr_mtu = 8192; break;
+	case SIOCGLIFINDEX: r.lifr_index = wisp ? 2 : 1; break;
+	case SIOCGLIFMTU: r.lifr_mtu = wisp ? 1500 : 8192; break;
 	case SIOCGLIFZONE:
 	case SIOCGLIFGROUPNAME:
 	case SIOCGLIFMETRIC: break;

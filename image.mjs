@@ -86,6 +86,13 @@ export function load(vm, bytes, base) {
 }
 
 // Initial stack consumed by the i386 or amd64 runtime linker.
+export function initialEnvironment(program, network) {
+    if (program === '/sbin/init') return [];
+    const env = ['PATH=/sbin:/usr/bin:/usr/sbin', 'HOME=/', 'LOGNAME=root', 'TERM=dumb', 'PS1=smartos# '];
+    if (network) env.push('CURL_CA_BUNDLE=/usr/share/ca-certificates/cacert.pem');
+    return env;
+}
+
 function stack(vm, app, linker, program, argv, environment) {
     for (let i = STACK / PAGE; i > 1; i--) page(vm, TOP - i * PAGE, 6);
     const last = page(vm, TOP - PAGE, 6);
@@ -100,8 +107,7 @@ function stack(vm, app, linker, program, argv, environment) {
         return cursor;
     });
     const args = strings(argv);
-    const env = strings(environment ?? (program === '/sbin/init' ? [] :
-        ['PATH=/sbin:/usr/bin:/usr/sbin', 'HOME=/', 'LOGNAME=root', 'TERM=dumb', 'PS1=smartos# ']));
+    const env = strings(environment ?? initialEnvironment(program));
     const path = argv[0] === program ? args[0] : strings([program])[0];
     last.set(new TextEncoder().encode('i86pc\0'), platform % PAGE);
     crypto.getRandomValues(last.subarray(PAGE - 16));

@@ -1,3 +1,4 @@
+import {transport} from './transport.mjs';
 import {random} from '../process.mjs';
 import {continuations} from './continuations.mjs';
 import {stacks} from './stacks.mjs';
@@ -38,6 +39,7 @@ export async function start(module, mib = 128, read, {clock = realtime, guest} =
             result = await guest?.enter(kernel, files, events, bridge.promising);
         }),
         park: threads.park,
+        tcp: (...args) => transport(guest?.network, kernel.memory, ...args),
         now: () => BigInt(Math.trunc((clock.now() - origin) * 1e6)),
         seconds: () => BigInt(Math.floor(Date.now() / 1000)),
         wallMillis: () => BigInt(Date.now()),

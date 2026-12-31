@@ -1,3 +1,4 @@
+import {wisp} from '../wisp.mjs';
 import {start, formatBoot, cachedDisk} from './start.mjs';
 import {complete} from './complete.mjs';
 import {nativeSupport} from './continuations.mjs';
@@ -46,7 +47,7 @@ async function offerDiagnostics(boot, events) {
     if (await pending.promise === true) return output => readLine(output, events, boot.program);
 }
 
-self.onmessage = async ({data: {file, shell, line, inspect, completion, heap, interrupt}}) => {
+self.onmessage = async ({data: {file, shell, line, inspect, completion, heap, interrupt, wispUrl}}) => {
     if (interrupt) {
         if (runtime?.canStop && !pending) {
             runtime.interrupted = true;
@@ -79,6 +80,17 @@ self.onmessage = async ({data: {file, shell, line, inspect, completion, heap, in
                 await new Promise(resolve => setTimeout(resolve, 0));
             };
         }
+        if (runtime && wispUrl) {
+            const status = network => postMessage({network});
+            try {
+                const relay = wisp(wispUrl, status);
+                await relay.ready();
+                runtime.network = relay;
+                status('Wisp connected');
+            } catch {
+                status('Wisp unavailable');
+            }
+        }
         if (runtime && shell) runtime.mountUsr = true;
         if (runtime && !shell) {
             runtime.diagnostics = offerDiagnostics;
@@ -104,5 +116,7 @@ self.onmessage = async ({data: {file, shell, line, inspect, completion, heap, in
             ? 'Kernel trap while starting with this archive. Check for an unpacked UFS1 image.'
             : error.message;
         postMessage({target, text: 'Stopped · ' + message, done: true, failed: true});
+    } finally {
+        runtime?.network?.shutdown();
     }
 };

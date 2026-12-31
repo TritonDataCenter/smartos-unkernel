@@ -37,6 +37,7 @@
 <form hidden><input id="command" aria-label="Shell command" autocomplete="off" spellcheck="false" autocapitalize="off"><button type="submit">Send</button></form>
 <div id="matches" role="status"></div>
 </section>
+<div id="networkError" class="error" role="alert" hidden></div>
 <div id="message" role="status"></div>
 <button hidden class="primary" id="inspect"><svg><use href="#term"/></svg>Inspect boot in Korn shell</button>
 </div>
@@ -99,11 +100,22 @@
 <button id="change">Choose another image…</button>
 <h3>Session</h3><p>There is no persistent data disk. You can save the kernel and execution logs locally.</p>
 <button id="save">Save logs…</button></section>
-<section id="net" hidden><h2>Network</h2><p>The SmartOS guest is offline. Its loopback interface (lo0) supports UDP and ICMP echo over IPv4 and IPv6.</p>
-<h3>Test loopback</h3><pre>ifconfig -a
+<section id="net" hidden><h2>Network</h2>
+<p id="networkStatus" role="status">Guest network offline</p>
+<label><input id="wispEnabled" type="checkbox" autocomplete="off"> Use a Wisp relay for outbound TCP only</label>
+<p>Only use a relay you trust. Its operator can see connection destinations and any plaintext traffic.</p>
+<label for="wispUrl">Wisp relay URL</label>
+<input type="url" id="wispUrl" placeholder="wss://relay.example.org/wisp/" disabled autocomplete="off" spellcheck="false" autocapitalize="off" aria-describedby="wispError wispHelp">
+<p id="wispError" role="alert" hidden></p>
+<p id="wispHelp">Use a secure WebSocket URL without credentials. Reloading this page clears the setting.</p>
+<h3>Test the relay</h3>
+<pre>curl -I https://tritoncloud.io/</pre>
+<p>Wisp resolves hostnames at connection time. The guest sees temporary addresses starting at 198.18.0.1.</p>
+<h3>Test loopback</h3>
+<p>Ping stays local. The loopback interface (lo0) supports UDP and ICMP echo over IPv4 and IPv6.</p>
+<pre>ifconfig -a
 ping 127.0.0.1
-ping ::1</pre>
-<h3>External connectivity</h3><p>No external interface, DNS service or Wisp relay is connected. Packets stay inside this guest.</p></section>
+ping ::1</pre></section>
 <section id="display" hidden><h2>Display</h2>
 <label for="font">Terminal font size <output id="pixels"></output></label>
 <input type="range" id="font" min="12" max="22" step="1" value="14">
@@ -120,7 +132,7 @@ uname -a
 ls /etc</pre><p>Use Tab to complete a command or path, Shift+Tab to leave the prompt, and ↑ or ↓ for history. Use Stop or Ctrl+C to end a running monitor. Type <code>exit</code> to end the session.</p>
 <p>Wallpaper by Paul Jarvis on Unsplash.</p></section>
 </article></div>
-<footer><span>Machine changes apply on restart.</span><button id="reboot">Reboot</button><button class="primary" id="done">Done</button></footer>
+<footer><span>Machine and network changes apply on restart.</span><button id="reboot">Reboot</button><button class="primary" id="done">Done</button></footer>
 </dialog>
 <script type="module" src="./console.mjs"></script>
 </html>

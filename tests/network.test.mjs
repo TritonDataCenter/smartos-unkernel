@@ -98,3 +98,75 @@ test('ICMP mailboxes check addresses, preserve data and checksum odd-length pack
         }
     }});
 });
+
+test('guest curl resolves through Wisp and waits for a delayed response', pi, async () => {
+    const shell = guest(cpu, undefined, ['/sbin/sh', '-c',
+        'curl -fsS --max-time 5 http://guest.example/demo']);
+    shell.mountUsr = true;
+    const opened = [], closed = [];
+    let request = '', response, waits = 0;
+    shell.network = {
+        open(id, host, port) { opened.push([id, host, port]); return 0; },
+        send(id, bytes) { request += new TextDecoder().decode(bytes); return bytes.length; },
+        events() { return response ? 5 : 4; },
+        async wait() {
+            waits++;
+            response = Buffer.from('HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello');
+        },
+        recv(id, dst, peek) {
+            if (!response) return -11;
+            const n = response.copy(dst);
+            if (!peek) response = response.subarray(n);
+            return n;
+        },
+        error() { return 0; },
+        close(id) { closed.push(id); }
+    };
+    const {result} = await run(shell);
+    assert.equal(result.exitCode, 0, result.output);
+    assert.equal(result.output, 'hello');
+    assert.deepEqual(opened, [[1, 'guest.example', 80]]);
+    assert.deepEqual(closed, [1]);
+    assert.match(request, /^GET \/demo HTTP\/1.1\r\nHost: guest.example\r\n/);
+    assert.ok(waits);
+});
+
+test('TCP is opt-in and a failed copyout preserves queued bytes across dup', pi, async () => {
+    const {vm} = guest(cpu);
+    const bytes = new Uint8Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
+    let consumed = false, closed = 0;
+    const runtime = {vm, enter({socketCall: sock, fileCall: file}) {
+        assert.equal(sock(230, 2, 2, 6), -120);
+        runtime.network = {
+            open(id, host, port) {
+                assert.deepEqual([host, port], ['192.0.2.7', 443]);
+                return 0;
+            },
+            recv(id, dst, peek) {
+                if (consumed) return -11;
+                dst[0] = 42;
+                if (!peek) consumed = true;
+                return 1;
+            },
+            close() { closed++; }
+        };
+        const fd = sock(230, 2, 0x100002, 6);
+        assert.ok(fd >= 3);
+        bytes.set([2, 0, 1, 187, 127, 0, 0, 1]);
+        assert.equal(sock(235, fd, 4096, 16), -128);
+        bytes.set([192, 0, 2, 7], 4);
+        assert.equal(sock(235, fd, 4096, 16), 0);
+        const dup = file(62, fd, 0, 12);
+        assert.equal(dup, 12);
+        assert.equal(file(6, fd), 0);
+        assert.equal(closed, 0);
+        assert.equal(sock(237, dup, 8192, 1, 0), -14);
+        assert.equal(consumed, false);
+        assert.equal(file(3, dup, 4160, 1), 1);
+        assert.equal(bytes[64], 42);
+        assert.equal(file(3, dup, 4160, 1), -11);
+        assert.equal(file(6, dup), 0);
+        assert.equal(closed, 1);
+    }};
+    await run(runtime);
+});

@@ -257,7 +257,7 @@ selects the kernel heap, startup program and verbose output for the next
 run. Reboot restarts with the same file. Display adjusts font size,
 terminal colors, translucency and wallpaper immediately. Storage shows
 the image size and exports diagnostic logs, which can contain local
-paths and command arguments. Network lists the available loopback protocols and sample ping commands.
+paths and command arguments. Network configures the optional Wisp relay and shows local ping examples.
 The console reports the running shell's ISA directly from the CPU mode at the first prompt.
 All settings and the file selection last only for this page. The guest
 has no persistent disk. Opening a new image, restarting or choosing
@@ -466,7 +466,7 @@ and resident svc.configd with the stopped boot. Try each command separately.
 
 Both repository queries for filesystem/root report online. The datalink
 manager registers its own door. net-ipmgmt still fails and the guest
-has no NIC or socket backend.
+has no managed physical NIC. Wisp runs independently of SMF.
 The worker retains the boot trace while the shell is open. On exit, it
 appends the shell trace and finishes the kernel thread. The original
 boot console output is in Trace. For a fast independent session, use
@@ -536,14 +536,14 @@ memory, variables and descriptors. Try the following lines separately.
 Guest libsocket can connect a pair of AF_UNIX stream descriptors for
 child process I/O. These share the bounded full-duplex pipe queues.
 Read, write, unflagged send and recv work on connected pairs. Named
-sockets, ancillary data and external connections are unavailable.
+Unix sockets and ancillary data are unavailable.
 
 Each kernel instance owns its lo0 interface and up to 32 IPv4 or IPv6
 UDP or raw ICMP echo sockets. The read-only interface ioctls serve ifconfig and ipadm.
-Only 127.0.0.1 and ::1 are reachable. Each socket holds one datagram up
-to 8192 bytes. Empty reads and full queues return EAGAIN. There is no
-general blocking wait, TCP, multicast, external link or Wisp connection.
-See [loopback networking](NETWORK.md) for the ping and socket limits.
+These datagrams stay local. Each socket holds one datagram up to 8192
+bytes. Empty reads and full queues return EAGAIN. For outbound IPv4 TCP
+and hostname resolution, configure a trusted Wisp relay and reboot.
+See [guest networking](NETWORK.md) for setup, limits and tests.
 
 Restart discards this worker and uses the selected startup mode. The shell
 accepts 4095 bytes per line with a 64 KiB transcript. It can run

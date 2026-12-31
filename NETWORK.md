@@ -1,4 +1,46 @@
-# Guest loopback
+# Guest networking
+
+## Optional outbound TCP
+
+The default is offline. In **Settings → Network**, check **Use a Wisp relay**,
+enter a trusted Wisp v1 endpoint such as `wss://relay.example.org/wisp/`
+and click **Reboot**. Use your own URL. Allow the page origin on your relay.
+The relay can see destinations and plaintext traffic. Only enable it for
+images you trust. The browser retains the endpoint for this page only.
+Plain ws:// is limited to a loopback relay on a local HTTP development page.
+
+```sh
+ifconfig -a
+getent hosts tritoncloud.io
+curl -sS -o /dev/null -w '%{http_code}\n' https://tritoncloud.io/
+```
+
+The worker opens one WebSocket per image session. A failed handshake
+leaves the shell offline. Restart to reconnect after a disconnect. The
+guest sees a read-only wisp0 IPv4 interface. The local resolver answers A
+queries with stable addresses starting at 198.18.0.1 for up to 256 names.
+The relay resolves the actual name when TCP connects. Even an unknown name
+can get a local address. AAAA queries return no data. The standalone shell
+sets CURL_CA_BUNDLE to the guest's /usr/share/ca-certificates/cacert.pem.
+TLS runs in the guest. The browser supplies no host CA files.
+
+This is a socket transport for outbound TCP, without inbound listeners,
+external UDP, external ICMP, or Tailscale. The relay controls which hosts
+and ports are reachable. Wisp v1 has no connect acknowledgement or TCP
+half-close. Refusals arrive as socket errors after connect. The client
+limits each worker to 16 streams, 1 MiB of queued input per stream and
+15 seconds per blocking wait. A relay must enforce its own destination,
+address, origin and resource policies.
+
+Run the local tests with PI set to an unpacked boot_archive. These use a
+test transport and require no relay.
+
+```sh
+make site
+node --experimental-wasm-jspi --test tests/{network,dns,wisp}.test.mjs
+```
+
+## Guest loopback
 
 The SmartOS platform's i386 `/usr/sbin/ping` runs through its own resolver
 and socket calls. libc probes `/dev/udp` and `/dev/udp6` for configured
@@ -22,8 +64,8 @@ ping ::1
 ping -ns 127.0.0.1 57 2
 ```
 
-No packets leave the guest. Off-link IP literals resolve but sending fails
-with `Network is unreachable`. There is no external DNS server or tunnel.
+ICMP packets stay inside this guest, even with Wisp. Off-link IP literals
+resolve but sending fails with `Network is unreachable`.
 This is an echo-only implementation. It supports a single i386 XPG4.2
 iovec, payloads fitting the 8192-byte lo0 MTU, and no fragmentation or
 outbound ancillary data. UDP continues to use separate local port queues.
