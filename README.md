@@ -92,13 +92,23 @@ distributing a combined build.
     make probe test audit
     make serve
 
-Go to http://127.0.0.1:8048/ and choose that file. The page reads only
-the UFS blocks it needs using the browser File API. The server exposes
-only build/site. For automated verification with Python Playwright and
-Chromium installed, run `make site && python3 tests/browser.py`.
-The PI integration test is skipped when PI is unset.
+Go to http://127.0.0.1:8048/ to run early startup in a fresh worker.
+Select the trusted file to restart with boot_ufs enabled. Restart repeats
+the run with the current selection. The worker uses FileReaderSync for
+each requested block and is terminated after 30 seconds if stalled.
+No upload is required. The server exposes only build/site.
 
-The reference PI is 20260831T080059Z. The reader supports its UFS1
+The upper log comes from boot.wasm. After its intentional stop, the
+worker passes copies of the two ELF files to the separate kwemu test
+(cpu.wasm and kernel.wasm) and prints its trace in the lower log.
+This handoff happens in JavaScript. It does not run the kernel exec path.
+The command-line `make probe` still uses the independent JS UFS reader.
+
+For automated verification with Python Playwright and Chromium installed,
+run `make site && python3 tests/browser.py` with PI set to the reference
+image. Node skips the PI integration tests when PI is unset.
+
+The reference PI is 20260831T080059Z. The JS reader supports its UFS1
 layout, direct and single-indirect blocks and ordinary files. It maps
 the i386 executable and interpreter, builds a minimal initial stack,
 then enters the interpreter. One T_GETHRESTIME request is served with
@@ -172,4 +182,4 @@ lgrp_init before startup. Compiling i86pc/os/startup.c directly fails at
 intel/asm/mmu.h because it emits privileged x86 CR4 operations. The wasm
 platform needs to describe its linear memory and page tables directly.
 The x86 ABI definitions used in this cross-compile are provisional.
-The early startup target has no root filesystem or user processes yet.
+The early startup target has no VFS root mount or user processes yet.

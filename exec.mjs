@@ -77,7 +77,10 @@ function readPath(vm, ptr) {
 }
 
 export async function probe(module, archive, kernel) {
-    const read = await openArchive(archive);
+    return probeFiles(module, await openArchive(archive), kernel);
+}
+
+export async function probeFiles(module, read, kernel) {
     const vm = new WebAssembly.Instance(module).exports;
     const app = load(vm, await read('/sbin/init'), 0);
     if (!app.phdr || app.interp !== '/lib/ld.so.1')

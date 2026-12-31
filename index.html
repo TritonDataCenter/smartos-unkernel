@@ -2,45 +2,76 @@
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>SmartOS · x86 startup test</title>
+<title>SmartOS · Early kernel startup</title>
 <style>
-:root { color-scheme: dark; background:#101822; color:#edf6ff; font:17px/1.55 system-ui }
-main { width:min(44rem,90%); margin:10vh auto }
-small { color:#70d5c7; font: bold 14px monospace; letter-spacing:.08em }
-h1 { font-size:clamp(2rem,6vw,3rem); line-height:1.15; margin:.5em 0 }
-p { color:#c3d0df }
-input { max-width:100%; margin:1rem 0 }
-input::file-selector-button { background:#70d5c7; color:#101822; padding:.8rem 1rem;
+:root { color-scheme:dark; background:#101822; color:#edf6ff; font:17px/1.55 system-ui }
+main { width:min(46rem,92%); margin:clamp(2rem,6vh,5rem) auto }
+small { color:#70d5c7; font:bold 14px monospace; letter-spacing:.08em }
+h1 { font-size:clamp(2rem,6vw,2.8rem); line-height:1.15; margin:.35em 0 }
+h2 { font-size:1.3rem; margin:1.4em 0 0 }
+p { color:#c3d0df; margin:.65rem 0 1rem }
+input { max-width:100%; font-size:.88rem }
+input::file-selector-button, button { background:#70d5c7; color:#101822; padding:.7rem 1rem;
   border:none; border-radius:5px; margin-right:1em; font-weight:bold; cursor:pointer }
-pre { background:#080e15; border-left:3px solid #70d5c7; padding:1.5em;
-  white-space:pre-wrap; overflow-wrap:anywhere; font:15px/1.8 monospace }
+button { background:transparent; border:1px solid #598880; color:#92e5d8; margin:0 }
+button:hover { background:#1d343a }
+button:disabled, input:disabled { opacity:.65 }
+header { display:flex; align-items:center; justify-content:space-between; gap:.5rem }
+pre { background:#080e15; border-left:3px solid #70d5c7; padding:1.1em 1.3em;
+  white-space:pre-wrap; overflow-wrap:anywhere; font:clamp(13px,2.5vw,15px)/1.7 monospace }
+pre[data-failed] { border-color:#ffb399 }
 </style>
 <main>
-<small>SMARTOS / WASM64</small>
-<h1>Trace x86 startup</h1>
-<p>Choose an unpacked SmartOS <code>boot_archive</code> to run the 32-bit runtime linker
-for <code>/sbin/init</code>. The test stops when the linker calls <code>resolvepath</code>. It runs locally in this tab and never uploads the image.</p>
+<header><small>SMARTOS / WASM64</small><button type="button">Restart</button></header>
+<h1>Early kernel startup</h1>
+<p>illumos runs on one virtual CPU with a 16 MiB heap. Startup stops before
+STREAMS initialization. No threads have switched and no shell is running.</p>
+<pre id="boot" role="status" aria-label="Kernel startup"></pre>
+<h2>Read a SmartOS boot archive</h2>
+<p>Choose a trusted, unpacked <code>boot_archive</code> to restart with the illumos UFS boot reader.
+The image stays on this device.</p>
 <input type="file" aria-label="SmartOS boot archive">
-<pre role="status">Waiting for a UFS boot archive…</pre>
-<p>This is a user-mode test. The illumos kernel and shell are still to come.</p>
+<h2>x86 runtime linker</h2>
+<p>A separate kwemu test uses the files read by illumos. It runs the 32-bit linker
+for <code>/sbin/init</code> until the first unsupported system call.</p>
+<pre id="trace" role="status" aria-label="Linker trace"></pre>
 </main>
 <script type="module">
-import {probe, describe} from './exec.mjs';
 const input = document.querySelector('input');
-const log = document.querySelector('pre');
-input.onchange = async () => {
-    if (!input.files.length) return;
-    input.disabled = true;
-    log.textContent = 'Loading kwemu and reading the archive…';
-    try {
-        const wasm = await WebAssembly.compileStreaming(fetch('cpu.wasm'));
-        const kernel = await WebAssembly.compileStreaming(fetch('kernel.wasm'));
-        log.textContent = describe(await probe(wasm, input.files[0], kernel));
-    } catch (error) {
-        log.textContent = 'Stopped · ' + error.message;
-    } finally {
-        input.disabled = false;
+const restart = document.querySelector('button');
+const logs = {boot: document.querySelector('#boot'), trace: document.querySelector('#trace')};
+
+function run() {
+    const file = input.files[0];
+    input.disabled = restart.disabled = true;
+    logs.boot.textContent = 'Starting illumos…';
+    logs.trace.textContent = file ? 'Waiting for boot_ufs…' : 'Waiting for a UFS boot archive…';
+    for (const log of Object.values(logs)) log.removeAttribute('data-failed');
+
+    const worker = new Worker('./boot/worker.mjs', {type: 'module'});
+    let current = 'boot';
+    const timer = setTimeout(() => fail('Test timed out'), 30000);
+    function finish() {
+        clearTimeout(timer);
+        worker.terminate();
+        input.disabled = restart.disabled = false;
     }
-};
+    function fail(message) {
+        logs[current].textContent = message;
+        logs[current].toggleAttribute('data-failed', true);
+        if (current === 'boot') logs.trace.textContent = 'Linker test skipped.';
+        finish();
+    }
+    worker.onerror = event => fail(event.message || 'Could not load the startup worker.');
+    worker.onmessage = ({data: {target, text, done, failed}}) => {
+        if (failed) return fail(text);
+        logs[target].textContent = text;
+        if (done) finish();
+        else current = 'trace';
+    };
+    worker.postMessage(file);
+}
+input.onchange = restart.onclick = run;
+run();
 </script>
 </html>
