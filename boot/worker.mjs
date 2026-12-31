@@ -16,7 +16,7 @@ function readLine(output, events) {
     return pending.promise;
 }
 
-self.onmessage = async ({data: {file, shell, line}}) => {
+self.onmessage = async ({data: {file, shell, line, heap = 16}}) => {
     if (pending) {
         pending.resolve(line);
         pending = undefined;
@@ -33,11 +33,15 @@ self.onmessage = async ({data: {file, shell, line}}) => {
                 postMessage({target: 'trace', text});
             };
         }
-        const {events, result} = await start(module, 16, file && disk(file), {guest: runtime});
+        const {events, result} = await start(module, heap, file && disk(file), {guest: runtime});
         postMessage({target, text: formatBoot(events, runtime?.program), done: !file});
         if (!file) return;
         target = 'trace';
-        postMessage({target, text: describe({...result, output: ''}), output: result.output, done: true});
+        const text = describe({...result, output: ''});
+        const summary = text.split('\n').findLast(line =>
+            /^(PID \d+ · |Exited with status |Instructions retired)/.test(line));
+        postMessage({target, text, summary, exited: result.exitCode != null,
+            output: result.output, done: true});
     } catch (error) {
         const message = file && target === 'boot' && error instanceof WebAssembly.RuntimeError
             ? 'Kernel trap while starting with this archive. Check for an unpacked UFS1 image.'

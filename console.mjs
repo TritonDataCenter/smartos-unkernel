@@ -1,42 +1,67 @@
+import {directShell, heapSize, show, verbose} from './desktop/window.mjs';
+
+const $ = id => document.getElementById(id);
 const input = document.querySelector('input[type=file]');
-const restart = document.querySelector('header button');
-const shell = document.querySelector('#shell');
-const terminal = document.querySelector('#terminal');
-const output = document.querySelector('#output');
-const form = document.querySelector('form');
-const command = document.querySelector('#command');
-const logs = {boot: document.querySelector('#boot'), trace: document.querySelector('#trace')};
-let stop;
+const command = $('command'), form = command.form;
+const screen = $('screen');
+let stop, file;
+
+new ResizeObserver(() => {
+    if (!form.hidden && !screen.hidden) screen.scrollTop = screen.scrollHeight;
+}).observe(screen);
+
+function step(text, busy = false) {
+    const status = document.createElement('span');
+    status.textContent = busy ? '[ .. ] ' : '[ OK ] ';
+    if (busy) status.className = 'busy';
+    $('steps').append(status, text + '\n');
+}
 
 function run(interactive = false) {
     stop?.();
-    const file = input.files[0];
-    terminal.hidden = form.hidden = true;
-    shell.disabled = true;
-    output.textContent = command.value = '';
-    logs.boot.textContent = 'Starting illumos…';
-    logs.trace.textContent = file ? 'Waiting for boot_ufs…' : 'Waiting for a UFS boot archive…';
-    for (const log of Object.values(logs)) log.removeAttribute('data-failed');
+    const history = [];
+    let cursor = 0, current = 'boot', timer, started = false, progress;
+    $('terminal').hidden = form.hidden = true;
+    $('choose').hidden = Boolean(file);
+    $('filename').textContent = file ? file.name + ' · ' + (file.size / 1048576).toFixed(1) + ' MiB' : 'No image selected';
+    $('shell').disabled = !file || interactive;
+    $('output').textContent = command.value = $('steps').textContent = $('message').textContent = '';
+    $('message').className = '';
+    $('state').textContent = 'Starting';
+    $('boot').textContent = 'Starting illumos…';
+    $('trace').textContent = file ? 'Waiting for boot_ufs…' : 'Waiting for a UFS boot archive…';
+    show('screen');
+    const worker = new Worker('./boot/worker.mjs', {type:'module'});
+    const detailed = verbose(), heap = heapSize();
 
-    const worker = new Worker('./boot/worker.mjs', {type: 'module'});
-    let current = 'boot', timer;
     function arm() {
+        clearTimeout(timer);
         timer = setTimeout(() => fail('Guest timed out'), interactive ? 30000 : 60000);
     }
-    function finish() {
+    function finish(status) {
         clearTimeout(timer);
-        worker.onmessage = worker.onerror = form.onsubmit = null;
+        worker.onmessage = worker.onerror = form.onsubmit = command.onkeydown = null;
         worker.terminate();
         form.hidden = true;
-        shell.disabled = !file;
+        $('state').textContent = status;
+        $('shell').disabled = !file;
         stop = undefined;
     }
     function fail(message) {
-        logs[current].textContent = message;
-        logs[current].toggleAttribute('data-failed', true);
-        if (current === 'boot') logs.trace.textContent = 'Linker test skipped.';
-        finish();
+        $(current).textContent = message;
+        if (current === 'boot') $('trace').textContent = 'Linker test skipped.';
+        $('message').textContent = message;
+        $('message').className = 'error';
+        if (!file) $('welcome').hidden = true;
+        screen.scrollTop = screen.scrollHeight;
+        finish('Stopped');
     }
+    command.onkeydown = event => {
+        if (!['ArrowDown','ArrowUp'].includes(event.key)) return;
+        event.preventDefault();
+        cursor = Math.min(history.length, Math.max(0, cursor + (event.key === 'ArrowUp' ? -1 : 1)));
+        command.value = history[cursor] ?? '';
+    };
     form.onsubmit = event => {
         event.preventDefault();
         if (command.disabled) return;
@@ -45,6 +70,8 @@ function run(interactive = false) {
             command.reportValidity();
             return;
         }
+        if (command.value && history.at(-1) !== command.value) history.push(command.value);
+        cursor = history.length;
         command.disabled = true;
         worker.postMessage({line: command.value});
         command.value = '';
@@ -53,34 +80,72 @@ function run(interactive = false) {
     worker.onerror = event => fail(event.message || 'Could not load the startup worker.');
     worker.onmessage = ({data}) => {
         if (data.failed) return fail(data.text);
-        if (data.output != null) {
-            terminal.hidden = false;
-            output.textContent = data.output;
-            output.scrollTop = output.scrollHeight;
+        $(data.target).textContent = data.text;
+        if (data.target === 'boot' && !started) {
+            started = true;
+            step('Started illumos on WebAssembly');
+            step('Initialized CPU 0 and ' + heap + ' MiB kernel heap');
+            if (file) step('Loaded ' + file.name);
+            if (detailed) $('steps').append(data.text + '\n');
         }
-        logs[data.target].textContent = data.text;
-        if (data.done) return finish();
+        if (data.output != null) {
+            $('terminal').hidden = false;
+            $('output').textContent = data.output;
+        }
+        if (data.done) {
+            if (!file) return finish('Waiting for image');
+            progress?.remove();
+            $('message').textContent = data.summary;
+            if (!interactive) $('message').append('\nOpen Trace for details or start a separate shell.');
+            screen.scrollTop = screen.scrollHeight;
+            return finish(data.exited ? 'Exited' : 'Stopped');
+        }
         current = 'trace';
-        if (!interactive && file && data.target === 'trace') {
-            // The boot can spend minutes in the repository. Allow a fresh
-            // shell immediately and time out only if progress stops.
-            shell.disabled = false;
-            clearTimeout(timer);
+        if (!interactive && data.target === 'trace') {
+            if (data.text.startsWith('Completed door calls')) {
+                if (!progress) {
+                    progress = document.createElement('div');
+                    $('steps').append(progress);
+                }
+                progress.textContent = '[ .. ] ' + data.text.split('\n')[0];
+            } else step(data.text, true);
+            $('state').textContent = 'Starting services';
             arm();
         }
         if (data.waiting) {
             clearTimeout(timer);
-            logs.trace.textContent = 'Korn shell is waiting for input.';
+            if (form.hidden) step('Korn shell · standalone session');
+            $('state').textContent = 'Shell ready';
+            $('trace').textContent = 'Korn shell is waiting for input.';
             form.hidden = command.disabled = false;
-            command.focus();
+            if (!screen.hidden && !document.querySelector('dialog').open) command.focus();
         }
+        screen.scrollTop = screen.scrollHeight;
     };
     arm();
     stop = finish;
-    worker.postMessage({file, shell: interactive});
+    worker.postMessage({file, shell: interactive, heap});
 }
 
+function load(image) {
+    if (!image) return;
+    file = image;
+    run(directShell());
+}
+input.onchange = () => { load(input.files[0]); input.value = ''; };
+$('pick').onclick = $('open').onclick = () => input.click();
+$('restart').onclick = () => run(file && directShell());
+$('shell').onclick = () => run(true);
 command.oninput = () => command.setCustomValidity('');
-input.onchange = restart.onclick = () => run();
-shell.onclick = () => run(true);
+screen.onclick = () => { if (!form.hidden && !getSelection().toString()) command.focus(); };
+window.ondragover = event => {
+    event.preventDefault();
+    if (!document.querySelector('dialog').open) document.body.classList.add('drag');
+};
+window.ondragleave = event => { if (!event.relatedTarget) document.body.classList.remove('drag'); };
+window.ondrop = event => {
+    event.preventDefault();
+    document.body.classList.remove('drag');
+    if (!document.querySelector('dialog').open) load(event.dataTransfer.files[0]);
+};
 run();

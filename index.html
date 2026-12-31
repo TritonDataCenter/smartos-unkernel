@@ -1,62 +1,112 @@
 <!doctype html>
 <html lang="en">
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>SmartOS · Guest console</title>
-<style>
-:root { color-scheme:dark; background:#101822; color:#edf6ff; font:17px/1.55 system-ui }
-main { width:min(46rem,92%); margin:clamp(2rem,6vh,5rem) auto }
-small { color:#70d5c7; font:bold 14px monospace; letter-spacing:.08em }
-h1 { font-size:clamp(2rem,6vw,2.8rem); line-height:1.15; margin:.35em 0 }
-h2 { font-size:1.3rem; margin:1.4em 0 0 }
-p { color:#c3d0df; margin:.65rem 0 1rem }
-input { max-width:100%; font-size:.88rem }
-input::file-selector-button, button { background:#70d5c7; color:#101822; padding:.7rem 1rem;
-  border:none; border-radius:5px; margin-right:1em; font-weight:bold; cursor:pointer }
-button { background:transparent; border:1px solid #598880; color:#92e5d8; margin:0 }
-button:hover { background:#1d343a }
-button:disabled, input:disabled { opacity:.65 }
-header { display:flex; align-items:center; justify-content:space-between; gap:.5rem }
-pre { background:#080e15; border-left:3px solid #70d5c7; padding:1.1em 1.3em;
-  white-space:pre-wrap; overflow-wrap:anywhere; font:clamp(13px,2.5vw,15px)/1.7 monospace }
-pre[data-failed] { border-color:#ffb399 }
-.controls, form { display:flex; align-items:center; gap:.6rem; flex-wrap:wrap }
-form[hidden] { display:none }
-#output { max-height:42vh; overflow:auto; margin-bottom:.55rem }
-#command { min-width:0; flex:1; background:#080e15; border:1px solid #598880; border-radius:5px;
-  color:inherit; padding:.6rem; font:16px monospace }
-#command:focus { outline:2px solid #70d5c7 }
-#shell { background:#70d5c7; color:#101822 }
-details { margin-top:1.5rem }
-summary { cursor:pointer; color:#c3d0df }
-</style>
+<meta name="viewport" content="width=device-width,initial-scale=1,interactive-widget=resizes-content">
+<title>SmartOS · Console</title>
+<link rel="stylesheet" href="./desktop/screen.css">
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+<defs>
+<symbol id="term" viewBox="0 0 24 24"><path d="m4 6 6 6-6 6m9 0h7"/></symbol>
+<symbol id="folder" viewBox="0 0 24 24"><path d="M2 19V5h7l3 3h8v3M2 19l3-8h17l-3 8Z"/></symbol>
+<symbol id="gear" viewBox="0 0 24 24"><path d="M10 2h4l.7 2.6 2 .9L19 4l2 3-1.4 2.1.7 2.1L23 12l-.8 3.3-2.7.2-1.5 2 1 2.5-3.2 1.5-1.7-2h-4.2l-1.7 2L5 20l1-2.5-1.5-2-2.7-.2L1 12l2.7-.8.7-2.1L3 7l2-3 2.3 1.5 2-.9Z"/><circle cx="12" cy="12" r="3.5"/></symbol>
+<symbol id="again" viewBox="0 0 24 24"><path d="M4 4v6h6M4 10a8.5 8.5 0 1 1 1 7"/></symbol>
+<symbol id="disk" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14a8 3 0 0 0 16 0V5M4 12a8 3 0 0 0 16 0"/></symbol>
+<symbol id="chip" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2"/><path d="M9 2v3m6-3v3m-6 14v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3M9 9h6v6H9Z"/></symbol>
+<symbol id="globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><ellipse cx="12" cy="12" rx="4.5" ry="10"/><path d="M2 12h20"/></symbol>
+<symbol id="monitor" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="13" rx="1"/><path d="M12 17v4m-5 0h10"/></symbol>
+<symbol id="info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 11v6m0-10v.5"/></symbol>
+</defs></svg>
 <main>
-<header><small>SMARTOS / WASM64</small><button type="button">Restart</button></header>
-<h1>SmartOS guest console</h1>
-<p>Choose a trusted, unpacked <code>boot_archive</code> to run SmartOS init locally.
-The image stays on this device. Full service startup is still in progress.</p>
-<div class="controls">
-<input type="file" aria-label="SmartOS boot archive">
-<button id="shell" type="button" disabled>Start shell</button>
-</div>
-<p>Start shell launches the archive’s Korn shell directly in a fresh kernel worker.
-Try <code>cat /etc/release</code>, <code>uname -a</code> or <code>ls /etc</code>. Restart returns to init.</p>
+<section id="window" class="window">
+<header id="titlebar"><svg><use href="#term"/></svg><strong>SmartOS — Terminal</strong>
+<button id="min" aria-label="Minimize" title="Minimize"><svg viewBox="0 0 24 24"><path d="m5 9 7 7 7-7"/></svg></button>
+<button id="max" aria-label="Maximize" title="Maximize"><svg viewBox="0 0 24 24"><path d="m5 15 7-7 7 7"/></svg></button></header>
+<nav aria-label="Terminal actions">
+<button id="open"><svg><use href="#folder"/></svg>Open image</button>
+<button id="restart" title="Restart init in a fresh worker"><svg><use href="#again"/></svg>Restart</button>
+<button id="shell" title="Start Korn shell in a fresh worker" disabled><svg><use href="#term"/></svg>Start shell</button>
+<button id="config" aria-label="Settings" title="Settings"><svg><use href="#gear"/></svg></button>
+</nav>
+<input type="file" aria-label="SmartOS boot archive" hidden>
+<div id="panes">
+<div id="screen" class="pane">
+<div class="heading"><b>SmartOS</b> · illumos on WebAssembly</div>
+<div id="steps" role="log"></div>
 <section hidden id="terminal">
-<h2>Guest console</h2>
 <pre id="output" aria-label="Guest console" role="log"></pre>
-<form hidden>
-<input id="command" aria-label="Shell command" autocomplete="off" spellcheck="false" autocapitalize="off">
-<button type="submit">Send</button>
-</form>
+<form hidden><input id="command" aria-label="Shell command" autocomplete="off" spellcheck="false" autocapitalize="off"><button type="submit">Send</button></form>
 </section>
-<details open>
-<summary>Kernel startup</summary>
-<pre id="boot" role="status" aria-label="Kernel startup"></pre>
-</details>
-<details open>
-<summary>Execution trace</summary>
-<pre id="trace" role="status" aria-label="Execution trace"></pre>
-</details>
+<div id="message" role="status"></div>
+</div>
+<pre class="pane" hidden id="boot" aria-label="Kernel startup"></pre>
+<pre class="pane" hidden id="trace" aria-label="Execution trace"></pre>
+<div id="welcome">
+<div class="prompt" id="choose">
+<span class="badge"><svg><use href="#term"/></svg></span>
+<div><h1>Start SmartOS</h1><p>Choose a trusted, unpacked <code>boot_archive</code> or drop it here. The image stays on this device.</p>
+<div class="actions"><button id="pick" class="primary">Choose boot archive…</button></div></div>
+</div>
+</div>
+</div>
+<footer><button data-show="screen">Console</button><button data-show="boot">Kernel</button><button data-show="trace">Trace</button>
+<span id="state" role="status"></span></footer>
+</section>
+<span id="credit">Paul Jarvis</span>
 </main>
+<aside aria-label="Desktop panel">
+<button id="about" title="About SmartOS"><svg viewBox="0 0 24 24"><path d="M2 12h20M4 16h16M7 20h10M5 9a7.5 7.5 0 0 1 14 0" stroke-width="2.5"/></svg>SmartOS</button>
+<button id="restore" aria-label="Terminal" title="Terminal" aria-pressed="true"><span class="badge"><svg><use href="#term"/></svg></span></button>
+<button id="settings" aria-label="System settings" title="Settings"><svg><use href="#gear"/></svg></button>
+<button id="storage" title="Storage settings"><svg><use href="#disk"/></svg><span>In memory</span></button>
+<button id="network" aria-label="Guest network offline" title="Guest network offline"><svg viewBox="0 0 24 24"><use href="#globe"/><path d="M3 3l18 18"/></svg></button>
+<time></time>
+</aside>
+<dialog aria-label="Settings">
+<header><svg><use href="#gear"/></svg><strong>Settings</strong><button id="close" aria-label="Close settings">×</button></header>
+<div id="preferences">
+<nav aria-label="Settings categories">
+<button data-panel="machine"><svg><use href="#chip"/></svg>Machine</button>
+<button data-panel="media"><svg><use href="#disk"/></svg>Storage</button>
+<button data-panel="net"><svg><use href="#globe"/></svg>Network</button>
+<button data-panel="display"><svg><use href="#monitor"/></svg>Display</button>
+<button data-panel="details"><svg><use href="#info"/></svg>About</button>
+</nav>
+<article>
+<section id="machine"><h2>Machine</h2><p>SmartOS runs on one virtual CPU in a browser worker.</p>
+<label for="heap">Kernel heap <output id="size"></output></label>
+<input id="heap" type="range" min="0" max="3" value="0" aria-label="Kernel heap">
+<div class="marks"><span>16</span><span>32</span><span>64</span><span>128 MiB</span></div>
+<h3>Startup</h3>
+<label><input type="radio" name="mode" value="init" checked> Run init</label>
+<label><input type="radio" name="mode" value="shell"> Open Korn shell directly</label>
+<p>Direct shell runs in a new worker and skips service startup.</p>
+<label><input type="checkbox" id="verbose"> Verbose boot messages</label>
+</section>
+<section id="media" hidden><h2>Storage</h2>
+<p>The UFS boot image is read-only. Temporary files live in memory until the worker closes or restarts.</p>
+<h3>Boot archive</h3><p id="filename"></p>
+<button id="change">Choose another image…</button>
+<h3>Session</h3><p>There is no persistent data disk. You can save the kernel and execution logs locally.</p>
+<button id="save">Save logs…</button></section>
+<section id="net" hidden><h2>Network</h2><p>The SmartOS guest is offline.</p>
+<h3>Wisp relay</h3><p>A Wisp server can forward connections from a browser. This port still needs a guest network driver and socket support. No relay is connected.</p></section>
+<section id="display" hidden><h2>Display</h2>
+<label for="font">Terminal font size <output id="pixels"></output></label>
+<input type="range" id="font" min="12" max="22" step="1" value="14">
+<h3>Terminal colors</h3><label><input type="radio" name="theme" value="light" checked> Light</label>
+<label><input type="radio" name="theme" value="dark"> Dark</label>
+<label><input type="checkbox" id="glass" checked> Translucent window</label>
+<h3>Desktop</h3><label><input type="checkbox" id="photo" checked> Coastal wallpaper</label>
+</section>
+<section id="details" hidden><h2>SmartOS on Unkernel</h2>
+<p>This experimental port runs i386 programs from your SmartOS image with kwemu and a partial illumos kernel compiled to WebAssembly.</p>
+<p>Service startup is incomplete. Open Trace for the last guest operation.</p>
+<h3>In the shell</h3><pre>cat /etc/release
+uname -a
+ls /etc</pre><p>Use ↑ and ↓ for command history. Type <code>exit</code> to end the session.</p>
+<p>Wallpaper by Paul Jarvis on Unsplash.</p></section>
+</article></div>
+<footer><span>Machine changes apply on restart.</span><button id="reboot">Reboot</button><button class="primary" id="done">Done</button></footer>
+</dialog>
 <script type="module" src="./console.mjs"></script>
 </html>

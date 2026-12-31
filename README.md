@@ -134,10 +134,27 @@ distributing a combined build.
     make serve
 
 Go to http://127.0.0.1:8048/ to run early startup in a fresh worker.
-Select the trusted file to restart with boot_ufs enabled. Restart repeats
-the run with the current selection. The worker uses FileReaderSync for
-each requested block and is terminated after 30 seconds if stalled.
-No upload is required. The server exposes only build/site.
+Choose a trusted, unpacked boot_archive or drop it on the terminal.
+The worker reads the file locally using FileReaderSync. The server
+exposes only build/site. The console shows progress, Kernel shows the
+illumos startup log and Trace shows guest operations. A boot times out
+after 60 seconds without progress. The shell allows 30 seconds per
+command and waits indefinitely for input.
+
+Open Settings with the gear in the toolbar or desktop panel. Machine
+selects the kernel heap, startup program and verbose output for the next
+run. Reboot restarts with the same file. Display adjusts font size,
+terminal colors, translucency and wallpaper immediately. Storage shows
+the image size and exports diagnostic logs, which can contain local
+paths and command arguments. Network shows the current offline state.
+All settings and the file selection last only for this page. The guest
+has no persistent disk. Opening a new image, restarting or choosing
+Start shell discards the previous worker and its temporary files.
+
+The interface follows the desktop pattern in Unkernel's web app. The
+coast wallpaper is [Paul Jarvis's photograph](https://unsplash.com/photos/gkT4FfgHO5o)
+from [Picsum 16](https://picsum.photos/id/16/1920/1280), served locally
+under the [Unsplash License](https://unsplash.com/license).
 
 The browser and `make boot` with PI enter kwemu from the running kernel
 worker before unmount. JavaScript builds the i386 stack and routes traps.
@@ -291,6 +308,7 @@ Select a trusted PI in the browser, then choose **Start shell** to run
 `/sbin/sh -i -p` as the worker's only process. The PI resolves that path
 to /usr/bin/i86/ksh93. The -p option skips the normal startup scripts
 and their full-screen editing setup. It grants no host permissions.
+Use the up and down arrows to recall previous commands in the current shell.
 JSPI suspends the worker during a blocking console read or a poll for
 standard input. Each submitted line resumes the same guest registers,
 memory, variables and descriptors. Try the following lines separately.
