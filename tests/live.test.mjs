@@ -1484,6 +1484,33 @@ test('standalone shell mounts /usr for real guest text utilities', pi, async () 
     assert.ok(result.execs.some(e => e.name === '/usr/bin/grep'));
 });
 
+test('positioned reads preserve shared offsets and retain the high word of pread64', pi, async () => {
+    const {vm} = guest(cpu);
+    const page = new Uint8Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
+    await run({vm, enter({fileCall: f, seek}) {
+        page.set(new TextEncoder().encode('/sbin/ifconfig\0'));
+        const fd = f(5, 4096, 0);
+        assert.ok(fd >= 3);
+        assert.equal(seek(fd, 8n, 0), 8);
+        assert.equal(f(173, fd, 5120, 4, 1), 4);
+        assert.deepEqual([...page.slice(1024, 1028)], [69, 76, 70, 1]);
+        assert.equal(f(173, fd, 5120, 4, -1), -22);
+        assert.equal(f(222, fd, 5120, 4, 1, 1), 0);
+        assert.equal(f(222, fd, 5120, 4, 1, -1), -22);
+        assert.equal(f(222, fd, 8192, 4, 0, 0), -14);
+        assert.equal(f(222, fd, 5120, 4, 0, 0), 4);
+        assert.equal(page[1024], 127);
+        assert.equal(seek(fd, 0n, 1), 8);
+    }});
+    const shell = guest(cpu, undefined, ['/sbin/sh', '-c',
+        'file /sbin/ifconfig /etc/release']);
+    shell.mountUsr = true;
+    const {result} = await run(shell);
+    assert.equal(result.exitCode, 0);
+    assert.match(result.output, /ELF 32-bit/);
+    assert.match(result.output, /ascii text/i);
+});
+
 test('mnttab reports active UFS volumes and retries short buffers without skipping rows', pi, async () => {
     const {vm} = guest(cpu);
     const page = new Uint8Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);

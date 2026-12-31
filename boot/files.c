@@ -324,12 +324,12 @@ make_pair(uint32_t addr, unsigned flags)
 
 /* Reopening avoids keeping pointers into boot_ufs's shared inode cache. */
 static int
-read_ufs(unsigned fd, uint32_t buf, size_t count)
+read_ufs(unsigned fd, uint32_t buf, size_t count, size_t *position)
 {
 	char bytes[8192];
 	if (!strcmp(files[fd]->path, BOOT_MNTTAB))
-		return mount_table_read(&files[fd]->offset, buf, count);
-	size_t off = files[fd]->offset;
+		return mount_table_read(position, buf, count);
+	size_t off = *position;
 	if (!count || off >= files[fd]->st.st_size)
 		return 0;
 	if (count > sizeof (bytes))
@@ -344,7 +344,7 @@ read_ufs(unsigned fd, uint32_t buf, size_t count)
 		return -EIO;
 	if (copyout(bytes, (void *)(uintptr_t)buf, n))
 		return -EFAULT;
-	files[fd]->offset += n;
+	*position += n;
 	return n;
 }
 
@@ -400,7 +400,7 @@ mode_acl(const struct stat64_32 *st, unsigned cmd, int count, uint32_t buf)
 
 __attribute__((export_name("fileCall")))
 int
-file_call(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d)
+file_call(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t high)
 {
 	char name[MAXPATHLEN], dest[MAXPATHLEN];
 	struct stat64_32 st;
@@ -623,6 +623,21 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d)
 			return boot_ct_ioctl(files[a]->endpoint, b, c);
 		return S_ISCHR(files[a]->st.st_mode) && files[a]->st.st_rdev == 1 ?
 		    console_ioctl(b, c) : -ENOTTY;
+	case SYS_pread:
+	case SYS_pread64: {
+		if (!valid(a) || files[a]->access == O_WRONLY)
+			return -EBADF;
+		if (S_ISDIR(files[a]->st.st_mode))
+			return -EISDIR;
+		if (!S_ISREG(files[a]->st.st_mode))
+			return -ESPIPE;
+		size_t pos = call == SYS_pread64 ? ((uint64_t)high << 32) | d : d;
+		if (pos > (call == SYS_pread64 ? INT64_MAX : INT32_MAX) || c > INT32_MAX)
+			return -EINVAL;
+		if (files[a]->ram)
+			return ram_io(files[a]->ram, 0, &pos, b, c);
+		return read_ufs(a, b, c, &pos);
+	}
 	case SYS_write:
 	case SYS_read:
 		if (!valid(a) || files[a]->port || (call == SYS_write && files[a]->access == O_RDONLY) ||
@@ -648,7 +663,7 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d)
 		if (S_ISDIR(files[a]->st.st_mode))
 			return -EISDIR;
 		if (!files[a]->ram)
-			return read_ufs(a, b, c);
+			return read_ufs(a, b, c, &files[a]->offset);
 		if (call == SYS_write && files[a]->append) {
 			(void) ram_stat(NULL, files[a]->ram, &st);
 			files[a]->offset = st.st_size;

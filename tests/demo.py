@@ -36,7 +36,7 @@ with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server, sync_playwright()
         command.press('Tab')
         expect(command).to_have_value('cat /etc/release ')
         for line, check in [('ipcs', 'command stopped (125)'), ('print status=$?', 'status=125'),
-                            ('df -k / /usr', 'lofi@1:disk'), ('find /etc -name release', '/etc/release'),
+                            ('file /sbin/ifconfig', 'ELF 32-bit'), ('df -k / /usr', 'lofi@1:disk'), ('find /etc -name release', '/etc/release'),
                             ('ls -l', 'bin -> usr/bin'), ('uname -a', 'SunOS unkernel'),
                             ('grep SmartOS /etc/release', '20261207T202507Z'),
                             ('print $((6*7))', '42'), ('cd /etc', None), ('pwd', '\n/etc\n'),

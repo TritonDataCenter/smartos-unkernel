@@ -545,6 +545,8 @@ The read-only /etc/mnttab view supplies text and i386 mount entries for
 the root boot archive and, once mounted, the lofi device at /usr. Mount
 times use the epoch because bootstrap records no mount time. Try
 `mount` and `df -k / /usr`. Available space is zero on read-only volumes.
+pread and pread64 use independent offsets for regular boot and RAM
+files. Try file /sbin/ifconfig /usr/bin/ps to compare executable formats.
 sync has no pending writes on these volumes. getrlimit64 reports the stack, descriptor and core limits.
 corectl returns ENOTSUP. Reaching the repository executable does not
 indicate a working repository or managed services.
