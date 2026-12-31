@@ -214,7 +214,11 @@ supports 256 private files so SMF logs can coexist with SQLite journals
 and temporary files. Each file has an 8 MiB limit, with 16 KiB chunks allocated
 on demand from the kernel heap. Sparse regions read as zero. Unlinked
 files keep their data until the last open description closes.
-They disappear on restart. This is an in-memory tree with no
+The guest can use futimens on volatile descriptors, including the
+boot-archive method's touch of /etc/svc/volatile/boot_archive_needs_update.
+Explicit timestamps retain nanoseconds. Automatic timestamps have one
+second resolution and reads do not update atime. Path-based utimensat
+is unsupported. The files disappear on restart. This is an in-memory tree with no
 vnode or tmpfs mount. The process heap can grow by up to 12 MiB from
 the last ELF load segment. Shrinking it currently returns ENOMEM.
 

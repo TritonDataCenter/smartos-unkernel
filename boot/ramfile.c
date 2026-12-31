@@ -25,6 +25,7 @@ static struct ramfile {
 	mode_t mode;
 	uid_t uid;
 	gid_t gid;
+	timespec32_t atime, mtime, ctime;
 	size_t size;
 	uint8_t *chunk[FILE_LIMIT / CHUNK_SIZE];
 } nodes[NODE_COUNT];
@@ -81,6 +82,35 @@ find_node(const char *path)
 	return NULL;
 }
 
+static timespec32_t
+now(void)
+{
+	return (timespec32_t){ .tv_sec = gethrestime_sec() };
+}
+
+int
+ram_touch(ramfile_t *f, uint32_t addr)
+{
+	timespec32_t stamp = now();
+	timespec32_t times[2] = { stamp, stamp };
+	if (addr && copyin((void *)(uintptr_t)addr, times, sizeof (times)))
+		return EFAULT;
+	for (unsigned i = 0; i < 2; i++) {
+		long ns = times[i].tv_nsec;
+		if (ns == UTIME_NOW)
+			times[i] = stamp;
+		else if (ns != UTIME_OMIT && (ns < 0 || ns >= NANOSEC))
+			return EINVAL;
+	}
+	if (times[0].tv_nsec != UTIME_OMIT)
+		f->atime = times[0];
+	if (times[1].tv_nsec != UTIME_OMIT)
+		f->mtime = times[1];
+	if (times[0].tv_nsec != UTIME_OMIT || times[1].tv_nsec != UTIME_OMIT)
+		f->ctime = stamp;
+	return 0;
+}
+
 int
 ram_open(const char *name, int flags, int mode, ramfile_t **handle)
 {
@@ -97,6 +127,7 @@ ram_open(const char *name, int flags, int mode, ramfile_t **handle)
 				break;
 		if (f == nodes + NODE_COUNT)
 			return ENOSPC;
+		f->atime = f->mtime = f->ctime = now();
 		f->uid = curproc->p_cred->cr_uid;
 		f->gid = curproc->p_cred->cr_gid;
 		f->mode = S_IFREG | (mode & 0777 & ~PTOU(curproc)->u_cmask);
@@ -107,8 +138,10 @@ ram_open(const char *name, int flags, int mode, ramfile_t **handle)
 	}
 	if (S_ISDIR(f->mode))
 		return EISDIR;
-	if (flags & O_TRUNC)
+	if (flags & O_TRUNC) {
 		discard(f);
+		f->mtime = f->ctime = now();
+	}
 	f->refs++;
 	*handle = f;
 	return 0;
@@ -211,6 +244,8 @@ ram_io(ramfile_t *f, int writing, size_t *off, uint32_t ptr, size_t len)
 				int byte = load8(ptr + done);
 				if (byte < 0)
 					return done ? (int)done : -EFAULT;
+				if (!done)
+					f->mtime = f->ctime = now();
 				chunk[within + i] = byte;
 				done++;
 				(*off)++;
@@ -239,6 +274,9 @@ ram_stat(const char *name, ramfile_t *f, struct stat64_32 *st)
 	st->st_mode = f->mode;
 	st->st_uid = f->uid;
 	st->st_gid = f->gid;
+	st->st_atim = f->atime;
+	st->st_mtim = f->mtime;
+	st->st_ctim = f->ctime;
 	st->st_size = f->size;
 	st->st_nlink = f->name[0] != 0;
 	st->st_blksize = 4096;

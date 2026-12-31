@@ -1378,3 +1378,33 @@ test('bootadm reads the kernel header through a shared read-only mmap64', pi, as
     assert.equal(result.exitCode, 1);
     assert.match(result.output, /create_ramdisk/);
 });
+
+test('futimens retains omitted times, validates both and rejects immutable files', pi, async () => {
+    const {vm} = guest(cpu);
+    const page = new Uint8Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
+    const words = new Int32Array(page.buffer, page.byteOffset, 1024);
+    await run({vm, enter(sys) {
+        const f = sys.fileCall;
+        page.set(new TextEncoder().encode('/etc/svc/volatile/marker\0'));
+        const fd = f(5, 4096, 0x101, 0o600);
+        const set = (...values) => {
+            words.set(values);
+            return f(110, 0, fd, 4096);
+        };
+        const times = () => {
+            assert.equal(f(217, fd, 4096), 0);
+            return [...words.slice(15, 19)];
+        };
+        assert.equal(set(100, 1, 200, 2), 0);
+        assert.deepEqual(times(), [100, 1, 200, 2]);
+        assert.equal(set(300, 3, 400, 1e9), -22);
+        assert.deepEqual(times(), [100, 1, 200, 2]);
+        assert.equal(set(300, 3, 0, -2), 0);
+        assert.deepEqual(times(), [300, 3, 200, 2]);
+        assert.equal(f(110, 0, fd, 0), 0);
+        assert.ok(times()[2] > 200);
+        assert.equal(f(110, 0, fd, 8192), -14);
+        page.set(new TextEncoder().encode('/etc/release\0'));
+        assert.equal(f(110, 0, f(5, 4096, 0), 0), -30);
+    }});
+});

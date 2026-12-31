@@ -286,6 +286,12 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c)
 			return -error;
 	}
 	switch (call) {
+	case SYS_utimesys:
+		if (a)
+			return -ENOTSUP;
+		if (!valid(b))
+			return -EBADF;
+		return files[b]->ram ? -ram_touch(files[b]->ram, c) : -EROFS;
 	case SYS_close_range: {
 		if (a > b || (c & ~(CLOSE_RANGE_CLOEXEC | CLOSE_RANGE_CLOFORK)))
 			return -EINVAL;
