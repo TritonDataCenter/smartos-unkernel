@@ -57,8 +57,9 @@ export function processCall(vm, sys, args, top, size) {
             if (a !== 0) return false;
             vm.result32(vm.private32(b, c));
             break;
+        case 247: // sockconfig requires sockfs and socket modules
         case 206:
-            // No shared schedctl mapping yet. libc falls back to lwp_sigmask.
+            // schedctl has no shared mapping. libc falls back to lwp_sigmask.
             vm.result32(-48);
             break;
         case 172:

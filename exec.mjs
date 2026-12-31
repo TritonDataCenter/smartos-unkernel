@@ -45,6 +45,7 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
     const queries = [], mappings = [], paths = [], objects = [];
     let fds = new Map(), parent;
     const opens = [], children = [], execs = [];
+    let socketRequests = 0;
     let event, args, exitCode, clocks = 0, origin = 0n, instructions = 0n;
     for (let step = 0; step <= 4096; step++) {
         const before = vm.count();
@@ -54,6 +55,7 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
         if (step === 4096 || instructions - origin >= 20_000_000n) break;
         if (event === 0) continue;
         trace?.(event, Number(vm.ax()), args, vm);
+        if (event === 256 && vm.ax() === 247n) socketRequests++;
         if (runtime && event === 256 && vm.ax() === 142n && args[0] < 2) {
             const parentId = Number(sys.identity(20) & 0xffffffffn);
             const pid = sys.fork32(args[0], args[1]);
@@ -148,10 +150,14 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
             const pos = sys.seek(args[0], offset, args[wide ? 3 : 2]);
             if (wide && pos >= 0) vm.pair32(BigInt(pos));
             else vm.result32(pos);
-        } else if (sys?.fileCall && event === 256 && [3, 4, 5, 6, 10, 18, 28, 33, 54, 62, 90, 134, 183, 215, 217, 225, 237].includes(Number(vm.ax()))) {
+        } else if (sys?.fileCall && event === 256 && [3, 4, 5, 6, 10, 18, 28, 33, 54, 62, 68, 69, 81, 88, 90, 134, 183, 213, 215, 216, 217, 225, 237].includes(Number(vm.ax()))) {
             const call = Number(vm.ax());
             if (call === 183 && (args[1] !== 1 || args[2] || args[3])) break;
-            const invoke = () => call === 183 ? sys.pollInput(args[0]) : sys.fileCall(call, ...args.slice(0, 3));
+            const at = call === 68 || call === 69;
+            if (at && args[0] !== 0xffd19553) break; // AT_FDCWD
+            const fdCall = at ? (call === 68 ? 5 : 225) : call;
+            const params = at ? args.slice(1, 4) : args.slice(0, 3);
+            const invoke = () => call === 183 ? sys.pollInput(args[0]) : sys.fileCall(fdCall, ...params);
             let result = invoke();
             if ((call === 183 || call === 3) && result === -11) {
                 if (!readLine) break;
@@ -164,8 +170,8 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
                 origin = instructions;
                 result = invoke();
             }
-            if (vm.ax() === 5n || vm.ax() === 225n) {
-                const path = readPath(vm, args[0]);
+            if (fdCall === 5 || fdCall === 225) {
+                const path = readPath(vm, params[0]);
                 opens.push({path, result});
                 if (result >= 0) fds.set(result, path);
             }
@@ -197,7 +203,7 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
         runtime.vm = parent.vm;
     }
     const output = consoleText(sys);
-    return {program: argv[0], pid: parent?.pid ?? 1, children, execs, exitCode, output, path, paths, opens, objects, args, queries, mappings, interpreter: app.interp, entry: linker.entry, clocks, event,
+    return {program: argv[0], pid: parent?.pid ?? 1, children, execs, socketRequests, exitCode, output, path, paths, opens, objects, args, queries, mappings, interpreter: app.interp, entry: linker.entry, clocks, event,
         pc: Number(vm.pc()), eax: Number(vm.ax()), fault: event === 2 ? Number(vm.fault()) : undefined,
         instructions: Number(instructions)};
 }
@@ -218,6 +224,7 @@ export function describe(result) {
         ...result.objects.map(path => 'mmapobj · ' + path),
         ...result.opens.map(o => 'open(' + o.path + ') returned ' + o.result),
         ...result.execs.map(e => 'PID ' + e.pid + ' exec ' + e.name + ' · ' + e.argv.join(' ')),
+        ...(result.socketRequests ? ['sockconfig · ' + result.socketRequests + ' requests returned ENOTSUP'] : []),
         ...result.children.map(child => 'PID ' + child.pid + ' exited with status ' + child.code),
         ...(result.output ? ['Console', result.output] : []),
         'Instructions retired by kwemu · ' + result.instructions,

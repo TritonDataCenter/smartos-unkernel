@@ -341,3 +341,17 @@ data must fit in the top stack page. The guest receives a single CPU and
 base pages, with no HAT large pages. The uname identity uses the port's
 configured hostname unkernel and version wasm64. Use /etc/release for
 the PI build ID. Starting a program directly bypasses init and SMF.
+
+### Directory reads and SMF launcher
+
+The read-only UFS path implements openat at AT_FDCWD, stat and lstat,
+and both i386 getdents record layouts. For example, run
+`node --experimental-wasm-jspi boot/run.mjs /usr/bin/ls /etc/sock2path.d`.
+The PI's soconfig reads this directory. Its exit status alone does not
+verify networking. The trace counts socket configuration calls rejected
+with ENOTSUP until sockfs is available.
+
+Without a process contract template, init treats the smf inittab line
+as a normal sysinit command. PID 4 execs /lib/svc/bin/svc.startd.
+At the one-child limit its daemonizing fork fails. The console prints
+the failure and init requests maintenance mode.

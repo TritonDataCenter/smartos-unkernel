@@ -3,6 +3,8 @@
 #include <fs/ufsops.c>
 #include <sys/pathname.h>
 #include <sys/errno.h>
+#include <sys/dirent.h>
+#include <sys/systm.h>
 
 __attribute__((import_module("user"), import_name("load8")))
 extern int load8(uint32_t);
@@ -30,7 +32,7 @@ void ovbcopy(const void *src, void *dst, size_t n) { bcopy(src, dst, n); }
 /* Resolve both absolute and relative paths from the read-only archive root. A symlink
  * rewrites the pending pathname, retaining its parent for relative links. */
 int
-boot_lookup(pathname_t *in, pathname_t *out, struct inode **node)
+boot_walk(pathname_t *in, pathname_t *out, struct inode **node, int follow)
 {
 	if (!ufs_devp)
 		return ENODEV;
@@ -59,7 +61,7 @@ boot_lookup(pathname_t *in, pathname_t *out, struct inode **node)
 			return ENOENT;
 		if (openi(&f, ino) || !f.fi_inode)
 			return EIO;
-		if ((f.fi_inode->i_smode & IFMT) == IFLNK) {
+		if ((follow || in->pn_pathlen) && (f.fi_inode->i_smode & IFMT) == IFLNK) {
 			if (++links > MAXSYMLINKS)
 				return ELOOP;
 			size_t size = f.fi_inode->i_size;
@@ -102,9 +104,67 @@ boot_lookup(pathname_t *in, pathname_t *out, struct inode **node)
 }
 
 int
+boot_lookup(pathname_t *in, pathname_t *out, struct inode **node)
+{
+	return boot_walk(in, out, node, 1);
+}
+
+int
 lookuppn(pathname_t *in, pathname_t *out, int follow, vnode_t **dir, vnode_t **vp)
 {
 	if (!out || dir || vp || follow != FOLLOW)
 		return ENOTSUP;
 	return boot_lookup(in, out, NULL);
+}
+
+/* Reopen by inode on each call. Refill the containing UFS block before
+ * resuming at a nonzero offset, as readdir retains a block pointer. */
+int
+boot_entries(ino_t ino, size_t *pos, uint32_t addr, unsigned len, int wide)
+{
+	fileid_t file = { .fi_devp = ufs_devp };
+	if (openi(&file, ino) || !file.fi_inode)
+		return -EIO;
+	if (*pos >= file.fi_inode->i_size)
+		return 0;
+	struct dirinfo cursor = { .fi = &file,
+	    .loc = *pos - blkoff(&ufs_devp->un_fs.di_fs, *pos) };
+	unsigned used = 0;
+	if (len > MAXGETDENTS_SIZE)
+		len = MAXGETDENTS_SIZE;
+	struct direct *d;
+	while ((d = readdir(&cursor)) != NULL) {
+		if (cursor.loc <= *pos)
+			continue;
+		if (d->d_namlen > MAXNAMLEN || d->d_reclen < DIRSIZ(d))
+			return -EIO;
+		unsigned n = wide ? DIRENT64_RECLEN(d->d_namlen) :
+		    DIRENT32_RECLEN(d->d_namlen);
+		if (n > len - used)
+			return used ? (int)used : -EINVAL;
+		union {
+			dirent32_t small;
+			dirent64_t large;
+			char storage[DIRENT64_RECLEN(MAXNAMLEN)];
+		} record;
+		bzero(&record, sizeof (record));
+		char *name;
+		if (wide) {
+			record.large.d_ino = d->d_ino;
+			record.large.d_off = cursor.loc;
+			record.large.d_reclen = n;
+			name = record.large.d_name;
+		} else {
+			record.small.d_ino = d->d_ino;
+			record.small.d_off = cursor.loc;
+			record.small.d_reclen = n;
+			name = record.small.d_name;
+		}
+		bcopy(d->d_name, name, d->d_namlen);
+		if (copyout(&record, (void *)((uintptr_t)addr + used), n))
+			return -EFAULT;
+		used += n;
+		*pos = cursor.loc;
+	}
+	return used;
 }

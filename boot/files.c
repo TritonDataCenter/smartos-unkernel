@@ -21,7 +21,8 @@ extern int console_output(uint32_t, uint32_t);
 extern int console_stat(const char *, struct stat64_32 *);
 extern int console_ioctl(unsigned, uint32_t);
 extern struct boot_fs_ops bufs_ops;
-extern int boot_lookup(pathname_t *, pathname_t *, struct inode **);
+extern int boot_entries(ino_t, size_t *, uint32_t, unsigned, int);
+extern int boot_walk(pathname_t *, pathname_t *, struct inode **, int);
 
 static struct description {
 	char path[MAXPATHLEN];
@@ -67,7 +68,7 @@ console_init(void)
 }
 
 static int
-lookup(uint32_t path, char *name, struct stat64_32 *st)
+lookup(uint32_t path, char *name, struct stat64_32 *st, int follow)
 {
 	pathname_t in;
 	int error = pn_get((char *)(uintptr_t)path, UIO_USERSPACE, &in);
@@ -75,7 +76,7 @@ lookup(uint32_t path, char *name, struct stat64_32 *st)
 		return error;
 	pathname_t out = { .pn_buf = name, .pn_bufsize = MAXPATHLEN };
 	struct inode *ip;
-	error = boot_lookup(&in, &out, &ip);
+	error = boot_walk(&in, &out, &ip, follow);
 	pn_free(&in);
 	if (error)
 		return error;
@@ -134,7 +135,8 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c)
 	struct stat64_32 st;
 	int error;
 	if (call == SYS_open || call == SYS_open64 || call == SYS_stat64 || call == SYS_stat ||
-	    call == SYS_access || call == SYS_readlink || call == SYS_unlink || call == SYS_rename) {
+	    call == SYS_lstat || call == SYS_lstat64 || call == SYS_access ||
+	    call == SYS_readlink || call == SYS_unlink || call == SYS_rename) {
 		error = copyinstr((char *)(uintptr_t)a, name, sizeof (name), NULL);
 		if (error)
 			return -error;
@@ -157,12 +159,14 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c)
 			if ((error = ram_open(name, b, c, &f->ram)) != 0)
 				return -error;
 		} else {
-			if (b & ~(O_LARGEFILE | O_CLOEXEC))
+			if (b & ~(O_LARGEFILE | O_CLOEXEC | O_NDELAY | O_NONBLOCK | O_DIRECTORY))
 				return -EROFS;
-			if ((error = lookup(a, name, &f->st)) != 0)
+			if ((error = lookup(a, name, &f->st, 1)) != 0)
 				return -error;
-			if (!S_ISREG(f->st.st_mode))
-				return -EISDIR;
+			if ((b & O_DIRECTORY) && !S_ISDIR(f->st.st_mode))
+				return -ENOTDIR;
+			if (!S_ISREG(f->st.st_mode) && !S_ISDIR(f->st.st_mode))
+				return -ENXIO;
 		}
 		files[fd] = f;
 		f->refs = 1;
@@ -180,7 +184,7 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c)
 		if (ram_path(name))
 			error = ram_stat(name, NULL, &st);
 		else
-			error = lookup(a, name, &st);
+			error = lookup(a, name, &st, 1);
 		if (error)
 			return -error;
 		if ((b & 2) && st.st_dev == 1)
@@ -223,6 +227,14 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c)
 		case F_SETFD: fdflags[a] = c & FD_CLOEXEC; return 0;
 		default: return -ENOTSUP;
 		}
+	case SYS_getdents:
+	case SYS_getdents64:
+		if (!valid(a))
+			return -EBADF;
+		if (!S_ISDIR(files[a]->st.st_mode))
+			return -ENOTDIR;
+		return boot_entries(files[a]->st.st_ino, &files[a]->offset, b, c,
+		    call == SYS_getdents64);
 	case SYS_recv:
 		return valid(a) ? -ENOTSOCK : -EBADF;
 	case SYS_ioctl:
@@ -236,6 +248,8 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c)
 			return -EBADF;
 		if (S_ISCHR(files[a]->st.st_mode))
 			return call == SYS_write ? console_output(b, c) : console_input(b, c);
+		if (S_ISDIR(files[a]->st.st_mode))
+			return -EISDIR;
 		if (!files[a]->ram)
 			return read_ufs(a, b, c);
 		return ram_io(files[a]->ram, call == SYS_write, &files[a]->offset, b, c);
@@ -244,11 +258,14 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c)
 			return -EBADF;
 		close_file(a);
 		return 0;
+	case SYS_lstat:
+	case SYS_lstat64:
 	case SYS_stat:
 	case SYS_stat64:
 		if (console_stat(name, &st))
 			break;
-		error = ram_path(name) ? ram_stat(name, NULL, &st) : lookup(a, name, &st);
+		error = ram_path(name) ? ram_stat(name, NULL, &st) : lookup(a, name, &st,
+		    call != SYS_lstat && call != SYS_lstat64);
 		if (error)
 			return -error;
 		break;
@@ -264,7 +281,7 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c)
 	default:
 		return -ENOSYS;
 	}
-	if (call == SYS_stat || call == SYS_fstat) {
+	if (call == SYS_stat || call == SYS_lstat || call == SYS_fstat) {
 		if (st.st_ino > UINT32_MAX || st.st_size > INT32_MAX || st.st_blocks > INT32_MAX)
 			return -EOVERFLOW;
 		struct stat32 small = {

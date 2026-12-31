@@ -115,6 +115,8 @@ test('stock init enters main, queries its zone and opens the state file', pi, as
     assert.deepEqual(result.execs[3], {
         pid: 3, name: '/sbin/soconfig', argv: ['/sbin/soconfig', '-d', '/etc/sock2path.d']
     });
+    assert.ok(result.execs.some(e => e.pid === 4 && e.name === '/lib/svc/bin/svc.startd'));
+    assert.equal(result.socketRequests, 22);
     assert.ok(result.opens.some(o => o.path === '/etc/svc/volatile/init-next.state' && o.result >= 0));
     assert.ok(result.opens.some(o => o.path === '/etc/inittab' && o.result >= 0));
     assert.match(result.output, /INIT: Couldn't create process template/);
@@ -330,4 +332,37 @@ test('fork isolates descriptor flags, shares offsets and exposes one wait record
         assert.equal(sys.wait32(7, 0, 4352, 1), -10);
     };
     await run(runtime);
+});
+
+test('PI ls enumerates the socket configuration directory', pi, async () => {
+    const {result} = await run(guest(cpu, undefined, ['/usr/bin/ls', '/etc/sock2path.d']));
+    assert.equal(result.exitCode, 0);
+    assert.deepEqual(result.output.trim().split(/\s+/), [
+        'driver%2Fnetwork%2Fbpf', 'driver%2Fnetwork%2Fsdp', 'system%2Fkernel'
+    ]);
+});
+
+test('getdents resumes on record boundaries and lstat distinguishes the shell link', pi, async () => {
+    const {vm} = guest(cpu);
+    const page = new Uint8Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
+    const data = new DataView(page.buffer, page.byteOffset, page.length);
+    const put = path => page.set(new TextEncoder().encode(path + '\0'));
+    await run({vm, enter(sys) {
+        const file = sys.fileCall;
+        put('/sbin/sh');
+        assert.equal(file(216, 4096, 4352), 0);
+        assert.equal(data.getUint32(280, true) & 0xf000, 0xa000);
+        assert.equal(file(215, 4096, 4352), 0);
+        assert.equal(data.getUint32(280, true) & 0xf000, 0x8000);
+        put('/etc/sock2path.d');
+        const fd = file(5, 4096, 0x2004);
+        assert.equal(file(213, fd, 4352, 8), -22);
+        assert.equal(file(213, fd, 4352, 24), 24);
+        assert.equal(page[274], 46);
+        assert.equal(page[275], 0);
+        assert.equal(file(213, fd, 4352, 24), 24);
+        assert.equal(page[275], 46);
+        assert.ok(file(213, fd, 4352, 2048) > 0);
+        assert.equal(file(213, fd, 4352, 2048), 0);
+    }});
 });
