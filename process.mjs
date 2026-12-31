@@ -4,7 +4,7 @@ export function processCall(vm, sys, args, top, size) {
     const [a, b, c] = args;
     const call = Number(vm.ax());
     switch (call) {
-        case 13: case 37: case 39: case 60: case 63: case 77: case 82: case 227: case 229:
+        case 13: case 37: case 39: case 60: case 63: case 82: case 227: case 229:
             vm.result32(sys.processInfo(call, ...args));
             break;
         case 20: case 24: case 47: case 164:
@@ -25,6 +25,38 @@ export function processCall(vm, sys, args, top, size) {
             break;
         case 135:
             vm.result32(sys.uname32(a));
+            break;
+        case 77: {
+            if (a === 1 || a === 3) {
+                vm.result32(sys.unpark(b, a === 3));
+                break;
+            }
+            if (a || b) return false;
+            const from = Number(sys.identity(164));
+            const to = sys.park(c);
+            if (to < 0) return false;
+            vm.result32(0);
+            if (to) vm.switchLwp(from, to);
+            break;
+        }
+        case 159: {
+            const id = sys.createLwp(a, b, c);
+            if (id > 0) {
+                const r = new Uint32Array(sys.memory.buffer, Number(sys.lwpRegs(id)), 19);
+                vm.initLwp(id, r[7], r[14], r[17], r[16], r[4], r[5], r[6], r[8], r[9], r[10], r[11]);
+            }
+            vm.result32(Math.min(0, id));
+            break;
+        }
+        case 150: case 162: {
+            const rc = sys.continueLwp(a, call === 150);
+            vm.result32(rc);
+            if (!rc && call === 162) switchThread(vm, sys);
+            break;
+        }
+        case 146:
+            vm.result32(0);
+            switchThread(vm, sys);
             break;
         case 165:
             vm.pair32(sys.lwpMask(...args));
@@ -61,6 +93,9 @@ export function processCall(vm, sys, args, top, size) {
             if (a !== 0) return false;
             vm.result32(vm.private32(b, c));
             break;
+        case 254:
+            vm.result32(vm.uucopy(a, b, c));
+            break;
         case 247: // sockconfig requires sockfs and socket modules
         case 206:
             // schedctl has no shared mapping. libc falls back to lwp_sigmask.
@@ -86,4 +121,10 @@ function random(vm, ptr, len, flags) {
         }
     }
     return len;
+}
+
+function switchThread(vm, sys) {
+    const from = Number(sys.identity(164));
+    const to = sys.switchLwp(0);
+    if (to) vm.switchLwp(from, to);
 }

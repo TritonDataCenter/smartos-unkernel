@@ -1,0 +1,176 @@
+/* Cooperative i386 LWPs. A process shares one running worker and VM.
+ * Save the worker fields that belong to its current user thread. */
+#include <sys/param.h>
+#include <sys/systm.h>
+#include <sys/cpuvar.h>
+#include <sys/errno.h>
+#include <sys/lwp.h>
+#include <sys/ucontext.h>
+#include "host.h"
+
+#define NLWP_BOOT 8
+extern caddr32_t user_stack;
+
+enum state { EMPTY, SUSPENDED, READY, PARKED };
+struct context {
+	klwp_t *lwp;
+	k_sigset_t mask;
+	caddr32_t stack;
+	uint8_t unpark;
+	enum state state;
+	unsigned flags;
+	greg32_t regs[_NGREG32];
+};
+
+static struct group {
+	struct context slots[NLWP_BOOT];
+	klwp_t extra[NLWP_BOOT - 1];
+	klwp_t *initial;
+} groups[BOOT_FORK_DEPTH + 1];
+
+void
+lwp_start(void)
+{
+	struct group *g = &groups[boot_depth];
+	bzero(g, sizeof (*g));
+	g->initial = curthread->t_lwp;
+	struct context *first = &g->slots[curthread->t_tid - 1];
+	first->lwp = g->initial;
+	first->state = READY;
+}
+
+void
+lwp_reset(void)
+{
+	curthread->t_tid = curproc->p_lwpid = 1;
+	curproc->p_lwpcnt = curproc->p_lwprcnt = 1;
+	CPU->cpu_lwp = curthread->t_lwp = groups[boot_depth].initial;
+	lwp_start();
+}
+
+/* libc setup_context passes the new TLS base in ESP, the stack in UESP.
+ * See syslwp_create in common/syscall/lwp_create.c. */
+__attribute__((export_name("createLwp")))
+int
+create_lwp(uint32_t addr, unsigned flags, uint32_t out)
+{
+	ucontext32_t uc;
+	if (flags & ~(LWP_SUSPENDED | LWP_DETACHED | LWP_DAEMON))
+		return -EINVAL;
+	if (copyin((void *)(uintptr_t)addr, &uc, sizeof (uc)))
+		return -EFAULT;
+	if (!(uc.uc_flags & UC_CPU) || uc.uc_mcontext.gregs[GS] != ((56 << 3) | 3))
+		return -ENOTSUP;
+	id_t id = curproc->p_lwpid + 1;
+	if (id > NLWP_BOOT)
+		return -EAGAIN;
+	if (out && copyout(&id, (void *)(uintptr_t)out, sizeof (id)))
+		return -EFAULT;
+	struct group *g = &groups[boot_depth];
+	struct context *c = &g->slots[id - 1];
+	c->lwp = &g->extra[id - 2];
+	c->lwp->lwp_thread = curthread;
+	c->lwp->lwp_procp = curproc;
+	c->flags = flags;
+	c->state = (flags & LWP_SUSPENDED) ? SUSPENDED : READY;
+	sigutok(&uc.uc_sigmask, &c->mask);
+	bcopy(uc.uc_mcontext.gregs, c->regs, sizeof (c->regs));
+	curproc->p_lwpid = id;
+	curproc->p_lwpcnt++;
+	if (c->state == READY)
+		curproc->p_lwprcnt++;
+	return id;
+}
+
+__attribute__((export_name("lwpRegs")))
+uintptr_t
+lwp_regs(unsigned id)
+{
+	if (!id || id > curproc->p_lwpid)
+		return 0;
+	return (uintptr_t)groups[boot_depth].slots[id - 1].regs;
+}
+
+__attribute__((export_name("continueLwp")))
+int
+continue_lwp(unsigned id, int detach)
+{
+	if (!id || id > curproc->p_lwpid)
+		return -ESRCH;
+	struct context *c = &groups[boot_depth].slots[id - 1];
+	if (c->state == EMPTY)
+		return -ESRCH;
+	if (detach) {
+		if (c->flags & LWP_DETACHED)
+			return -EINVAL;
+		c->flags |= LWP_DETACHED;
+	} else if (c->state == SUSPENDED) {
+		c->state = READY;
+		curproc->p_lwprcnt++;
+	}
+	return 0;
+}
+
+/* Switch at explicit scheduling points. A zero result means there is
+ * no other runnable LWP. Keep the current context intact in that case. */
+__attribute__((export_name("switchLwp")))
+int
+switch_lwp(int park)
+{
+	struct context *slots = groups[boot_depth].slots;
+	unsigned from = curthread->t_tid - 1, to = from;
+	do {
+		to = (to + 1) % NLWP_BOOT;
+		if (to == from)
+			return 0;
+	} while (slots[to].state != READY);
+	struct context *old = slots + from, *next = slots + to;
+	old->mask = curthread->t_hold;
+	old->stack = user_stack;
+	old->unpark = curthread->t_unpark;
+	if (park) {
+		old->state = PARKED;
+		curproc->p_lwprcnt--;
+	}
+	curthread->t_tid = to + 1;
+	curthread->t_hold = next->mask;
+	curthread->t_unpark = next->unpark;
+	CPU->cpu_lwp = curthread->t_lwp = next->lwp;
+	user_stack = next->stack;
+	return to + 1;
+}
+
+/* syslwp_park's untimed operations. A wake before park is consumed once. */
+__attribute__((export_name("unpark")))
+int
+unpark(unsigned id, int cancel)
+{
+	if (!id || id > curproc->p_lwpid)
+		return -ESRCH;
+	struct context *c = &groups[boot_depth].slots[id - 1];
+	if (c->state == EMPTY)
+		return -ESRCH;
+	if (id == curthread->t_tid)
+		curthread->t_unpark = !cancel;
+	else if (!cancel && c->state == PARKED) {
+		c->state = READY;
+		curproc->p_lwprcnt++;
+	} else {
+		c->unpark = !cancel;
+	}
+	return 0;
+}
+
+__attribute__((export_name("park")))
+int
+boot_park(unsigned wake)
+{
+	if (wake)
+		(void) unpark(wake, 0);
+	if (curthread->t_unpark) {
+		curthread->t_unpark = 0;
+		return 0;
+	}
+	int next = switch_lwp(1);
+	return next ? next : -EAGAIN;
+}

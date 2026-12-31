@@ -260,8 +260,13 @@ adapter installs a kwemu TLS descriptor and exposes the illumos selector.
 libc can allocate aligned private pages with MAP_ALIGN, read the fixed
 64 KiB stack limit, query its initial context and register a stack pointer.
 This covers general registers, stack and the current signal mask.
-Restoring contexts, saving floating-point state and creating LWPs remain
-outside this early worker.
+The worker supports up to eight i386 LWP IDs per image. libc builds a
+new stack via uucopy and supplies its TLS base in ESP and stack in UESP.
+The worker switches kwemu registers, signal masks and stack pointers at
+continue, yield and untimed park. The LWPs share memory and descriptors.
+There is no preemption, timed park, general join or thread reaping yet.
+In svc.startd the second LWP enters the configd launch path. A missing
+process contract template takes it into sulogin instead of svc.configd.
 
 ### Signal setup
 

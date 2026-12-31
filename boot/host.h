@@ -3,6 +3,10 @@
 #define BOOT_NFDS 32
 #define BOOT_FORK_DEPTH 3
 
+extern unsigned boot_depth;
+extern void lwp_start(void);
+extern void lwp_reset(void);
+
 __attribute__((import_module("host"), import_name("stop"), noreturn))
 extern void host_stop(void);
 __attribute__((import_module("host"), import_name("report")))

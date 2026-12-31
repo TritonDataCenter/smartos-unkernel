@@ -62,3 +62,37 @@ test('mprotect checks every page before changing write access', () => {
     assert.equal(vm.protect32(4096, 4096, 5), 0);
     assert.equal(vm.store(4096, 1), -1);
 });
+
+test('user copies obey page permissions and handle overlapping ranges', () => {
+    const vm = cpu();
+    vm.map(4096n, 6);
+    vm.map(8192n, 6);
+    vm.map(12288n, 4);
+    for (let i = 0; i < 8; i++) vm.store(8188 + i, i + 1);
+    assert.equal(vm.uucopy(8188, 8190, 8), 0);
+    for (let i = 0; i < 8; i++) assert.equal(vm.load8(8190 + i), i + 1);
+    assert.equal(vm.uucopy(8190, 12288, 2), -14);
+    assert.equal(vm.uucopy(4095, 4096, 1), -14);
+    assert.equal(vm.uucopy(0xffffffff, 4096, 2), -14);
+    assert.equal(vm.uucopy(0, 0, 0), 0);
+});
+
+test('LWP register sets have independent stacks and TLS on shared pages', () => {
+    const vm = cpu();
+    const addr = Number(vm.map(4096n, 5));
+    new Uint8Array(vm.memory.buffer, addr, 8).set([0x65, 0xa1, 0, 0, 0, 0, 0xcd, 0x91]);
+    vm.map(8192n, 6);
+    vm.store(8192, 17);
+    vm.store(8196, 31);
+    vm.start(4096n, 10000n, 32);
+    vm.private32(1, 8192);
+    vm.initLwp(2, 8196, 4096, 11000);
+    vm.switchLwp(1, 2);
+    assert.equal(vm.reg32(17), 11000);
+    assert.equal(vm.run(10), 256);
+    assert.equal(vm.ax(), 31n);
+    vm.switchLwp(2, 1);
+    assert.equal(vm.reg32(17), 10000);
+    assert.equal(vm.run(10), 256);
+    assert.equal(vm.ax(), 17n);
+});

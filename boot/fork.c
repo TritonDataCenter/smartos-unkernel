@@ -26,11 +26,12 @@ static struct child_slot {
 	klwp_t *saved_lwp;
 	k_sigset_t saved_mask;
 	uint8_t saved_unpark;
+	id_t saved_tid;
 	uint32_t saved_stack, saved_base;
 	char saved_path[MAXPATHLEN];
 	int notify_parent;
 } slots[BOOT_FORK_DEPTH];
-static unsigned depth;
+unsigned boot_depth;
 static pid_t last_pid = 1;
 
 static void
@@ -52,9 +53,9 @@ fork32(int op, unsigned flags)
 		return -ENOTSUP;
 	if (flags & ~(FORK_NOSIGCHLD | FORK_WAITPID))
 		return -EINVAL;
-	if (depth == BOOT_FORK_DEPTH || parent->p_child || last_pid >= 32767)
+	if (boot_depth == BOOT_FORK_DEPTH || parent->p_child || last_pid >= 32767)
 		return -EAGAIN;
-	struct child_slot *slot = &slots[depth];
+	struct child_slot *slot = &slots[boot_depth];
 	bzero(slot, sizeof (*slot));
 	proc_t *p = &slot->process;
 	slot->notify_parent = !(flags & FORK_NOSIGCHLD);
@@ -77,7 +78,9 @@ fork32(int op, unsigned flags)
 	p->p_siginfo = parent->p_siginfo;
 	p->p_ignore = parent->p_ignore;
 	p->p_flag = parent->p_flag & (SJCTL | SNOWAIT | SUGID);
-	p->p_lwpcnt = p->p_lwprcnt = p->p_lwpid = 1;
+	p->p_lwpcnt = p->p_lwprcnt = 1;
+	p->p_lwpid = parent->p_lwpid;
+	slot->saved_tid = curthread->t_tid;
 	slot->lwp.lwp_thread = curthread;
 	slot->lwp.lwp_procp = p;
 	slot->saved_lwp = curthread->t_lwp;
@@ -89,8 +92,9 @@ fork32(int op, unsigned flags)
 	slot->saved_base = object_base;
 	parent->p_child = p;
 	parent->p_tlist = NULL;
-	fork_files(depth++);
+	fork_files(boot_depth++);
 	activate(p, &slot->lwp);
+	lwp_start();
 	return p->p_pid;
 }
 
@@ -99,17 +103,18 @@ void
 finish_child(int code)
 {
 	proc_t *p = curproc;
-	if (!depth)
+	if (!boot_depth)
 		__builtin_trap();
-	struct child_slot *slot = &slots[--depth];
+	struct child_slot *slot = &slots[--boot_depth];
 	if (p != &slot->process || !slot->saved_lwp)
 		__builtin_trap();
-	restore_files(depth);
+	restore_files(boot_depth);
 	bcopy(slot->saved_path, canonical, MAXPATHLEN);
 	user_stack = slot->saved_stack;
 	object_base = slot->saved_base;
 	curthread->t_hold = slot->saved_mask;
 	curthread->t_unpark = slot->saved_unpark;
+	curthread->t_tid = slot->saved_tid;
 	activate(p->p_parent, slot->saved_lwp);
 	slot->saved_lwp = NULL;
 	p->p_tlist = NULL;
@@ -156,6 +161,7 @@ commit_exec(void)
 {
 	proc_t *p = curproc;
 	p->p_flag |= SEXECED;
+	lwp_reset();
 	commit_image();
 	exec_files();
 	p->p_brkbase = NULL;
@@ -188,8 +194,8 @@ group_call(int op, pid_t pid, pid_t pgid)
 	if (op == PGRPSYS_SETPGRP || op == PGRPSYS_SETSID) {
 		if (p->p_pid == p->p_pgrp)
 			return op == PGRPSYS_SETSID ? -EPERM : p->p_sessp->s_sid;
-		session[depth].s_sidp = p->p_pgidp = p->p_pidp;
-		p->p_sessp = &session[depth];
+		session[boot_depth].s_sidp = p->p_pgidp = p->p_pidp;
+		p->p_sessp = &session[boot_depth];
 		return p->p_pid;
 	}
 	if (pid && pid != p->p_pid) {

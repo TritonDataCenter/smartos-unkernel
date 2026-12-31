@@ -102,8 +102,9 @@ test('initial user stack limit and stack registration share the guest address sp
 });
 
 test('stock init enters main, queries its zone and opens the state file', pi, async () => {
-    const calls = [], times = [];
+    const calls = [], times = [], lwps = [];
     const {result} = await run(guest(cpu, (_, call, args) => {
+        if (call === 159 || call === 162) lwps.push([call, ...args.slice(0, 2)]);
         if (call === 13) times.push(args[3]);
         if (call === 227) calls.push(args.slice(0, 3));
     }));
@@ -118,6 +119,9 @@ test('stock init enters main, queries its zone and opens the state file', pi, as
     assert.ok(result.execs.some(e => e.pid === 4 && e.name === '/lib/svc/bin/svc.startd'));
     assert.ok(result.opens.some(o => o.path === '/dev/null' && o.result === 0));
     assert.doesNotMatch(result.output, /Can't daemonize/);
+    assert.equal(lwps[0][0], 159);
+    assert.equal(lwps[0][2], 0x80);
+    assert.deepEqual(lwps[1].slice(0, 2), [162, 2]);
     assert.equal(result.socketRequests, 22);
     assert.ok(result.opens.some(o => o.path === '/etc/svc/volatile/init-next.state' && o.result >= 0));
     assert.ok(result.opens.some(o => o.path === '/etc/inittab' && o.result >= 0));
@@ -431,5 +435,31 @@ test('daemon setup can redirect descriptors and inspect the archive filesystem',
         assert.equal(file(3, fd, 4096, 5), 0);
         assert.equal(file(4, 1, 4096, 5), 5);
         assert.equal(sys.consoleSize(), 0);
+    }});
+});
+
+test('suspended LWPs resume with independent masks and park until woken', pi, async () => {
+    const {vm} = guest(cpu);
+    const data = new DataView(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
+    await run({vm, enter(sys) {
+        assert.equal(sys.context32(0, 4096, 0xdfff0000, 0xe0000000), 0);
+        data.setUint32(36, 56 * 8 + 3, true); // GS in mcontext.gregs
+        data.setUint32(8, 2, true);
+        assert.equal(sys.createLwp(8192, 128, 5120), -14);
+        assert.equal(sys.createLwp(4096, 128, 8192), -14);
+        assert.equal(sys.createLwp(4096, 128, 5120), 2);
+        assert.equal(data.getUint32(1024, true), 2);
+        assert.equal(sys.switchLwp(0), 0);
+        assert.equal(sys.continueLwp(2, 0), 0);
+        assert.equal(sys.park(0), 2);
+        assert.equal(sys.identity(164), 2n);
+        assert.equal(sys.lwpMask(3, 0, 0, 0, 0), 2n);
+        assert.equal(sys.switchLwp(0), 0);
+        assert.equal(sys.unpark(1, 0), 0);
+        assert.equal(sys.switchLwp(0), 1);
+        assert.equal(sys.lwpMask(3, 0, 0, 0, 0), 0n);
+        assert.equal(sys.unpark(1, 0), 0);
+        assert.equal(sys.park(0), 0);
+        assert.equal(sys.park(0), 2);
     }});
 });

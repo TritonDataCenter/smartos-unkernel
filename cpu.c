@@ -151,6 +151,22 @@ load8(uint32_t va)
 	return ((uint8_t *)ram)[PTE_PA(*pte) + (va & (PAGE - 1))];
 }
 
+/* Copy only through translated user mappings, including across pages. */
+EXPORT(uucopy) int
+uucopy(uint32_t src, uint32_t dst, uint32_t len)
+{
+	if ((uint64_t)src + len > (1ULL << 32) || (uint64_t)dst + len > (1ULL << 32))
+		return -14;
+	int reverse = dst > src && dst - src < len;
+	for (uint32_t i = 0; i < len; i++) {
+		uint32_t off = reverse ? len - 1 - i : i;
+		int byte = load8(src + off);
+		if (byte < 0 || store(dst + off, byte))
+			return -14;
+	}
+	return 0;
+}
+
 /* i386 stack arguments begin after the return address. */
 EXPORT(arg32) int64_t
 arg32(unsigned index)
@@ -277,11 +293,10 @@ signal32(uint32_t pc, uint32_t sp)
 	regs.rflags = 0x202;
 }
 
-EXPORT(resume32) void
-resume32(uint32_t pc, uint32_t sp, uint32_t flags, uint32_t di, uint32_t si,
+static void
+set_gprs(uint32_t pc, uint32_t sp, uint32_t flags, uint32_t di, uint32_t si,
     uint32_t bp, uint32_t bx, uint32_t dx, uint32_t cx, uint32_t ax)
 {
-	regs = interrupted;
 	regs.rip = pc;
 	regs.rflags = (flags & 0xcd5) | 0x202;
 	regs.gpr[7] = di;
@@ -292,4 +307,39 @@ resume32(uint32_t pc, uint32_t sp, uint32_t flags, uint32_t di, uint32_t si,
 	regs.gpr[2] = dx;
 	regs.gpr[1] = cx;
 	regs.gpr[0] = ax;
+}
+
+EXPORT(resume32) void
+resume32(uint32_t pc, uint32_t sp, uint32_t flags, uint32_t di, uint32_t si,
+    uint32_t bp, uint32_t bx, uint32_t dx, uint32_t cx, uint32_t ax)
+{
+	regs = interrupted;
+	set_gprs(pc, sp, flags, di, si, bp, bx, dx, cx, ax);
+}
+
+static struct kw_x64_regs saved[8], frames[8];
+
+EXPORT(initLwp) void
+init_lwp(unsigned id, uint32_t tls, uint32_t pc, uint32_t sp, uint32_t flags,
+    uint32_t di, uint32_t si, uint32_t bp, uint32_t bx, uint32_t dx, uint32_t cx, uint32_t ax)
+{
+	if (!id || id > 8)
+		__builtin_trap();
+	struct kw_x64_regs old = regs;
+	set_gprs(pc, sp, flags, di, si, bp, bx, dx, cx, ax);
+	if (private32(1, tls) < 0)
+		__builtin_trap();
+	saved[id - 1] = regs;
+	regs = old;
+}
+
+EXPORT(switchLwp) void
+switch_lwp(unsigned from, unsigned to)
+{
+	if (!from || from > 8 || !to || to > 8)
+		__builtin_trap();
+	saved[from - 1] = regs;
+	frames[from - 1] = interrupted;
+	regs = saved[to - 1];
+	interrupted = frames[to - 1];
 }

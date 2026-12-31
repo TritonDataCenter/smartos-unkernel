@@ -65,7 +65,9 @@ run_process(void)
 	t->t_forw = t->t_back = t;
 	CPU->cpu_lwp = t->t_lwp = &initial;
 	console_init();
+	lwp_start();
 	enter_user();
+	lwp_reset();
 	if (curthread != t || curproc != p || CPU->cpu_lwp != &initial)
 		__builtin_trap();
 	CPU->cpu_lwp = t->t_lwp = NULL;
@@ -107,13 +109,6 @@ process_info(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t 
 	if (curproc->p_zone != &boot_zone)
 		__builtin_trap();
 	switch (call) {
-	case SYS_lwp_park:
-		if (a != 1 && a != 3)
-			return -ENOTSUP;
-		if (b != curthread->t_tid)
-			return -ESRCH;
-		curthread->t_unpark = a == 1;
-		return 0;
 	case SYS_ulimit:
 		return a == UL_GDESLIM ? BOOT_NFDS : -ENOTSUP;
 	case SYS_pgrpsys:
