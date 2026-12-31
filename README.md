@@ -268,8 +268,10 @@ outside this early worker.
 The startup process uses illumos sigaction32, setsigact, sigpending,
 sigprocmask and lwp_sigmask. Masks are reflected in GETCONTEXT. libc
 uses its syscall fallback because the shared schedctl page is unavailable.
-A single zombie can be collected with waitid. SIGCLD delivery is pending.
-Installing dispositions does not deliver asynchronous signals.
+The worker delivers a pending SIGCLD on sigsuspend using an i386 signal
+frame. libc invokes init's handler, which reaps its child with waitid,
+and returns via SETCONTEXT. Only this child-exit case is supported.
+General asynchronous signal delivery and nested frames are pending.
 The reference init reads /etc/default/init and requests the process
 contract template. Process contracts and starting SMF are still pending.
 
@@ -318,7 +320,8 @@ LWP scheduling, vfork, or full process accounting.
 In the reference PI, init launches /sbin/sh as PID 2. It runs the actual
 inittab command /sbin/autopush -f /etc/iu.ap. That command exits 1 because
 the STREAMS administrative device is missing. PID 1 resumes and updates
-its state file before waiting for child notification.
+its state file. After handling SIGCLD it launches /sbin/soconfig
+as PID 3 through a second /sbin/sh invocation.
 
 ### Run a PI program directly
 

@@ -3,6 +3,7 @@
 #include <sys/systm.h>
 #include <sys/errno.h>
 #include <sys/ucontext.h>
+#include <sys/wait.h>
 #include <sys/resource.h>
 #include <sys/synch.h>
 #include <sys/synch32.h>
@@ -22,6 +23,18 @@ stack_limit(uint32_t addr, uint32_t bytes)
 	return -copyout(&rl, (void *)(uintptr_t)addr, sizeof (rl));
 }
 
+static void
+snapshot(ucontext32_t *uc, uint32_t bottom, uint32_t top)
+{
+	bzero(uc, sizeof (*uc));
+	uc->uc_flags = UC_SIGMASK | UC_STACK | UC_CPU;
+	sigktou(&curthread->t_hold, &uc->uc_sigmask);
+	uc->uc_stack.ss_sp = bottom;
+	uc->uc_stack.ss_size = top - bottom;
+	for (int i = 0; i < _NGREG32; i++)
+		uc->uc_mcontext.gregs[i] = reg32(i);
+}
+
 __attribute__((export_name("context32")))
 int
 context32(int cmd, uint32_t addr, uint32_t bottom, uint32_t top)
@@ -30,13 +43,7 @@ context32(int cmd, uint32_t addr, uint32_t bottom, uint32_t top)
 	switch (cmd) {
 	case GETCONTEXT: {
 		ucontext32_t uc;
-		bzero(&uc, sizeof (uc));
-		uc.uc_flags = UC_SIGMASK | UC_STACK | UC_CPU;
-		sigktou(&curthread->t_hold, &uc.uc_sigmask);
-		uc.uc_stack.ss_sp = bottom;
-		uc.uc_stack.ss_size = top - bottom;
-		for (int i = 0; i < _NGREG32; i++)
-			uc.uc_mcontext.gregs[i] = reg32(i);
+		snapshot(&uc, bottom, top);
 		uc.uc_mcontext.gregs[EAX] = 0;
 		uc.uc_mcontext.gregs[EFL] &= ~1;
 		return -copyout(&uc, dst, sizeof (uc));
@@ -73,4 +80,71 @@ broadcast(uint32_t addr)
 	if (lo || hi)
 		return -ENOTSUP;
 	return subyte(&cv->cond_waiters_kernel, 0) ? -EFAULT : 0;
+}
+
+/* Match the i386 sendsig32 frame. Only deliver the pending exit of a
+ * serialized child at sigsuspend, where the old PC resumes with EINTR. */
+struct child_frame {
+	uint32_t retaddr, signo, sip, ucp;
+	ucontext32_t uc;
+	siginfo32_t info;
+};
+static int delivering;
+static greg32_t restored[_NGREG32];
+extern int wait32(int, int, uint32_t, int);
+
+__attribute__((export_name("deliverChild")))
+uint64_t
+deliver_child(uint32_t mask, uint32_t bottom, uint32_t top)
+{
+	proc_t *p = curproc;
+	sigset_t user;
+	k_sigset_t temporary;
+	struct child_frame frame;
+	uintptr_t handler = (uintptr_t)PTOU(p)->u_signal[SIGCLD - 1];
+	if (delivering || !sigismember(&p->p_sig, SIGCLD) ||
+	    !p->p_child || handler <= 1 || copyin((void *)(uintptr_t)mask, &user, sizeof (user)))
+		return 0;
+	sigutok(&user, &temporary);
+	if (sigismember(&temporary, SIGCLD))
+		return 0;
+	uint32_t sp = reg32(UESP);
+	if (sp > top || sp < bottom + sizeof (frame) + 16)
+		return 0;
+	sp = ((sp - sizeof (frame)) & ~15U) - 4;
+	struct child_frame *dst = (void *)(uintptr_t)sp;
+	bzero(&frame, sizeof (frame));
+	frame.retaddr = UINT32_MAX;
+	frame.signo = SIGCLD;
+	frame.ucp = (uintptr_t)&dst->uc;
+	frame.sip = (uintptr_t)&dst->info;
+	ucontext32_t *uc = &frame.uc;
+	snapshot(uc, bottom, top);
+	uc->uc_mcontext.gregs[EAX] = EINTR;
+	uc->uc_mcontext.gregs[EFL] |= 1;
+	if (copyout(&frame, dst, sizeof (frame)) ||
+	    wait32(P_ALL, 0, frame.sip, WEXITED | WNOWAIT))
+		return 0;
+	sigdelset(&p->p_sig, SIGCLD);
+	sigorset(&temporary, &PTOU(p)->u_sigmask[SIGCLD - 1]);
+	if (!sigismember(&PTOU(p)->u_signodefer, SIGCLD))
+		sigaddset(&temporary, SIGCLD);
+	curthread->t_hold = temporary;
+	delivering = 1;
+	return ((uint64_t)sp << 32) | handler;
+}
+
+__attribute__((export_name("restoreChild")))
+uintptr_t
+restore_child(uint32_t addr)
+{
+	ucontext32_t uc;
+	if (!delivering || copyin((void *)(uintptr_t)addr, &uc, sizeof (uc)) ||
+	    !(uc.uc_flags & UC_CPU))
+		return 0;
+	bcopy(uc.uc_mcontext.gregs, restored, sizeof (restored));
+	if (uc.uc_flags & UC_SIGMASK)
+		sigutok(&uc.uc_sigmask, &curthread->t_hold);
+	delivering = 0;
+	return (uintptr_t)restored;
 }

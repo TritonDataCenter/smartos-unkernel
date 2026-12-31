@@ -4,7 +4,7 @@ export function processCall(vm, sys, args, top, size) {
     const [a, b, c] = args;
     const call = Number(vm.ax());
     switch (call) {
-        case 13: case 39: case 60: case 63: case 82: case 227: case 229:
+        case 13: case 39: case 60: case 63: case 77: case 82: case 227: case 229:
             vm.result32(sys.processInfo(call, ...args));
             break;
         case 20: case 24: case 47: case 164:
@@ -14,6 +14,12 @@ export function processCall(vm, sys, args, top, size) {
             if (a !== 41) return false;
             vm.result32(vm.fpstart(b, c, args[3]));
             break;
+        case 96: {
+            const frame = sys.deliverChild(a, top - size, top);
+            if (!frame) return false;
+            vm.signal32(Number(frame & 0xffffffffn), Number(frame >> 32n));
+            break;
+        }
         case 95: case 98: case 99:
             vm.result32(sys.signalCall(call, a, b, c));
             break;
@@ -24,6 +30,13 @@ export function processCall(vm, sys, args, top, size) {
             vm.pair32(sys.lwpMask(...args));
             break;
         case 100:
+            if (a === 1) {
+                const ptr = Number(sys.restoreChild(b));
+                if (!ptr) return false;
+                const r = new Uint32Array(sys.memory.buffer, ptr, 19);
+                vm.resume32(r[14], r[17], r[16], r[4], r[5], r[6], r[8], r[9], r[10], r[11]);
+                break;
+            }
             if (![0, 2, 3].includes(a)) return false;
             vm.result32(sys.context32(a, b, top - size, top));
             break;

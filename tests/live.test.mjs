@@ -112,6 +112,9 @@ test('stock init enters main, queries its zone and opens the state file', pi, as
         {pid: 2, name: '/sbin/sh', argv: ['INITSH', '-c', 'exec /sbin/autopush -f /etc/iu.ap']},
         {pid: 2, name: '/sbin/autopush', argv: ['/sbin/autopush', '-f', '/etc/iu.ap']}
     ]);
+    assert.deepEqual(result.execs[3], {
+        pid: 3, name: '/sbin/soconfig', argv: ['/sbin/soconfig', '-d', '/etc/sock2path.d']
+    });
     assert.ok(result.opens.some(o => o.path === '/etc/svc/volatile/init-next.state' && o.result >= 0));
     assert.ok(result.opens.some(o => o.path === '/etc/inittab' && o.result >= 0));
     assert.match(result.output, /INIT: Couldn't create process template/);

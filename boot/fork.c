@@ -21,8 +21,9 @@ static proc_t offspring;
 static klwp_t lwp;
 static klwp_t *saved_lwp;
 static k_sigset_t saved_mask;
+static uint8_t saved_unpark;
 static uint32_t saved_stack, saved_base;
-static int status;
+static int status, notify_parent;
 static pid_t last_pid = 1;
 
 static void
@@ -48,6 +49,7 @@ fork32(int op, unsigned flags)
 		return -EAGAIN;
 	bzero(p, sizeof (*p));
 	bzero(&lwp, sizeof (lwp));
+	notify_parent = !(flags & FORK_NOSIGCHLD);
 	id.pid_id = ++last_pid;
 	id.pid_ref = 1;
 	p->p_pidp = &id;
@@ -71,6 +73,8 @@ fork32(int op, unsigned flags)
 	lwp.lwp_procp = p;
 	saved_lwp = curthread->t_lwp;
 	saved_mask = curthread->t_hold;
+	saved_unpark = curthread->t_unpark;
+	curthread->t_unpark = 0;
 	bcopy(canonical, saved_path, MAXPATHLEN);
 	saved_stack = user_stack;
 	saved_base = object_base;
@@ -93,13 +97,17 @@ finish_child(int code)
 	user_stack = saved_stack;
 	object_base = saved_base;
 	curthread->t_hold = saved_mask;
+	curthread->t_unpark = saved_unpark;
 	activate(p->p_parent, saved_lwp);
 	saved_lwp = NULL;
 	p->p_tlist = NULL;
 	p->p_stat = SZOMB;
 	status = code & 255;
-	if (code < 0)
+	if (code < 0 || (curproc->p_flag & SNOWAIT) ||
+	    PTOU(curproc)->u_signal[SIGCLD - 1] == SIG_IGN)
 		curproc->p_child = NULL;
+	else if (notify_parent)
+		sigaddset(&curproc->p_sig, SIGCLD);
 }
 
 __attribute__((export_name("wait32")))
@@ -120,8 +128,10 @@ wait32(int type, int pid, uint32_t addr, int flags)
 	info.si_status = status;
 	if (copyout(&info, (void *)(uintptr_t)addr, sizeof (info)))
 		return -EFAULT;
-	if (!(flags & WNOWAIT))
+	if (!(flags & WNOWAIT)) {
 		curproc->p_child = NULL;
+		sigdelset(&curproc->p_sig, SIGCLD);
+	}
 	return 0;
 }
 

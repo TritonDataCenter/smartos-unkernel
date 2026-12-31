@@ -264,3 +264,32 @@ protect32(uint32_t addr, uint32_t len, unsigned prot)
 		kw_flush_tlb_all(cpu);
 	return 0;
 }
+
+/* Preserve SIMD and TLS state outside the integer signal frame. */
+static struct kw_x64_regs interrupted;
+
+EXPORT(signal32) void
+signal32(uint32_t pc, uint32_t sp)
+{
+	interrupted = regs;
+	regs.rip = pc;
+	regs.gpr[4] = sp;
+	regs.rflags = 0x202;
+}
+
+EXPORT(resume32) void
+resume32(uint32_t pc, uint32_t sp, uint32_t flags, uint32_t di, uint32_t si,
+    uint32_t bp, uint32_t bx, uint32_t dx, uint32_t cx, uint32_t ax)
+{
+	regs = interrupted;
+	regs.rip = pc;
+	regs.rflags = (flags & 0xcd5) | 0x202;
+	regs.gpr[7] = di;
+	regs.gpr[6] = si;
+	regs.gpr[5] = bp;
+	regs.gpr[4] = sp;
+	regs.gpr[3] = bx;
+	regs.gpr[2] = dx;
+	regs.gpr[1] = cx;
+	regs.gpr[0] = ax;
+}

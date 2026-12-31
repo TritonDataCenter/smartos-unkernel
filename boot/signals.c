@@ -1,4 +1,4 @@
-/* No child of the initial guest can have exited during this phase. */
+/* One serialized child can report exit, without the general signal queue. */
 #define sigcld_repost boot_sigcld_repost
 #include <syscall/sigaction.c>
 #undef sigcld_repost
@@ -12,8 +12,8 @@ extern int sigprocmask(int, sigset_t *, sigset_t *);
 void
 boot_sigcld_repost(void)
 {
-	if (curproc->p_child)
-		__builtin_trap();
+	if (curproc->p_child && curproc->p_child->p_stat == SZOMB)
+		sigaddset(&curproc->p_sig, SIGCLD);
 }
 
 __attribute__((import_module("user"), import_name("load8")))
@@ -53,4 +53,11 @@ lwp_mask(int how, uint_t a, uint_t b, uint_t c, uint_t d)
 {
 	return lwp_sigmask(how, a, b, c, d);
 }
-void freeproc(proc_t *p) { __builtin_trap(); }
+void
+freeproc(proc_t *p)
+{
+	if (curproc->p_child != p || p->p_stat != SZOMB)
+		__builtin_trap();
+	curproc->p_child = NULL;
+	sigdelset(&curproc->p_sig, SIGCLD);
+}
