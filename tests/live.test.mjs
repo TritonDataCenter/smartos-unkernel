@@ -366,3 +366,29 @@ test('getdents resumes on record boundaries and lstat distinguishes the shell li
         assert.equal(file(213, fd, 4352, 2048), 0);
     }});
 });
+
+test('small directory reads retain all entries across the PI /lib block boundary', pi, async () => {
+    const {vm} = guest(cpu);
+    const data = new DataView(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
+    new Uint8Array(data.buffer, data.byteOffset, 5).set(new TextEncoder().encode('/lib\0'));
+    await run({vm, enter(sys) {
+        const fd = sys.fileCall(5, 4096, 0);
+        let last = 0, entries = 0;
+        while (entries < 512) {
+            const n = sys.fileCall(213, fd, 4352, 192);
+            assert.ok(n >= 0);
+            if (!n) break;
+            for (let i = 0; i < n;) {
+                const pos = Number(data.getBigUint64(256 + i + 8, true));
+                assert.ok(pos > last);
+                last = pos;
+                const length = data.getUint16(256 + i + 16, true);
+                assert.ok(length >= 24 && i + length <= n);
+                i += length;
+                entries++;
+            }
+        }
+        assert.equal(entries, 192);
+        assert.ok(last > 4096);
+    }});
+});

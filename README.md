@@ -355,3 +355,7 @@ Without a process contract template, init treats the smf inittab line
 as a normal sysinit command. PID 4 execs /lib/svc/bin/svc.startd.
 At the one-child limit its daemonizing fork fails. The console prints
 the failure and init requests maintenance mode.
+
+Directory reads resume from the start of the containing UFS block and
+skip records already returned. The PI test reads all 192 entries in
+/lib with 192-byte buffers, crossing the 4096-byte block boundary.

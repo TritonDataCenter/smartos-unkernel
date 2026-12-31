@@ -129,6 +129,11 @@ boot_entries(ino_t ino, size_t *pos, uint32_t addr, unsigned len, int wide)
 		return 0;
 	struct dirinfo cursor = { .fi = &file,
 	    .loc = *pos - blkoff(&ufs_devp->un_fs.di_fs, *pos) };
+	if (cursor.loc < 0 || blkoff(&ufs_devp->un_fs.di_fs, cursor.loc) != 0)
+		return -EIO;
+	/* A cached inode can leave fi_memp unset. The first readdir starts
+	 * at the block boundary and diskread fills this same local buffer. */
+	file.fi_memp = file.fi_buf;
 	unsigned used = 0;
 	if (len > MAXGETDENTS_SIZE)
 		len = MAXGETDENTS_SIZE;
