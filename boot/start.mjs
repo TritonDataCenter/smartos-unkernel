@@ -51,6 +51,10 @@ export async function start(module, mib = 128, read, {clock = realtime, guest} =
                 guest.script = line.split(/ +/, 2).filter(Boolean);
                 return;
             }
+            if (stage === 14) {
+                guest.linker64 = new Uint8Array(kernel.memory.buffer, a, b).slice();
+                return;
+            }
             if (stage === 12) {
                 guest.image = new Uint8Array(kernel.memory.buffer, a, b).slice();
                 return;

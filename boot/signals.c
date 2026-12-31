@@ -40,7 +40,10 @@ signal_call(int call, int which, uint32_t set, uint32_t old)
 	int rc;
 	switch (call) {
 	case SYS_sigpending: rc = sigpending(which, in); break;
-	case SYS_sigaction: rc = sigaction32(which, in, out); break;
+	case SYS_sigaction:
+		rc = curproc->p_model == DATAMODEL_LP64 ?
+		    sigaction(which, in, out) : sigaction32(which, in, out);
+		break;
 	case SYS_sigprocmask: rc = sigprocmask(which, in, out); break;
 	default: return -ENOSYS;
 	}

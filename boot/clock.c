@@ -10,6 +10,7 @@
 #include <sys/syscall.h>
 #include <sys/systm.h>
 #include <sys/time.h>
+#include "sessions.h"
 
 __attribute__((import_module("host"), import_name("now")))
 extern hrtime_t monotonic_ns(void);
@@ -28,8 +29,10 @@ hrtime_t
 user_time(hrtime_t elapsed)
 {
 	hrtime_t *ns = &curthread->t_lwp->lwp_mstate.ms_acct[LMS_USER];
-	if (elapsed > 0 && elapsed <= INT64_MAX - *ns)
+	if (elapsed > 0 && elapsed <= INT64_MAX - *ns) {
 		*ns += elapsed;
+		session_account(elapsed);
+	}
 	return *ns;
 }
 
@@ -86,17 +89,26 @@ extern time_t wall_seconds(void);
 time_t gethrestime_sec(void) { return wall_seconds(); }
 
 
-/* Canonical two-word i386 timespec/timeval. JSPI suspends just this
+/* Native LP64 and compat i386 timespec/timeval. JSPI suspends just this
  * worker for the interval, as it does for the boot idle timer. */
 __attribute__((export_name("clockCall")))
 int
 clock_call(int op, uint32_t a, uint32_t b, int64_t wall_ms)
 {
-	int32_t pair[2];
+	int wide = curproc->p_model == DATAMODEL_LP64;
+	int32_t small[2];
+	int64_t pair[2];
 	if (op == SYS_nanosleep) {
-		if (copyin((void *)(uintptr_t)a, pair, sizeof (pair)))
-			return -EFAULT;
-		if (pair[0] < 0 || pair[1] < 0 || pair[1] >= NANOSEC)
+		if (wide) {
+			if (copyin((void *)(uintptr_t)a, pair, sizeof (pair)))
+				return -EFAULT;
+		} else {
+			if (copyin((void *)(uintptr_t)a, small, sizeof (small)))
+				return -EFAULT;
+			pair[0] = small[0];
+			pair[1] = small[1];
+		}
+		if (pair[0] < 0 || pair[0] > INT32_MAX || pair[1] < 0 || pair[1] >= NANOSEC)
 			return -EINVAL;
 		hrtime_t left = (hrtime_t)pair[0] * NANOSEC + pair[1];
 		hrtime_t deadline = gethrtime() + left;
@@ -126,5 +138,9 @@ clock_call(int op, uint32_t a, uint32_t b, int64_t wall_ms)
 	}
 	pair[0] = ns / NANOSEC;
 	pair[1] = (ns % NANOSEC) / (us ? 1000 : 1);
-	return -copyout(pair, (void *)(uintptr_t)b, sizeof (pair));
+	if (wide)
+		return -copyout(pair, (void *)(uintptr_t)b, sizeof (pair));
+	small[0] = pair[0];
+	small[1] = pair[1];
+	return -copyout(small, (void *)(uintptr_t)b, sizeof (small));
 }

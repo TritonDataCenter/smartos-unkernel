@@ -7,6 +7,7 @@
 #include <sys/bootvfs.h>
 #include <sys/pathname.h>
 #include <sys/stat.h>
+#include <sys/proc.h>
 #include <sys/fcntl.h>
 #include <sys/unistd.h>
 #include <sys/acl.h>
@@ -20,6 +21,8 @@
 #include "loopback.h"
 #include "counter.h"
 #include "kstats.h"
+#include "procfs.h"
+#include "sessions.h"
 #include <sys/poll.h>
 #include "volume.h"
 #include "host.h"
@@ -108,6 +111,8 @@ console_init(void)
 static int
 lookup(uint32_t path, char *name, struct stat64_32 *st, int follow)
 {
+	if (procfs_path(name))
+		return procfs_stat(name, st);
 	pathname_t in;
 	int error = pn_get((char *)(uintptr_t)path, UIO_USERSPACE, &in);
 	if (error)
@@ -377,6 +382,10 @@ make_pair(uint32_t addr, unsigned flags)
 static int
 read_ufs(unsigned fd, uint32_t buf, size_t count, size_t *position)
 {
+	if (files[fd]->st.st_dev == BOOT_PROCFS)
+		return procfs_read(files[fd]->st.st_ino, position, buf, count);
+	if (files[fd]->st.st_dev == SESSION_DEVICE)
+		return session_read(position, buf, count);
 	char bytes[8192];
 	if (!strcmp(files[fd]->path, BOOT_MNTTAB))
 		return mount_table_read(position, buf, count);
@@ -456,7 +465,23 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t hig
 	char name[MAXPATHLEN], dest[MAXPATHLEN];
 	struct stat64_32 st;
 	int error;
-	if (call == SYS_pathconf || call == SYS_acl ||
+	if (call == SYS_openat || call == SYS_openat64) {
+		/* Relative openat from w's /proc directory descriptor. */
+		if (!valid(d))
+			return -EBADF;
+		if (!S_ISDIR(files[d]->st.st_mode))
+			return -ENOTDIR;
+		if (files[d]->st.st_dev != BOOT_PROCFS)
+			return -ENOTSUP;
+		error = copyinstr((char *)(uintptr_t)a, dest, sizeof (dest), NULL);
+		if (error)
+			return -error;
+		(void) strlcpy(name, files[d]->path, sizeof (name));
+		if (strlcat(name, "/", sizeof (name)) >= sizeof (name) ||
+		    strlcat(name, dest, sizeof (name)) >= sizeof (name))
+			return -ENAMETOOLONG;
+		call = SYS_open;
+	} else if (call == SYS_pathconf || call == SYS_acl ||
 	    call == SYS_statvfs || call == SYS_statvfs64 || call == SYS_chdir || call == SYS_open || call == SYS_open64 || call == SYS_stat64 || call == SYS_stat ||
 	    call == SYS_lstat || call == SYS_lstat64 || call == SYS_access ||
 	    call == SYS_umount2 || call == SYS_chmod || call == SYS_chown || call == SYS_mkdir ||
@@ -539,7 +564,12 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t hig
 		error = boot_ct_file(name, b, &f->st, &f->endpoint);
 		if (error < 0)
 			return error;
-		if (error || kstats_stat(name, &f->st) || console_stat(name, &f->st) || lofi_stat(name, &f->st) ||
+		if (session_stat(name, &f->st)) {
+			if (b & (O_ACCMODE | O_TRUNC))
+				return -EACCES;
+			if (b & O_DIRECTORY)
+				return -ENOTDIR;
+		} else if (error || kstats_stat(name, &f->st) || console_stat(name, &f->st) || lofi_stat(name, &f->st) ||
 		    datalink_stat(name, &f->st) || counter_stat(name, &f->st)) {
 			if (S_ISCHR(f->st.st_mode) &&
 			    (f->st.st_rdev == BOOT_RANDOM || f->st.st_rdev == BOOT_KSTAT) &&
@@ -575,7 +605,7 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t hig
 	case SYS_access:
 		if (b & ~7)
 			return -EINVAL;
-		if (kstats_stat(name, &st))
+		if (session_stat(name, &st) || kstats_stat(name, &st))
 			return b & 3 ? -EACCES : 0;
 		if (console_stat(name, &st))
 			return (b & 1) || ((b & 2) && st.st_rdev == BOOT_RANDOM) ? -EACCES : 0;
@@ -668,8 +698,11 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t hig
 			return -EBADF;
 		if (!S_ISDIR(files[a]->st.st_mode))
 			return -ENOTDIR;
+		if (files[a]->st.st_dev == BOOT_PROCFS)
+			return procfs_entries(files[a]->st.st_ino, &files[a]->offset, b, c,
+			    call == SYS_getdents64 || curproc->p_model == DATAMODEL_LP64);
 		return boot_entries(files[a]->st.st_ino, &files[a]->offset, b, c,
-		    call == SYS_getdents64, files[a]->st.st_dev);
+		    call == SYS_getdents64 || curproc->p_model == DATAMODEL_LP64, files[a]->st.st_dev);
 	case SYS_ioctl:
 		if (!valid(a))
 			return -EBADF;
@@ -694,7 +727,8 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t hig
 	case SYS_pread:
 	case SYS_pread64: {
 		int write = call == SYS_pwrite || call == SYS_pwrite64;
-		int wide = call == SYS_pread64 || call == SYS_pwrite64;
+		int wide = curproc->p_model == DATAMODEL_LP64 ||
+		    call == SYS_pread64 || call == SYS_pwrite64;
 		if (!valid(a) || (files[a]->access & O_ACCMODE) == (write ? O_RDONLY : O_WRONLY))
 			return -EBADF;
 		if (S_ISDIR(files[a]->st.st_mode))
@@ -762,7 +796,7 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t hig
 				st = files[0]->st;
 			break;
 		}
-		if (kstats_stat(name, &st) || console_stat(name, &st) || lofi_stat(name, &st) || datalink_stat(name, &st) || counter_stat(name, &st))
+		if (session_stat(name, &st) || kstats_stat(name, &st) || console_stat(name, &st) || lofi_stat(name, &st) || datalink_stat(name, &st) || counter_stat(name, &st))
 			break;
 		if (named_door(name)) {
 			door_stat(named_door(name), &st);
@@ -800,6 +834,19 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t hig
 		}
 	}
 	if (call == SYS_stat || call == SYS_lstat || call == SYS_fstat) {
+		if (curproc->p_model == DATAMODEL_LP64) {
+			struct stat native = {
+				.st_dev = st.st_dev, .st_ino = st.st_ino, .st_mode = st.st_mode,
+				.st_nlink = st.st_nlink, .st_uid = st.st_uid, .st_gid = st.st_gid,
+				.st_rdev = st.st_rdev, .st_size = st.st_size,
+				.st_atim = {st.st_atim.tv_sec, st.st_atim.tv_nsec},
+				.st_mtim = {st.st_mtim.tv_sec, st.st_mtim.tv_nsec},
+				.st_ctim = {st.st_ctim.tv_sec, st.st_ctim.tv_nsec},
+				.st_blocks = st.st_blocks, .st_blksize = st.st_blksize
+			};
+			bcopy(st.st_fstype, native.st_fstype, sizeof (native.st_fstype));
+			return -copyout(&native, (void *)(uintptr_t)b, sizeof (native));
+		}
 		if (st.st_ino > UINT32_MAX || st.st_size > INT32_MAX || st.st_blocks > INT32_MAX)
 			return -EOVERFLOW;
 		struct stat32 small = {

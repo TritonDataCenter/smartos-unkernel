@@ -1,5 +1,5 @@
 import {spawnArgs} from './spawn.mjs';
-import {processCall} from './process.mjs';
+import {amd64Args, processCall} from './process.mjs';
 import {openArchive} from './archive.mjs';
 
 import {PAGE, TOP, STACK, page, commitAnonymous, initialize, readPath, readVector} from './image.mjs';
@@ -60,6 +60,15 @@ function consoleText(sys) {
 async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/init'], readLine, runtime, events, servers = new Map(), rootPid = 1) {
     let {app, linker} = initialize(vm, executable, interpreter, argv[0], argv);
     if (sys && rootPid === 1 && !sys.initArenas()) throw Error('vmem_init failed');
+    function recordArgs(vector) {
+        if (!sys?.procArgs) return;
+        const bytes = new TextEncoder().encode(vector.join(' '));
+        new Uint8Array(sys.memory.buffer, Number(sys.procArgs()), 80).set(bytes.subarray(0, 79));
+        for (let i = 0; i < app.auxv.length; i += 2)
+            sys.procAux(i / 2, app.auxv[i], app.auxv[i + 1]);
+    }
+    recordArgs(argv);
+    if (readLine && argv[1] === '-i' && argv[0] === '/sbin/sh') sys?.sessionStart?.();
     const queries = [], paths = [], objects = [];
     let mappings = [], caller, doorCalls = 0, deferred = 0;
     // fork copies pages, but their virtual ranges remain reserved until
@@ -113,13 +122,19 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
     let nextProgress = progressInterval;
     for (let step = 0; step <= dispatchLimit; step++) {
         const error = sys?.parkError?.();
-        if (error) vm.result32(error);
+        if (error === 1) vm.pair32(62n << 32n);
+        else if (error) vm.result32(error);
         const before = vm.count();
         const start = sys?.userTime && sys.monotonic();
         event = vm.run(1_000_000);
         if (sys?.userTime) sys.userTime(sys.monotonic() - start);
         instructions += vm.count() - before;
-        args = event === 256 ? Array.from({length: 6}, (_, i) => Number(vm.arg32(i))) : [];
+        args = event !== 256 ? [] : app.wide ? amd64Args(vm) :
+            Array.from({length: 6}, (_, i) => Number(vm.arg32(i)));
+        if (!args) {
+            vm.result32(-14);
+            continue;
+        }
         if (step === dispatchLimit || instructions - origin >= 10_000_000_000n) {
             limit = step === dispatchLimit ? 'dispatch' : 'instruction';
             break;
@@ -129,6 +144,7 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
             nextProgress = instructions - origin + progressInterval;
         }
         if (event === 0) continue;
+        if (event === 256) sys?.procPages?.(vm.mappedPages());
         trace?.(event, Number(vm.ax()), args, vm);
         if (event === 256 && vm.ax() === 247n) socketRequests++;
         if (caller && event === 256 && [1n, 59n, 142n, 143n].includes(vm.ax())) break;
@@ -220,8 +236,8 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
                 vm.result32(packed);
                 continue;
             }
-            let vector = spawn ? packed.argv : readVector(vm, args[1]);
-            const env = spawn ? packed.environment : readVector(vm, args[2]);
+            let vector = spawn ? packed.argv : readVector(vm, args[1], app.wide);
+            const env = spawn ? packed.environment : readVector(vm, args[2], app.wide);
             if (name == null || !vector || !env) {
                 vm.result32(-14);
                 continue;
@@ -237,7 +253,12 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
             const next = runtime.create();
             let image;
             try {
-                image = initialize(next, runtime.image, interpreter, runtime.script?.[0] ?? name, vector, env);
+                const wide = runtime.image[4] === 2;
+                if (wide && !runtime.linker64 && sys.loadLinker64()) {
+                    vm.result32(-48);
+                    continue;
+                }
+                image = initialize(next, runtime.image, wide ? runtime.linker64 : interpreter, runtime.script?.[0] ?? name, vector, env);
             } catch (e) {
                 vm.result32(e.message === 'Guest arguments too long' ? -7 : -8);
                 continue;
@@ -255,7 +276,8 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
                 mappings = [];
             } else releaseMappings();
             ({app, linker} = image);
-            sys.commitExec();
+            sys.commitExec(app.wide ? 64 : 32);
+            recordArgs(vector);
             runtime.vm = vm = next;
             const pid = parent?.pid ?? rootPid;
             execs.push({pid, name, argv: vector});
@@ -273,7 +295,8 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
         if (event === 257 && sys?.monotonic &&
             (vm.ax() === 3n || (vm.ax() === 4n && sys.userTime))) {
             const now = vm.ax() === 3n ? sys.monotonic() : sys.userTime(0n);
-            vm.realtime(Number(now & 0xffffffffn), Number(now >> 32n));
+            if (app.wide) vm.result64(now);
+            else vm.realtime(Number(now & 0xffffffffn), Number(now >> 32n));
             clocks++;
         } else if (event === 257 && vm.ax() === 5n) {
             const ms = Date.now();
@@ -339,6 +362,22 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
             if (to > 0) vm.switchLwp(from, to);
         } else if (clockCall && event === 256 && [156n, 191n, 193n, 199n].includes(vm.ax())) {
             vm.result32(await clockCall(Number(vm.ax()), args[0], args[1], BigInt(Date.now())));
+        } else if (clockCall && event === 256 && vm.ax() === 182n &&
+            args[0] === 6 && args[4] === 1 && args[5] && !app.wide) {
+            // Timed port_getn. Yield to a producer before idling the worker.
+            let result = sys.portCall(...args);
+            if (result === -11) {
+                const from = Number(sys.identity(164));
+                const to = sys.waitPort(args[1], args[2], args[5]);
+                if (to > 0) {
+                    vm.pair32(1n);
+                    vm.switchLwp(from, to);
+                    continue;
+                }
+                result = to || await clockCall(199, args[5], 0, 0n) || -62;
+            }
+            if (result === -62) vm.pair32(62n << 32n);
+            else vm.result32(result);
         } else if (sys?.identity && event === 256 && processCall(vm, sys, args, TOP, STACK)) {
             continue;
         } else if (parent && event === 256 && (vm.ax() === 29n ||
@@ -366,7 +405,7 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
             vm.result32(result);
         } else if (sys?.seek && event === 256 && (vm.ax() === 19n || vm.ax() === 175n)) {
             const wide = vm.ax() === 175n;
-            const offset = wide ? BigInt(args[2] | 0) << 32n | BigInt(args[1]) : BigInt(args[1] | 0);
+            const offset = app.wide ? vm.arg64(1) : wide ? BigInt(args[2] | 0) << 32n | BigInt(args[1]) : BigInt(args[1] | 0);
             const pos = sys.seek(args[0], offset, args[wide ? 3 : 2]);
             if (wide && pos >= 0) vm.pair32(BigInt(pos));
             else vm.result32(pos);
@@ -375,7 +414,8 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
         } else if (sys?.fileCall && event === 256 && [3, 4, 5, 6, 10, 12, 15, 16, 18, 28, 33, 41, 42, 54, 58, 62, 66, 67, 68, 69, 80, 81, 88, 90, 103, 104, 110, 113, 118, 120, 134, 173, 174, 183, 185, 200, 213, 215, 216, 217, 218, 219, 222, 223, 225, 255].includes(Number(vm.ax()))) {
             const call = Number(vm.ax());
             const at = call >= 66 && call <= 69;
-            if (at && args[0] !== 0xffd19553 && vm.load8(args[1]) !== 47) {
+            const relative = at && args[0] !== 0xffd19553 && vm.load8(args[1]) !== 47;
+            if (relative && call < 68) {
                 vm.result32(-48); // relative lookup requires AT_FDCWD
                 continue;
             }
@@ -386,9 +426,12 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
                 vm.result32(-22);
                 continue;
             }
-            const fdCall = statAt ? (call === 66 ? (noFollow ? 88 : 18) : (noFollow ? 216 : 215)) :
+            const fdCall = relative ? call : statAt ? (call === 66 ? (noFollow ? 88 : 18) : (noFollow ? 216 : 215)) :
                 at ? (call === 68 ? 5 : 225) : call;
-            const params = at ? args.slice(1, 5) : args.slice(0, 5);
+            const params = relative ? [...args.slice(1, 4), args[0]] : at ? args.slice(1, 5) : args.slice(0, 5);
+            if (app.wide && (call === 173 || call === 174)) {
+                params[4] = Number(vm.arg64(3) >> 32n);
+            }
             const invoke = () => call === 183 ?
                 (args[3] ? -48 : sys.pollFiles(args[0], args[1], Boolean(args[2]))) :
                 sys.fileCall(fdCall, ...params);

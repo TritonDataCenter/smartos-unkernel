@@ -2,7 +2,8 @@ import {openAsBlob, readFileSync} from 'node:fs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {openArchive} from '../archive.mjs';
-import {commitAnonymous} from '../image.mjs';
+import {commitAnonymous, readVector} from '../image.mjs';
+import {amd64Args} from '../process.mjs';
 import {spawnArgs} from '../spawn.mjs';
 import {load, probe, describe} from '../exec.mjs';
 
@@ -32,7 +33,30 @@ test('reject truncated archives and wrong filesystem', async () => {
 test('reject foreign ELF before mapping', () => {
     const elf = new Uint8Array(52);
     elf.set([127, 69, 76, 70, 2, 1]);
-    assert.throws(() => load(null, elf, 0), /i386/);
+    assert.throws(() => load(null, elf, 0), /x86 ELF/);
+});
+
+test('amd64 read rejects high buffer pointers and sizes while ignoring unused registers', () => {
+    const regs = [0n, 4096n, 16n, -1n, -1n, -1n];
+    const vm = {ax: () => 3n, arg64: i => regs[i]};
+    assert.deepEqual(amd64Args(vm).slice(0, 3), [0, 4096, 16]);
+    regs[1] += 1n << 32n;
+    assert.equal(amd64Args(vm), undefined);
+    regs[1] = 4096n;
+    regs[2] = -1n;
+    assert.equal(amd64Args(vm), undefined);
+});
+
+test('amd64 argv pointers are eight bytes and cannot alias low guest pages', () => {
+    const bytes = new Uint8Array(64);
+    const vm = {load8: i => bytes[i] ?? -1};
+    bytes.set([40, 0, 0, 0, 0, 0, 0, 0, 42], 8);
+    bytes.set([97, 0, 98, 0], 40);
+    assert.deepEqual(readVector(vm, 8, true), ['a', 'b']);
+    assert.deepEqual(readVector(vm, 8), ['a']);
+    bytes[12] = 1;
+    assert.equal(readVector(vm, 8, true), undefined);
+    assert.equal(readVector(vm, 60, true), undefined);
 });
 
 test('PI linker returns from realtime and reaches systeminfo', {skip: !process.env.PI}, async () => {

@@ -43,7 +43,7 @@ test runs at this checkpoint inside startup.
 Each instance has a fresh heap (128 MiB by default). Machine settings
 offer powers of two from 16 MiB through 8 GiB. The browser must be
 able to reserve the selected memory64 range. This setting sizes the
-kernel heap only. The separate 288 MiB i386 process limit is unchanged. Discard the instance
+kernel heap only. The separate 288 MiB x86 process limit is unchanged. Discard the instance
 after the host receives the intentional stop. A trap is a test failure.
 
 The build in boot.mk uses link-time optimization. The declaration of
@@ -126,8 +126,27 @@ The PI's `imgadm --version` runs through the guest interpreter. The
 legacy utssys uname call supplies five short fields. The loader rejects
 the PI's optional Node 0.10 DTrace provider with ENOTSUP because this
 kernel has no DTrace helper device. This selects the JavaScript fallback
-shipped with Node. A recognized ELF64 executable returns ENOTSUP
-instead of inviting ksh to interpret the binary as a script.
+shipped with Node.
+
+### Mixed i386 and amd64 execution
+
+The standalone worker can exec dynamically linked ELF64 amd64 programs
+alongside i386 ones. Try the PI's own tools in the console.
+
+    isainfo -b
+    isalist
+    ps -ef
+    w
+    prstat -c -Z 1 1
+    /usr/bin/amd64/ksh93 -c 'ps -ef'
+
+The amd64 runtime linker is loaded on first use. Its stack, TLS, syscall
+registers, stat, directory, signal action, time and wait records use LP64.
+Mappings are confined to the low 4 GiB and the resident frame limit still
+applies. The guest kernel identifies itself as wasm64. Signal delivery
+frames, secondary LWP creation and several device ABIs still require i386.
+See [process reporting](procfs.md) and [session accounting](sessions.md)
+for the fields currently available. Use a finite sample count for prstat.
 
 ### Native-zone prerequisites
 
@@ -141,8 +160,8 @@ base-64-lts 24.4.1 UUID comes from smartos-live's build instructions.
     print '{"brand":"joyent","alias":"browser-test","image_uuid":"2f1dc911-6401-4fa4-8e9d-67ea2e39c271","autoboot":false,"ram":256}' | vmadm create
 
 Import first inventories the host with zoneadm and zfs. This PI's
-zoneadm cannot initialize libzfs, and /usr/sbin/zfs is amd64. There is
-no ZFS device, writable pool, or external image transport. A downloaded
+zoneadm and the amd64 /usr/sbin/zfs both fail to initialize libzfs. There is
+no ZFS device, writable pool, or external image transport. The import\nthen reaches image source lookup and exits with getaddrinfo ENOTFOUND. A downloaded
 stream alone does not register a guest image. VM commands require
 vminfod on 127.0.0.1 port 9090, TCP and a working zone lifecycle. This
 kernel exposes only the global zone. None of these probes can currently
@@ -222,7 +241,7 @@ from [Picsum 16](https://picsum.photos/id/16/1920/1280), served locally
 under the [Unsplash License](https://unsplash.com/license).
 
 The browser and `make boot` with PI enter kwemu from the running kernel
-worker before unmount. JavaScript builds the i386 stack and routes traps.
+worker before unmount. JavaScript builds the x86 stack and routes traps.
 Platform queries, anonymous reservations and resolvepath run in the same
 boot.wasm instance. The illumos syscall and pathname routines use a small
 read-only lookuppn adapter in boot/paths.c. It walks paths from the root with
@@ -239,8 +258,8 @@ traced with the guest callback in exec.mjs.
 
 The worker answers page-size and tick-frequency requests with the common
 sysconfig code. boot/files.c supplies up to 256 file descriptors
-and i386 stat64 metadata. boot/object.c maps ordinary i386 ET_DYN library
-segments from the same archive, returning mmapobj_result32 records. The
+and per-ABI stat metadata. boot/object.c maps i386 and amd64 ET_DYN library
+segments from the same archive, returning matching mmapobj records. The
 loader adapter uses a reserved address range starting at 0x60000000,
 resident kwemu pages and a maximum of 16 load segments and 128 program
 headers per object. The loader streams segments through a 128 KiB buffer,
@@ -279,7 +298,7 @@ boot-archive method's touch of /etc/svc/volatile/boot_archive_needs_update.
 Explicit timestamps retain nanoseconds. Automatic timestamps have one
 second resolution and reads do not update atime. Path-based utimensat
 is unsupported. The files disappear on restart. This is an in-memory tree with no
-vnode or tmpfs mount. The process heap can grow by up to 12 MiB from
+vnode or tmpfs mount. The process heap can grow by up to 32 MiB from
 the last ELF load segment. Shrinking it currently returns ENOMEM.
 
 The command-line `make probe` still uses the independent JS UFS reader.
@@ -427,6 +446,9 @@ boot console output is in Trace. For a fast independent session, use
 
 The early portfs supports one-shot PORT_SOURCE_FD watches on guest
 pipes. PORT_GET and PORT_GETN collect ready endpoints during the call.
+A timed i386 PORT_GETN for one event yields to a runnable producer or
+sleeps until timeout if the worker is idle. Guest Node uses this while
+waiting for image source resolution after running the amd64 zfs child.
 Waiting for future pipe events across concurrent workers and timed
 multi-event sleeps are unsupported. Empty nonblocking polls report ETIME.
 

@@ -18,6 +18,7 @@ static unsigned next = 2; /* Reserve frame zero and the root table. */
 /* Recycle leaf frames below the high-water mark. Fork skips only
  * untouched RAM, preserving the free list stored inside released pages. */
 static unsigned free_frame;
+static unsigned mapped_pages;
 static uint8_t zero_on_fork[NPAGES];
 
 static unsigned
@@ -31,6 +32,7 @@ alloc_frame(void)
 	return frame;
 }
 
+EXPORT(mappedPages) unsigned mapped(void) { return mapped_pages; }
 EXPORT(unusedStart) uintptr_t unused_start(void) { return (uintptr_t)(ram + next); }
 EXPORT(unusedEnd) uintptr_t unused_end(void) { return (uintptr_t)(ram + NPAGES); }
 
@@ -50,6 +52,7 @@ walk(uint64_t va, unsigned flags)
 				return 0;
 			*pte = PTE(frame);
 			if (shift == 12) {
+				mapped_pages++;
 				*pte |= 0xd0 | ((flags & 4) >> 1) |
 				    ((flags & 2) << 1) | ((flags & 1) << 3);
 			}
@@ -189,6 +192,35 @@ uucopy(uint32_t src, uint32_t dst, uint32_t len)
 	return 0;
 }
 
+EXPORT(bits) unsigned bits(void) { return regs.is_compat ? 32 : 64; }
+
+/* amd64 SYSCALL uses r10 for the fourth argument (rcx holds the PC). */
+EXPORT(arg64) uint64_t
+arg64(unsigned index)
+{
+	static const unsigned arg[] = {7, 6, 2, 10, 8, 9};
+	return index < 6 ? regs.gpr[arg[index]] : UINT64_MAX;
+}
+
+EXPORT(result64) void
+result64(int64_t n)
+{
+	regs.gpr[0] = n < 0 ? 0 - (uint64_t)n : (uint64_t)n;
+	regs.rflags = (regs.rflags & ~1ULL) | (n < 0);
+}
+
+EXPORT(private64) int
+private64(unsigned which, uint64_t addr)
+{
+	if (regs.is_compat || addr > UINT32_MAX || which > 1)
+		return -22;
+	if (which == 0)
+		regs.fs_base = addr;
+	else
+		regs.gs_base = addr;
+	return 0;
+}
+
 /* i386 stack arguments begin after the return address. */
 EXPORT(arg32) int64_t
 arg32(unsigned index)
@@ -320,6 +352,7 @@ unmap32(uint32_t addr, uint32_t len)
 			continue;
 		unsigned frame = *pte >> 10;
 		*pte = 0;
+		mapped_pages--;
 		zero_on_fork[frame] = 0;
 		ram[frame][0] = free_frame;
 		free_frame = frame;

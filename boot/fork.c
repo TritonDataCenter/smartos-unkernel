@@ -12,6 +12,8 @@
 #include <vm/as.h>
 
 #include "host.h"
+#include "procfs.h"
+#include <sys/msacct.h>
 #include "volume.h"
 extern void boot_copy_cred(proc_t *, unsigned);
 #include "contracts.h"
@@ -43,6 +45,25 @@ static struct activation {
 } suspended[BOOT_CHILDREN + 1];
 unsigned boot_slot;
 static pid_t last_pid = 1;
+
+/* The initial process has no child_slot. A suspended process has no
+ * p_tlist while the CPU belongs to its child or a door server. */
+proc_t *
+boot_proc(unsigned index, hrtime_t *time)
+{
+	if (index > BOOT_CHILDREN)
+		return NULL;
+	proc_t *p = index == boot_slot ? curproc :
+	    index ? &slots[index].process : suspended[0].proc;
+	if (!p || !p->p_stat)
+		return NULL;
+	if (time) {
+		klwp_t *lwp = index == boot_slot ? curthread->t_lwp :
+		    index ? &slots[index].lwp : suspended[0].lwp;
+		*time = lwp->lwp_mstate.ms_acct[LMS_USER];
+	}
+	return p;
+}
 
 static void
 activate(proc_t *p, klwp_t *active)
@@ -130,6 +151,7 @@ fork32(int op, unsigned flags)
 	p->p_brkbase = parent->p_brkbase;
 	p->p_brksize = parent->p_brksize;
 	p->p_user = parent->p_user;
+	PTOU(p)->u_start.tv_sec = gethrestime_sec();
 	p->p_siginfo = parent->p_siginfo;
 	p->p_ignore = parent->p_ignore;
 	p->p_flag = parent->p_flag & (SJCTL | SNOWAIT | SUGID);
@@ -219,13 +241,15 @@ wait32(int type, int pid, uint32_t addr, int flags)
 			break;
 	if (!p)
 		return -ECHILD;
-	siginfo32_t info;
-	bzero(&info, sizeof (info));
-	info.si_signo = SIGCLD;
-	info.si_code = CLD_EXITED;
-	info.si_pid = p->p_pid;
-	info.si_status = p->p_wdata;
-	if (copyout(&info, (void *)(uintptr_t)addr, sizeof (info)))
+	siginfo32_t info = {0};
+	siginfo_t native = {0};
+	native.si_signo = info.si_signo = SIGCLD;
+	native.si_code = info.si_code = CLD_EXITED;
+	native.si_pid = info.si_pid = p->p_pid;
+	native.si_status = info.si_status = p->p_wdata;
+	void *out = (void *)(uintptr_t)addr;
+	if (curproc->p_model == DATAMODEL_LP64 ?
+	    copyout(&native, out, sizeof (native)) : copyout(&info, out, sizeof (info)))
 		return -EFAULT;
 	if (!(flags & WNOWAIT))
 		freeproc(p);
@@ -236,9 +260,10 @@ extern void commit_image(void), exec_files(void);
 
 __attribute__((export_name("commitExec")))
 void
-commit_exec(void)
+commit_exec(unsigned bits)
 {
 	proc_t *p = curproc;
+	p->p_model = bits == 64 ? DATAMODEL_LP64 : DATAMODEL_ILP32;
 	p->p_flag |= SEXECED;
 	boot_doors_exit();
 	boot_ct_exec();
@@ -274,7 +299,7 @@ diagnostic_shell(void)
 	int pid = fork32(0, FORK_NOSIGCHLD);
 	if (pid < 0)
 		return pid;
-	commit_exec();
+	commit_exec(32);
 	exit_files();
 	sigemptyset(&curthread->t_hold);
 	if (group_call(PGRPSYS_SETSID, 0, 0) != pid)

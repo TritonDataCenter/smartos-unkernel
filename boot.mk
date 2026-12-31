@@ -3,6 +3,7 @@
 ZLIB = $(UTS)/../contrib/zlib
 BOOT_FLAGS = $(CORE_FLAGS) -I$(ZLIB) -DSMARTOS_BOOT -I$(UTS)/../common
 BOOT_LOCAL = boot/entry.c boot/platform.c boot/heap.c boot/cache.c \
+    boot/procfs.c boot/sessions.c \
     boot/threads.c boot/switch.c boot/sched_support.c boot/clock.c boot/ufs.c boot/lofi.c boot/datalink.c boot/loopback.c boot/udp.c boot/counter.c boot/kstats.c \
     boot/support.c boot/signals.c boot/fork.c boot/lwp.c boot/credentials.c boot/process.c boot/config.c boot/context32.c boot/console.c boot/contracts.c boot/events.c boot/ports.c boot/doors.c boot/rpc.c boot/pipe.c boot/locks.c boot/mounts.c boot/files.c boot/ramfile.c boot/object.c boot/paths.c kernel.c arena.c early.c
 build/priv_impl_info.c: $(PRIV)/privs.awk $(PRIV)/priv_defs

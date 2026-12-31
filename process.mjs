@@ -1,3 +1,25 @@
+// Positions of pointers and sizes in the amd64 calls used by the loader,
+// file and process adapters. Scalar int arguments may contain stale upper
+// bits, as may unused registers. Reject unrepresentable addresses before
+// dispatching to the low-address guest mappings.
+const addressArgs = {
+    3:[1,2], 4:[1,2], 5:[0], 10:[0], 12:[0], 15:[0], 16:[0], 17:[0],
+    18:[0,1], 28:[1], 33:[0], 57:[0], 59:[0,1,2], 66:[1,2], 67:[1,2],
+    68:[1], 69:[1], 80:[0], 81:[1,2], 88:[0,1], 90:[0,1,2], 95:[1,2], 96:[0],
+    98:[1,2], 99:[1], 100:[1], 103:[0,1], 104:[1], 105:[0], 107:[2],
+    113:[0], 115:[0,1,5], 116:[0,1], 117:[0,1], 126:[0,1],
+    127:[2,3,4], 128:[1], 129:[1], 131:[0,1], 134:[0,1], 135:[0], 139:[1,2],
+    143:[0,1,2,3,4], 156:[0], 166:[2], 173:[1,2], 174:[1,2],
+    183:[0,2,3], 191:[1], 193:[1], 199:[0,1], 209:[0,1,2], 254:[0,1,2]
+};
+
+export function amd64Args(vm) {
+    const args = Array.from({length: 6}, (_, i) => vm.arg64(i));
+    const positions = addressArgs[Number(vm.ax())];
+    if (positions?.some(i => args[i] < 0n || args[i] > 0xffffffffn)) return;
+    return args.map(value => Number(BigInt.asUintN(32, value)));
+}
+
 // Initial LWP calls on the live kernel path. Return false for unsupported
 // operations so the debugger preserves the caller's registers.
 export function processCall(vm, sys, args, top, size) {
@@ -156,6 +178,12 @@ export function processCall(vm, sys, args, top, size) {
             if (![0, 2, 3].includes(a)) return false;
             vm.result32(sys.context32(a, b, top - size, top));
             break;
+        case 105:
+            vm.result32(sys.loadAverage(a, b));
+            break;
+        case 181: // rusagesys, prstat falls back to psinfo
+            vm.result32(-48);
+            break;
         case 107:
             vm.result32(sys.wait32(...args));
             break;
@@ -185,7 +213,7 @@ export function processCall(vm, sys, args, top, size) {
             break;
         case 166:
             if (a !== 0) return false;
-            vm.result32(vm.private32(b, c));
+            vm.result32(vm.bits() === 64 ? vm.private64(b, vm.arg64(2)) : vm.private32(b, c));
             break;
         case 254:
             vm.result32(vm.uucopy(a, b, c));

@@ -8,6 +8,7 @@
 #include <sys/poll.h>
 #include <sys/termio.h>
 #include "host.h"
+#include "sessions.h"
 
 static const struct termios defaults = {
 	.c_iflag = ICRNL, .c_oflag = OPOST | ONLCR, .c_cflag = B9600 | CREAD | CS8,
@@ -20,10 +21,13 @@ static pid_t foreground;
 static char input[4096];
 static unsigned head, tail;
 static int eof;
+static time_t last_input;
 
 void
 reset_console(void)
 {
+	last_input = gethrestime_sec();
+	session_boot(last_input);
 	tty = defaults;
 	foreground = curproc->p_pgrp;
 	head = tail = used = eof = 0;
@@ -90,6 +94,7 @@ console_stat(const char *path, struct stat64_32 *st)
 	st->st_dev = 3;
 	st->st_ino = st->st_rdev = st->st_nlink = 1;
 	st->st_mode = S_IFCHR | 0600;
+	st->st_atim.tv_sec = last_input;
 	st->st_blksize = 4096;
 	return 1;
 }
@@ -153,6 +158,8 @@ feed(unsigned n)
 	head = 0;
 	tail = n;
 	eof = !n;
+	if (n)
+		last_input = gethrestime_sec();
 	if (tty.c_lflag & ECHO) {
 		bcopy(input, output + used, n);
 		used += n;

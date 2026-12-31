@@ -10,7 +10,11 @@ struct utsname utsname = {
 char architecture_32[] = "i386";
 char platform[] = "i86pc";
 char *uts_nodename(void) { return utsname.nodename; }
+#ifdef SMARTOS_BOOT
+char *isa_list = "amd64 i386";
+#else
 char *isa_list = "i386";
+#endif
 char hw_provider[] = "unkernel";
 char architecture[] = "wasm64";
 static uint_t error_code;
@@ -48,7 +52,20 @@ int
 query(int cmd, uint32_t dest, int32_t count)
 {
 	error_code = 0;
-	/* This port runs only i386 userland. No 64-bit exec ABI yet. */
+#ifdef SMARTOS_BOOT
+	/* The kernel itself remains wasm64. Report x86 to ISA dispatchers. */
+	if (cmd == SI_ARCHITECTURE_64 || (cmd == SI_ARCHITECTURE_NATIVE &&
+	    curproc->p_model == DATAMODEL_LP64)) {
+		static const char isa[] = "amd64";
+		if (count < 0)
+			return -EINVAL;
+		size_t n = MIN((size_t)count, sizeof (isa));
+		if (n && (copyout(isa, (void *)(uintptr_t)dest, n - 1) ||
+		    subyte((void *)(uintptr_t)dest + n - 1, 0)))
+			return -EFAULT;
+		return sizeof (isa);
+	}
+#endif
 	if (cmd == SI_ARCHITECTURE_32 || cmd == SI_ARCHITECTURE_NATIVE)
 		cmd = SI_ARCHITECTURE;
 	char *buf = (char *)(uintptr_t)dest;

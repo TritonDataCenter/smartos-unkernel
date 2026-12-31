@@ -1,4 +1,4 @@
-/* One resident i386 process during the boot worker's user entry. The worker
+/* One initial i386 process during the boot worker's user entry. The worker
  * owns the active LWP until the host returns. No PID hash or reaper yet. */
 #include <sys/param.h>
 #include <sys/systm.h>
@@ -163,15 +163,29 @@ process_info(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t 
 				return -EINVAL;
 			if (a == PRIVSYS_GETPPRIV)
 				return -copyout(priv_getset(cr, c), (void *)(uintptr_t)d, sizeof (set));
-			if (b != PRIV_SET || c != PRIV_EFFECTIVE)
+			if (!PRIV_VALIDOP(b))
+				return -EINVAL;
+			if (c != PRIV_EFFECTIVE && c != PRIV_PERMITTED)
 				return -ENOTSUP;
 			if (copyin((void *)(uintptr_t)d, &set, sizeof (set)))
 				return -EFAULT;
-			if (!priv_issubset(&set, &CR_OPPRIV(cr)))
+			if (b != PRIV_OFF && !priv_issubset(&set, &CR_OPPRIV(cr)))
 				return -EPERM;
-			CR_PPRIV(cr) = CR_OPPRIV(cr);
-			CR_EPRIV(cr) = set;
-			CR_FLAGS(cr) |= PRIV_AWARE;
+
+			/* Each guest process owns its credential. Materialize
+			 * root's observed sets before the first change. */
+			priv_set_PA(cr);
+			priv_set_t *target = &CR_PRIVS(cr)->crprivs[c];
+			if (b == PRIV_OFF) {
+				priv_inverse(&set);
+				priv_intersect(&set, target);
+			} else if (b == PRIV_ON) {
+				priv_union(&set, target);
+			} else {
+				*target = set;
+			}
+			if (c == PRIV_PERMITTED)
+				priv_intersect(target, &CR_EPRIV(cr));
 			return 0;
 		}
 		if (a == PRIVSYS_GETIMPLINFO)
@@ -245,7 +259,7 @@ brk32(uint32_t base, uint32_t requested)
 	if (!requested)
 		return old;
 	if (requested < old || requested >= 0x40000000 ||
-	    requested - base > 12 * 1024 * 1024)
+	    requested - base > 32 * 1024 * 1024)
 		return -ENOMEM;
 	uint32_t from = (old + 4095) & ~4095;
 	if (requested > from)

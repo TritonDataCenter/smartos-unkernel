@@ -26,6 +26,7 @@ struct context {
 	int error;
 	struct event_queue *queue;
 	uint32_t event_addr;
+	hrtime_t port_deadline;
 	enum state state;
 	unsigned flags;
 	unsigned join_id;
@@ -178,6 +179,17 @@ expire_waiters(struct context *slots)
 {
 	hrtime_t now = gethrtime(), first = INT64_MAX;
 	for (struct context *c = slots; c < slots + NLWP_BOOT; c++) {
+		if (c->state == PORT_WAIT && c->port_deadline) {
+			if (c->port_deadline > now) {
+				first = MIN(first, c->port_deadline);
+			} else {
+				c->queue = NULL;
+				c->error = 1; /* port_getn reports ETIME in the second return register */
+				c->state = READY;
+				curproc->p_lwprcnt++;
+			}
+			continue;
+		}
 		if (c->state != PARKED || !c->timeout)
 			continue;
 		if (c->deadline > now) {
@@ -450,12 +462,21 @@ door_waiters(void)
  * space can receive events, since user pointers belong to its VM. */
 __attribute__((export_name("waitPort")))
 int
-wait_port(unsigned fd, uint32_t addr)
+wait_port(unsigned fd, uint32_t addr, uint32_t timeout)
 {
 	struct context *c = &groups[boot_slot].slots[curthread->t_tid - 1];
 	struct event_queue *q = fd_port(fd);
 	if (!q)
 		return -EBADF;
+	c->port_deadline = 0;
+	if (timeout) {
+		timespec32_t ts;
+		if (copyin((void *)(uintptr_t)timeout, &ts, sizeof (ts)))
+			return -EFAULT;
+		if (ts.tv_sec < 0 || (unsigned)ts.tv_nsec >= NANOSEC)
+			return -EINVAL;
+		c->port_deadline = gethrtime() + (hrtime_t)ts.tv_sec * NANOSEC + ts.tv_nsec;
+	}
 	int to = switch_lwp(6);
 	if (to) {
 		c->queue = q;

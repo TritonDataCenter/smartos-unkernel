@@ -30,20 +30,33 @@ export function commitAnonymous(vm, mappings, [addr, length, prot, flags, fd, of
     return addr;
 }
 
-// Load the two ELF32 objects the kernel maps for a dynamic exec.
+// Load the two native ELF objects the kernel maps for a dynamic exec.
 export function load(vm, bytes, base) {
     const elf = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
     const u16 = i => elf.getUint16(i, true);
     const u32 = i => elf.getUint32(i, true);
-    if (u32(0) !== 0x464c457f || u16(4) !== 0x0101 ||
-        u16(16) !== (base ? 3 : 2) || u16(18) !== 3 || u16(42) !== 32)
-        throw Error('Expected an i386 ELF executable and interpreter');
-    const image = {entry: base + u32(24), count: u16(44)};
+    // Both ABIs use the low 4 GiB guest layout. Reject high bits before
+    // converting an ELF64 field to a JS number or a wasm32 syscall argument.
+    const wide = bytes[4] === 2, phsize = wide ? 56 : 32;
+    const word = i => {
+        if (wide && u32(i + 4)) throw Error('ELF field outside guest address range');
+        return u32(i);
+    };
+    if (u32(0) !== 0x464c457f || u16(4) !== (wide ? 0x0102 : 0x0101) ||
+        u16(16) !== (base ? 3 : 2) || u16(18) !== (wide ? 62 : 3) ||
+        u16(wide ? 54 : 42) !== phsize)
+        throw Error('Invalid x86 ELF header');
+    const image = {entry: base + word(24), count: u16(wide ? 56 : 44), wide, phsize};
+    const start = word(wide ? 32 : 28);
+    if (start + phsize * image.count > bytes.length) throw Error('Invalid ELF program headers');
     let executable = false;
     for (let i = 0; i < image.count; i++) {
-        const p = u32(28) + 32 * i;
-        const type = u32(p), offset = u32(p + 4), va = base + u32(p + 8);
-        const size = u32(p + 16), length = u32(p + 20), flags = u32(p + 24) & 7;
+        const p = start + phsize * i;
+        const type = u32(p);
+        if (![1, 3, 6, 0x6ffffffc].includes(type)) continue;
+        const offset = word(p + (wide ? 8 : 4)), va = base + word(p + (wide ? 16 : 8));
+        const size = word(p + (wide ? 32 : 16)), length = word(p + (wide ? 40 : 20));
+        const flags = u32(p + (wide ? 4 : 24)) & 7;
         if (type === 0x6ffffffc) { // PT_SUNWDTRACE, see illumos dtrace_safe_phdr
             if (length < 64 || flags !== 7 || va + length > TOP)
                 throw Error('Invalid PT_SUNWDTRACE');
@@ -72,7 +85,7 @@ export function load(vm, bytes, base) {
     return image;
 }
 
-// Initial stack consumed by usr/src/cmd/sgs/rtld/i386/boot.S.
+// Initial stack consumed by the i386 or amd64 runtime linker.
 function stack(vm, app, linker, program, argv, environment) {
     for (let i = STACK / PAGE; i > 1; i--) page(vm, TOP - i * PAGE, 6);
     const last = page(vm, TOP - PAGE, 6);
@@ -94,14 +107,19 @@ function stack(vm, app, linker, program, argv, environment) {
     crypto.getRandomValues(last.subarray(PAGE - 16));
     const words = [
         args.length, ...args, 0, ...env, 0, // argc, argv, environment
-        3, app.phdr, 4, 32, 5, app.count, 6, PAGE, 7, BASE, 8, 0, 9, app.entry,
+        3, app.phdr, 4, app.phsize, 5, app.count, 6, PAGE, 7, BASE, 8, 0, 9, app.entry,
         25, random, 2000, 0, 2001, 0, 2002, 0, 2003, 0, 2008, platform,
         2009, 0, 2014, path, 2016, linker.data, 2017, 0, 0, 0
     ];
-    const sp = Math.floor((cursor - words.length * 4) / 16) * 16;
+    app.auxv = words.slice(args.length + env.length + 3);
+    const stride = app.wide ? 8 : 4;
+    const sp = Math.floor((cursor - words.length * stride) / 16) * 16;
     if (sp < TOP - PAGE) throw Error('Guest arguments too long');
     const data = new DataView(last.buffer, last.byteOffset + sp % PAGE);
-    words.forEach((word, i) => data.setUint32(i * 4, word, true));
+    words.forEach((word, i) => {
+        if (app.wide) data.setBigUint64(i * stride, BigInt(word), true);
+        else data.setUint32(i * stride, word, true);
+    });
     return sp;
 }
 
@@ -117,25 +135,27 @@ export function readPath(vm, ptr) {
 
 export function initialize(vm, executable, interpreter, program, argv, environment) {
     const app = load(vm, executable, 0);
-    if (!app.phdr || !['/lib/ld.so.1', '/usr/lib/ld.so.1'].includes(app.interp))
-        throw Error('Unsupported i386 interpreter or missing PT_PHDR');
+    const ld = app.wide ? '/lib/amd64/ld.so.1' : '/lib/ld.so.1';
+    if (!app.phdr || ![ld, '/usr' + ld].includes(app.interp))
+        throw Error('Unsupported interpreter or missing PT_PHDR');
     const linker = load(vm, interpreter, BASE);
-    if (!linker.data || !vm.start(BigInt(linker.entry), BigInt(stack(vm, app, linker, program, argv, environment)), 32))
-        throw Error('Cannot initialize i386');
-    if (linker.thread && vm.private32(1, linker.thread) < 0)
-        throw Error('Cannot initialize i386 thread pointer');
+    if (linker.wide !== app.wide || !linker.data || !vm.start(BigInt(linker.entry), BigInt(stack(vm, app, linker, program, argv, environment)), app.wide ? 64 : 32))
+        throw Error('Cannot initialize x86');
+    if (linker.thread && (app.wide ? vm.private64(0, BigInt(linker.thread)) : vm.private32(1, linker.thread)) < 0)
+        throw Error('Cannot initialize thread pointer');
     return {app, linker};
 }
 
-export function readVector(vm, ptr) {
+export function readVector(vm, ptr, wide = false) {
+    const stride = wide ? 8 : 4;
     const args = [];
     if (ptr === 0) return args;
-    for (let i = 0; i < 256; i++, ptr += 4) {
-        if (ptr > 0xfffffffc) return;
+    for (let i = 0; i < 256; i++, ptr += stride) {
+        if (ptr > 2 ** 32 - stride) return;
         let p = 0;
-        for (let j = 0; j < 4; j++) {
+        for (let j = 0; j < stride; j++) {
             const b = vm.load8(ptr + j);
-            if (b < 0) return;
+            if (b < 0 || (j >= 4 && b)) return;
             p += b * 256 ** j;
         }
         if (p === 0) return args;

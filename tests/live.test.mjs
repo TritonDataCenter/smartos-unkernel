@@ -285,7 +285,8 @@ test('brk grows from the ELF tail, without replacing its final page', pi, async 
         assert.equal(vm.load8(8192), 0);
         assert.equal(sys.brk32(4512, 4096), -12);
         assert.equal(sys.brk32(4512, 4512 + 5 * 1024 * 1024), 0);
-        assert.equal(sys.brk32(4512, 4513 + 12 * 1024 * 1024), -12);
+        assert.equal(sys.brk32(4512, 4512 + 18 * 1024 * 1024), 0);
+        assert.equal(sys.brk32(4512, 4513 + 32 * 1024 * 1024), -12);
         assert.equal(sys.brk32(4512, 0x40000001), -12);
     };
     await run(runtime);
@@ -1022,6 +1023,24 @@ test('blocking port_getn yields until a peer writes to the watched pipe', pi, as
     }});
 });
 
+test('timed port_getn expires a waiting reader and leaves later events queued', pi, async () => {
+    const {vm} = guest(cpu);
+    const data = new DataView(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
+    await run({vm, enter(sys) {
+        const port = sys.portCall(0x100);
+        assert.equal(sys.context32(0, 4096, 0xdfff0000, 0xe0000000), 0);
+        data.setUint32(36, 56 * 8 + 3, true);
+        assert.equal(sys.createLwp(4096, 0, 0), 2);
+        data.setInt32(516, 1, true);
+        assert.equal(sys.waitPort(port, 5120, 8192), -14);
+        assert.equal(sys.waitPort(port, 5120, 4608), 2);
+        assert.equal(sys.switchLwp(0), 1);
+        assert.equal(sys.parkError(), 1);
+        assert.equal(sys.portCall(3, port, 42, 91), 0);
+        assert.equal(sys.portCall(6, port, 5120, 1, 1, 0), 1);
+    }});
+});
+
 test('a blocked port reader yields to a sender and wakes on data or close', pi, async () => {
     const {vm} = guest(cpu);
     const data = new DataView(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
@@ -1340,7 +1359,7 @@ test('stock root method mounts compressed /usr and runs its ISA pipeline', pi, a
         assert.ok(entry, name);
         assert.ok(result.children.some(c => c.pid === entry.pid && c.code === 0), name);
     }
-    assert.ok(result.queries.some(q => q.cmd === 517 && q.result === -22));
+    assert.ok(result.queries.some(q => q.cmd === 517 && q.result === 6));
     assert.ok(result.queries.some(q => q.cmd === 516 && q.result === 5));
     assert.match(result.output, /device policy load failed/);
 });
@@ -1617,14 +1636,16 @@ test('guest random devices support nonblocking reads, dup and poll', pi, async (
     }});
 });
 
-test('unsupported ELF64 programs do not fall back to the shell parser', pi, async () => {
+test('amd64 exec loads its native linker and zfs reaches the missing pool device', pi, async () => {
     const shell = guest(cpu, undefined, ['/sbin/sh', '-c',
-        '/usr/sbin/zfs list -H -p -o name zones/test; print status=$?; uname -s']);
+        "isainfo -b; isalist; /usr/sbin/zfs list -H -p -o name zones/test; print status=$?; uname -s"]);
     shell.mountUsr = true;
     const {result} = await run(shell, 128);
     assert.deepEqual(result.failures, []);
-    assert.match(result.output, /zfs: cannot execute .*Operation not supported/);
-    assert.match(result.output, /status=126\nSunOS\n/);
+    assert.match(result.output, /^64\namd64 i386\n/);
+    assert.ok(result.objects.some(path => path?.endsWith('/64/libc.so.1')));
+    assert.match(result.output, /failed to initialize ZFS library/);
+    assert.match(result.output, /status=1\nSunOS\n/);
     assert.equal(result.exitCode, 0);
 });
 

@@ -36,6 +36,8 @@ with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server, sync_playwright()
         command.press('Tab')
         expect(command).to_have_value('cat /etc/release ')
         for line, check in [('ipcs', 'command stopped (125)'), ('print status=$?', 'status=125'),
+                            ('isainfo -b', '\n64\n'), ('ps -ef', 'PPID'), ('w', 'load average:'),
+                            ('prstat -c -Z 1 1', 'ZONEID'), ('zfs list', 'failed to initialize ZFS library'),
                             ('file /sbin/ifconfig', 'ELF 32-bit'), ('df -k / /usr', 'lofi@1:disk'), ('find /etc -name release', '/etc/release'),
                             ('ls -l', 'bin -> usr/bin'), ('uname -a', 'SunOS unkernel'),
                             ('grep SmartOS /etc/release', '20261207T202507Z'),
@@ -51,7 +53,7 @@ with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server, sync_playwright()
         command.fill("imgadm import 2f1dc911-6401-4fa4-8e9d-67ea2e39c271")
         command.press("Enter")
         expect(page.locator("#state")).to_contain_text("M instructions", timeout=30000)
-        expect(output).to_contain_text("zfs: cannot execute [Operation not supported]", timeout=180000)
+        expect(output).to_contain_text("getaddrinfo ENOTFOUND", timeout=180000)
         command.fill("print import-status=$?")
         command.press("Enter")
         expect(output).to_contain_text("import-status=1")

@@ -80,14 +80,6 @@ read_elf(char *path, unsigned stage, char *line)
 			}
 			return ENOEXEC;
 		}
-		/* ENOEXEC tells ksh to retry as shell text. A recognized
-		 * 64-bit binary cannot run under this execution ABI. */
-		if (n >= EI_NIDENT && line[EI_MAG0] == ELFMAG0 &&
-		    line[EI_MAG1] == ELFMAG1 && line[EI_MAG2] == ELFMAG2 &&
-		    line[EI_MAG3] == ELFMAG3 && line[EI_CLASS] == ELFCLASS64) {
-			bufs_ops.fsw_close(fd);
-			return ENOTSUP;
-		}
 		line[0] = 0;
 		if (bufs_ops.fsw_lseek(fd, 0, 0)) {
 			bufs_ops.fsw_close(fd);
@@ -111,13 +103,24 @@ read_elf(char *path, unsigned stage, char *line)
 	unsigned char *id = elf->e_ident;
 	if (!error && (id[EI_MAG0] != ELFMAG0 || id[EI_MAG1] != ELFMAG1 ||
 	    id[EI_MAG2] != ELFMAG2 || id[EI_MAG3] != ELFMAG3 ||
-	    id[EI_CLASS] != ELFCLASS32 || id[EI_DATA] != ELFDATA2LSB ||
-	    elf->e_machine != EM_386))
+	    id[EI_DATA] != ELFDATA2LSB ||
+	    !((id[EI_CLASS] == ELFCLASS32 && elf->e_machine == EM_386) ||
+	    (id[EI_CLASS] == ELFCLASS64 && elf->e_machine == EM_AMD64 &&
+	    st.st_size >= sizeof (Elf64_Ehdr)))))
 		error = ENOEXEC;
 	if (!error)
 		report(stage, (uintptr_t)elf, st.st_size);
 	vmem_free(heap_arena, elf, st.st_size);
 	return error;
+}
+
+/* The LP64 interpreter is only needed on first amd64 exec. */
+__attribute__((export_name("loadLinker64")))
+int
+load_linker64(void)
+{
+	char path[MAXPATHLEN] = "/lib/amd64/ld.so.1";
+	return -read_elf(path, 14, NULL);
 }
 
 char canonical[MAXPATHLEN];

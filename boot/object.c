@@ -1,9 +1,10 @@
-/* Read-only boot archive adapter for the i386 mmapobj result ABI. */
+/* Read-only boot archive adapter for the i386 and amd64 mmapobj result ABIs. */
 #include <sys/param.h>
 #include <sys/sysmacros.h>
 #include <sys/systm.h>
 #include <sys/elf.h>
 #include <sys/mman.h>
+#include <sys/proc.h>
 #include <sys/errno.h>
 #include <sys/filep.h>
 #include <sys/bootvfs.h>
@@ -43,28 +44,47 @@ map_range(int file, uint32_t offset, uint32_t addr, size_t length,
 static int
 map_elf(int file, size_t size, uint32_t dest, uint32_t count)
 {
-	Elf32_Ehdr header, *eh = &header;
-	if (size < sizeof (header) || bufs_ops.fsw_read(file, (char *)eh, sizeof (header)) != sizeof (header))
+	int wide = curproc->p_model == DATAMODEL_LP64;
+	union { Elf32_Ehdr i; Elf64_Ehdr a; } elf;
+	size_t len = wide ? sizeof (elf.a) : sizeof (elf.i);
+	if (size < len || bufs_ops.fsw_read(file, (char *)&elf, len) != len)
 		return ENOEXEC;
-	if (eh->e_ident[EI_MAG0] != ELFMAG0 ||
-	    eh->e_ident[EI_MAG1] != ELFMAG1 || eh->e_ident[EI_MAG2] != ELFMAG2 ||
-	    eh->e_ident[EI_MAG3] != ELFMAG3 || eh->e_ident[EI_CLASS] != ELFCLASS32 ||
-	    eh->e_ident[EI_DATA] != ELFDATA2LSB || eh->e_type != ET_DYN ||
-	    eh->e_machine != EM_386 || eh->e_phentsize != sizeof (Elf32_Phdr) ||
-	    eh->e_phoff % 4 || eh->e_phoff + eh->e_phnum * sizeof (Elf32_Phdr) > size)
+	const unsigned char *id = elf.i.e_ident;
+	size_t offset = wide ? elf.a.e_phoff : elf.i.e_phoff;
+	unsigned nph = wide ? elf.a.e_phnum : elf.i.e_phnum;
+	size_t entsize = wide ? sizeof (Elf64_Phdr) : sizeof (Elf32_Phdr);
+	if (id[EI_MAG0] != ELFMAG0 || id[EI_MAG1] != ELFMAG1 ||
+	    id[EI_MAG2] != ELFMAG2 || id[EI_MAG3] != ELFMAG3 ||
+	    id[EI_CLASS] != (wide ? ELFCLASS64 : ELFCLASS32) ||
+	    id[EI_DATA] != ELFDATA2LSB || elf.i.e_type != ET_DYN ||
+	    elf.i.e_machine != (wide ? EM_AMD64 : EM_386) ||
+	    (wide ? elf.a.e_phentsize : elf.i.e_phentsize) != entsize ||
+	    !nph || nph > 128 || offset % 4 || offset > size ||
+	    nph * entsize > size - offset)
 		return ENOEXEC;
-	Elf32_Phdr ph[128];
-	size_t headers = eh->e_phnum * sizeof (*ph);
-	if (!headers || headers > sizeof (ph))
-		return ENOEXEC;
-	if (bufs_ops.fsw_lseek(file, eh->e_phoff, 0) ||
-	    bufs_ops.fsw_read(file, (char *)ph, headers) != headers)
+	union { Elf32_Phdr i[128]; Elf64_Phdr a[128]; } ph;
+	size_t headers = nph * entsize;
+	if (bufs_ops.fsw_lseek(file, offset, 0) ||
+	    bufs_ops.fsw_read(file, (char *)&ph, headers) != headers)
 		return EIO;
 	mmapobj_result32_t maps[MAX_LOAD];
 	uint32_t offsets[MAX_LOAD];
 	uint32_t n = 0, end = object_base;
-	for (int i = 0; i < eh->e_phnum; i++) {
-		Elf32_Phdr *p = &ph[i];
+	for (unsigned i = 0; i < nph; i++) {
+		Elf32_Phdr narrow;
+		const Elf32_Phdr *p = &ph.i[i];
+		if (wide) {
+			const Elf64_Phdr *a = &ph.a[i];
+			if (a->p_type != PT_LOAD)
+				continue;
+			if (a->p_vaddr > UINT32_MAX || a->p_memsz > UINT32_MAX ||
+			    a->p_filesz > UINT32_MAX || a->p_offset > UINT32_MAX)
+				return ENOEXEC;
+			narrow = (Elf32_Phdr){ .p_type = PT_LOAD, .p_vaddr = a->p_vaddr,
+			    .p_offset = a->p_offset, .p_filesz = a->p_filesz,
+			    .p_memsz = a->p_memsz, .p_flags = a->p_flags };
+			p = &narrow;
+		}
 		if (p->p_type != PT_LOAD || !p->p_memsz)
 			continue;
 		uint64_t addr = (uint64_t)object_base + p->p_vaddr;
@@ -97,7 +117,16 @@ map_elf(int file, size_t size, uint32_t dest, uint32_t count)
 		return EFAULT;
 	if (n > capacity)
 		return E2BIG;
-	if (copyout(maps, (void *)(uintptr_t)dest, n * sizeof (*maps)))
+	if (wide) {
+		mmapobj_result_t native[MAX_LOAD];
+		for (unsigned i = 0; i < n; i++) {
+			const mmapobj_result32_t *m = &maps[i];
+			native[i] = (mmapobj_result_t){(caddr_t)(uintptr_t)m->mr_addr,
+			    m->mr_msize, m->mr_fsize, m->mr_offset, m->mr_prot, m->mr_flags};
+		}
+		if (copyout(native, (void *)(uintptr_t)dest, n * sizeof (*native)))
+			return EFAULT;
+	} else if (copyout(maps, (void *)(uintptr_t)dest, n * sizeof (*maps)))
 		return EFAULT;
 	for (int i = 0; i < n; i++) {
 		mmapobj_result32_t *m = &maps[i];
