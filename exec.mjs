@@ -251,8 +251,8 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
         } else if (sys?.brk32 && event === 256 && vm.ax() === 17n) {
             vm.result32(sys.brk32(app.end, args[0]));
         } else if (sys?.attachDoor && event === 256 && vm.ax() === 21n) {
-            const rc = sys.attachDoor(...args);
-            if (!rc) attachments.push({pid: parent?.pid ?? 1, path: readPath(vm, args[1])});
+            const rc = args[0] ? sys.mountUfs(...args) : sys.attachDoor(...args);
+            if (!rc && !args[0]) attachments.push({pid: parent?.pid ?? 1, path: readPath(vm, args[1])});
             vm.result32(rc);
         } else if (park && event === 256 && vm.ax() === 77n && !args[0]) {
             const from = Number(sys.identity(164));

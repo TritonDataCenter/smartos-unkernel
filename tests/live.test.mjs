@@ -162,8 +162,7 @@ test('stock init launches configd and checkpoints the archive repository byte fo
         e.argv.at(-1) === 'exec /lib/svc/method/fs-root'));
     assert.ok(result.opens.some(o => o.path === '/lib/svc/share/fs_include.sh' && o.result >= 0));
     assert.ok(result.execs.some(e => e.name === '/usr/sbin/lofiadm' && e.argv.includes('/usr.lgz')));
-    assert.ok(result.execs.some(e => e.name === '/sbin/sulogin'));
-    assert.match(result.output, /Enter user name for system maintenance/);
+    assert.ok(result.execs.some(e => e.name === '/usr/sbin/devfsadm'));
     assert.equal(ports[0], 0x100);
     assert.ok(result.children.some(child => child.pid === 6 && child.code === 0));
     assert.ok(!result.children.some(child => child.pid === 7));
@@ -1146,5 +1145,42 @@ test('lofi exposes the inner UFS superblock and end of the indexed PI volume', p
         assert.equal(file(3, fd, 4352, 128), 64);
         assert.equal(file(3, fd, 4352, 1), 0);
         assert.equal(file(6, fd), 0);
+    }});
+});
+
+test('read-only /usr mount switches UFS devices and preserves root descriptors', pi, async () => {
+    const {vm} = guest(cpu);
+    const bytes = new Uint8Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
+    const put = (offset, path) => bytes.set(new TextEncoder().encode(path + '\0'), offset);
+    put(0, '/dev/lofictl');
+    put(32, '/devices/pseudo/lofi@1:disk');
+    put(64, '/usr');
+    put(80, 'ufs');
+    put(96, '/usr/bin/i86/ksh93');
+    put(128, '/usr/../sbin/init');
+    put(160, '/usr/sbin/devfsadm');
+    put(256 + 20, '/usr.lgz');
+    await run({vm, enter(sys) {
+        const file = sys.fileCall;
+        const mount = flags => sys.mountUfs(4128, 4160, flags, 4176);
+        assert.equal(mount(0x105), -5);
+        const ctl = file(5, 4096, 2);
+        assert.equal(file(54, ctl, 0x4c4601, 4352), 1);
+        const shell = file(5, 4192, 0);
+        assert.ok(shell > ctl);
+        assert.equal(mount(0x104), -48);
+        assert.equal(mount(0x105), 0);
+        assert.equal(mount(0x105), -16);
+        for (const [addr, dev] of [[4256, 8], [4224, 1], [4160, 8]]) {
+            assert.equal(file(215, addr, 4352), 0);
+            assert.equal(view.getUint32(256, true), dev);
+        }
+        for (const fd of [shell, file(5, 4256, 0)]) {
+            assert.equal(file(3, fd, 4352, 4), 4);
+            assert.deepEqual([...bytes.slice(256, 260)], [127, 69, 76, 70]);
+        }
+        const dir = file(5, 4160, 0);
+        assert.ok(file(213, dir, 4352, 2048) > 0);
     }});
 });

@@ -7,6 +7,80 @@
 #include <sys/statvfs.h>
 #include <sys/systm.h>
 #include "lofi.h"
+#include "volume.h"
+#include <sys/mount.h>
+
+devid_t usr_disk;
+static int usr_mounted;
+
+__attribute__((export_name("mountUfs")))
+int
+mount_ufs(uint32_t spec, uint32_t path, unsigned flags, uint32_t type)
+{
+	char fs[16], src[MAXPATHLEN], dst[MAXPATHLEN];
+	if (copyinstr((void *)(uintptr_t)type, fs, sizeof (fs), NULL) ||
+	    copyinstr((void *)(uintptr_t)path, dst, sizeof (dst), NULL) ||
+	    copyinstr((void *)(uintptr_t)spec, src, sizeof (src), NULL))
+		return -EFAULT;
+	if (strcmp(fs, "ufs") || strcmp(src, USR_DEVICE) || strcmp(dst, "/usr") ||
+	    !(flags & MS_RDONLY) || flags & ~(MS_RDONLY | MS_OPTIONSTR | MS_DATA))
+		return -ENOTSUP;
+	if (usr_mounted)
+		return -EBUSY;
+	struct fs *sb = &usr_disk.un_fs.di_fs;
+	if (lofi_read(SBOFF, sb, SBSIZE))
+		return -EIO;
+	if (sb->fs_magic != FS_MAGIC || (sb->fs_bshift != 12 && sb->fs_bshift != 13) ||
+	    sb->fs_bsize != 1 << sb->fs_bshift || sb->fs_bsize > MAXBSIZE ||
+	    sb->fs_nindir != sb->fs_bsize / sizeof (daddr32_t) ||
+	    !sb->fs_ipg || sb->fs_inopb != sb->fs_bsize / sizeof (struct dinode) ||
+	    sb->fs_fsbtodb < 0 || sb->fs_fsbtodb > 4 ||
+	    sb->fs_fsize != DEV_BSIZE << sb->fs_fsbtodb)
+		return -EINVAL;
+	usr_mounted = 1;
+	return 0;
+}
+
+int
+boot_volume(const char *path)
+{
+	return usr_mounted && !strncmp(path, "/usr", 4) && (!path[4] || path[4] == '/') ?
+	    USR_FS : ROOT_FS;
+}
+
+/* boot_ufs caches by inode number alone. Retire the old cache when
+ * crossing the mount boundary. No open descriptor holds an inode
+ * pointer between worker calls. */
+static void
+select_disk(devid_t *disk)
+{
+	static devid_t *last;
+	if (last != disk) {
+		free_cache();
+		last = disk;
+	}
+}
+
+int
+boot_open_volume(char *path, int dev)
+{
+	devid_t *root = ufs_devp;
+	if (dev == USR_FS) {
+		ufs_devp = &usr_disk;
+		path = path[4] ? path + 4 : "/";
+	}
+	select_disk(ufs_devp);
+	int fd = bufs_ops.fsw_open(path, 0);
+	ufs_devp = root;
+	return fd;
+}
+
+static int
+walk_inode(fileid_t *file, ino_t ino)
+{
+	select_disk(file->fi_devp);
+	return openi(file, ino) || !file->fi_inode;
+}
 
 __attribute__((import_module("user"), import_name("load8")))
 extern int load8(uint32_t);
@@ -46,7 +120,7 @@ boot_walk(pathname_t *in, pathname_t *out, struct inode **node, int follow)
 	size_t n = 0;
 	ino_t parent = UFSROOTINO;
 	while (in->pn_pathlen) {
-		if (openi(&f, parent) || !f.fi_inode)
+		if (walk_inode(&f, parent))
 			return EIO;
 		if ((f.fi_inode->i_smode & IFMT) != IFDIR)
 			return ENOTDIR;
@@ -58,10 +132,19 @@ boot_walk(pathname_t *in, pathname_t *out, struct inode **node, int follow)
 			return error;
 		if (strcmp(component, ".") == 0)
 			continue;
-		ino_t ino = dlook(&f, component);
-		if (!ino)
-			return ENOENT;
-		if (openi(&f, ino) || !f.fi_inode)
+		ino_t ino;
+		if (usr_mounted && !n && !strcmp(component, "usr")) {
+			f.fi_devp = &usr_disk;
+			ino = UFSROOTINO;
+		} else if (f.fi_devp == &usr_disk && n == 4 && !strcmp(component, "..")) {
+			f.fi_devp = ufs_devp;
+			ino = UFSROOTINO;
+		} else {
+			ino = dlook(&f, component);
+			if (!ino)
+				return ENOENT;
+		}
+		if (walk_inode(&f, ino))
 			return EIO;
 		if ((follow || in->pn_pathlen) && (f.fi_inode->i_smode & IFMT) == IFLNK) {
 			if (++links > MAXSYMLINKS)
@@ -69,7 +152,7 @@ boot_walk(pathname_t *in, pathname_t *out, struct inode **node, int follow)
 			size_t size = f.fi_inode->i_size;
 			if (!size || size > DEV_BSIZE)
 				return ENAMETOOLONG;
-			f.fi_blocknum = fsbtodb(&ufs_devp->un_fs.di_fs, f.fi_inode->i_db[0]);
+			f.fi_blocknum = fsbtodb(&f.fi_devp->un_fs.di_fs, f.fi_inode->i_db[0]);
 			f.fi_count = DEV_BSIZE;
 			f.fi_memp = NULL;
 			if (diskread(&f))
@@ -78,6 +161,7 @@ boot_walk(pathname_t *in, pathname_t *out, struct inode **node, int follow)
 			if (*link.pn_path == '/') {
 				n = 0;
 				parent = UFSROOTINO;
+				f.fi_devp = ufs_devp;
 			}
 			if ((error = pn_insert(in, &link, strlen(component))) != 0)
 				return error;
@@ -122,16 +206,16 @@ lookuppn(pathname_t *in, pathname_t *out, int follow, vnode_t **dir, vnode_t **v
 /* Reopen by inode on each call. Refill the containing UFS block before
  * resuming at a nonzero offset, as readdir retains a block pointer. */
 int
-boot_entries(ino_t ino, size_t *pos, uint32_t addr, unsigned len, int wide)
+boot_entries(ino_t ino, size_t *pos, uint32_t addr, unsigned len, int wide, int dev)
 {
-	fileid_t file = { .fi_devp = ufs_devp };
-	if (openi(&file, ino) || !file.fi_inode)
+	fileid_t file = { .fi_devp = dev == USR_FS ? &usr_disk : ufs_devp };
+	if (walk_inode(&file, ino))
 		return -EIO;
 	if (*pos >= file.fi_inode->i_size)
 		return 0;
 	struct dirinfo cursor = { .fi = &file,
-	    .loc = *pos - blkoff(&ufs_devp->un_fs.di_fs, *pos) };
-	if (cursor.loc < 0 || blkoff(&ufs_devp->un_fs.di_fs, cursor.loc) != 0)
+	    .loc = *pos - blkoff(&file.fi_devp->un_fs.di_fs, *pos) };
+	if (cursor.loc < 0 || blkoff(&file.fi_devp->un_fs.di_fs, cursor.loc) != 0)
 		return -EIO;
 	/* A cached inode can leave fi_memp unset. The first readdir starts
 	 * at the block boundary and diskread fills this same local buffer. */
@@ -177,9 +261,9 @@ boot_entries(ino_t ino, size_t *pos, uint32_t addr, unsigned len, int wide)
 }
 
 int
-boot_statfs(uint32_t buf)
+boot_statfs(uint32_t buf, int dev)
 {
-	struct fs *fs = &ufs_devp->un_fs.di_fs;
+	struct fs *fs = dev == USR_FS ? &usr_disk.un_fs.di_fs : &ufs_devp->un_fs.di_fs;
 	statvfs64_32_t st = {0};
 	st.f_bsize = fs->fs_bsize;
 	st.f_frsize = fs->fs_fsize;
@@ -188,7 +272,7 @@ boot_statfs(uint32_t buf)
 	    fs->fs_cstotal.cs_nffree;
 	st.f_files = (uint64_t)fs->fs_ncg * fs->fs_ipg;
 	st.f_ffree = fs->fs_cstotal.cs_nifree;
-	st.f_fsid = 1;
+	st.f_fsid = dev;
 	bcopy("ufs", st.f_basetype, 4);
 	st.f_flag = ST_RDONLY;
 	st.f_namemax = MAXNAMLEN;

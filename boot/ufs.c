@@ -13,6 +13,9 @@
 #include <sys/vmem.h>
 #include <vm/seg_kmem.h>
 #include "host.h"
+#include "volume.h"
+#include "lofi.h"
+extern devid_t usr_disk;
 
 extern void run_process(void);
 
@@ -30,6 +33,8 @@ diskread(fileid_t *fp)
 		__builtin_trap();
 	if (!fp->fi_memp)
 		fp->fi_memp = fp->fi_buf;
+	if (fp->fi_devp == &usr_disk)
+		return lofi_read(fp->fi_blocknum * DEV_BSIZE, fp->fi_memp, fp->fi_count);
 	read_blocks(fp->fi_blocknum * DEV_BSIZE, fp->fi_memp, fp->fi_count);
 	return 0;
 }
@@ -45,7 +50,7 @@ int cf_read(fileid_t *fp, caddr_t buf, size_t n) { __builtin_trap(); }
 static int
 read_elf(char *path, unsigned stage)
 {
-	int fd = bufs_ops.fsw_open(path, 0);
+	int fd = boot_open_volume(path, boot_volume(path));
 	struct bootstat st;
 	if (fd < 0)
 		return ENOENT;

@@ -15,6 +15,7 @@
 #include <vm/seg_kmem.h>
 #include "ramfile.h"
 #include "lofi.h"
+#include "volume.h"
 #include "host.h"
 #include "contracts.h"
 #include "pipe.h"
@@ -29,8 +30,6 @@ extern int console_ioctl(unsigned, uint32_t);
 extern struct boot_fs_ops bufs_ops;
 extern void unlock_file(const struct stat64_32 *);
 extern int lock_file(const struct stat64_32 *, int, int, uint32_t);
-extern int boot_statfs(uint32_t);
-extern int boot_entries(ino_t, size_t *, uint32_t, unsigned, int);
 extern int boot_walk(pathname_t *, pathname_t *, struct inode **, int);
 
 static struct description {
@@ -104,7 +103,7 @@ lookup(uint32_t path, char *name, struct stat64_32 *st, int follow)
 	if (error)
 		return error;
 	bzero(st, sizeof (*st));
-	st->st_dev = 1;
+	st->st_dev = boot_volume(name);
 	st->st_ino = ip->i_number;
 	st->st_mode = ip->i_mode;
 	st->st_nlink = ip->i_nlink;
@@ -237,7 +236,7 @@ read_ufs(unsigned fd, uint32_t buf, size_t count)
 		return 0;
 	if (count > sizeof (bytes))
 		count = sizeof (bytes);
-	int f = bufs_ops.fsw_open(files[fd]->path, 0);
+	int f = boot_open_volume(files[fd]->path, files[fd]->st.st_dev);
 	if (f < 0)
 		return -EIO;
 	ssize_t n = bufs_ops.fsw_lseek(f, off, 0) ? -1 :
@@ -287,7 +286,7 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c)
 	case SYS_statvfs64:
 		if ((error = lookup(a, name, &st, 1)) != 0)
 			return -error;
-		return boot_statfs(b);
+		return boot_statfs(b, st.st_dev);
 	case SYS_chdir:
 		if ((error = lookup(a, name, &st, 1)) != 0)
 			return -error;
@@ -352,7 +351,7 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c)
 		if (S_ISDIR(st.st_mode) && (!strcmp(name, "/etc/svc/volatile") ||
 		    !strcmp(name, "/etc/svc/volatile/")))
 			return 0;
-		if ((b & 2) && st.st_dev == 1)
+		if ((b & 2) && IS_BOOT_FS(st.st_dev))
 			return -EROFS;
 		if ((b & 1) && !S_ISDIR(st.st_mode) && !(st.st_mode & 0111))
 			return -EACCES;
@@ -417,11 +416,11 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c)
 		if (b != FDSYNC_FILE && b != FDSYNC_DATA && b != FDSYNC_FS)
 			return -EINVAL;
 		/* Volatile writes are synchronous and UFS has no dirty buffers. */
-		return files[a]->ram || files[a]->st.st_dev == 1 ? 0 : -EINVAL;
+		return files[a]->ram || IS_BOOT_FS(files[a]->st.st_dev) ? 0 : -EINVAL;
 	case SYS_fstatvfs64:
 		if (!valid(a))
 			return -EBADF;
-		return files[a]->st.st_dev == 1 ? boot_statfs(b) : -ENOTSUP;
+		return IS_BOOT_FS(files[a]->st.st_dev) ? boot_statfs(b, files[a]->st.st_dev) : -ENOTSUP;
 	case SYS_getdents:
 	case SYS_getdents64:
 		if (!valid(a))
@@ -429,7 +428,7 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c)
 		if (!S_ISDIR(files[a]->st.st_mode))
 			return -ENOTDIR;
 		return boot_entries(files[a]->st.st_ino, &files[a]->offset, b, c,
-		    call == SYS_getdents64);
+		    call == SYS_getdents64, files[a]->st.st_dev);
 	case SYS_recv:
 		return valid(a) ? -ENOTSOCK : -EBADF;
 	case SYS_ioctl:
@@ -526,7 +525,7 @@ read_object(unsigned fd, void **data, size_t *len)
 	*len = files[fd]->st.st_size;
 	if (!*len || *len > 8 * 1024 * 1024)
 		return ENOEXEC;
-	int file = bufs_ops.fsw_open(files[fd]->path, 0);
+	int file = boot_open_volume(files[fd]->path, files[fd]->st.st_dev);
 	if (file < 0)
 		return EIO;
 	*data = vmem_alloc(heap_arena, *len, VM_NOSLEEP);
