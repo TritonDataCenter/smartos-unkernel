@@ -520,7 +520,10 @@ recognizes the smf entry and starts PID 4, /lib/svc/bin/svc.startd.
 The daemonizing fork starts PID 5, which redirects descriptors using
 /dev/null, then starts /lib/svc/bin/svc.configd as PID 6. A parked server keeps its
 VM, LWP state, descriptor references and guest mappings. The bootstrap descriptor
-limit is 256. statvfs64 and fstatvfs64 report read-only UFS geometry.
+limit is 256. statvfs and fstatvfs support both i386 layouts. fchdir uses the saved
+physical UFS path. fstatat accepts absolute paths and AT_FDCWD, with
+optional AT_SYMLINK_NOFOLLOW. sync has no pending writes on these
+volumes. getrlimit64 reports the stack, descriptor and core limits.
 corectl returns ENOTSUP. Reaching the repository executable does not
 indicate a working repository or managed services.
 

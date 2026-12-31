@@ -335,12 +335,21 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
             else vm.result32(pos);
         } else if (sys?.socketCall && event === 256 && vm.ax() >= 230n && vm.ax() <= 246n) {
             vm.result32(sys.socketCall(Number(vm.ax()), ...args));
-        } else if (sys?.fileCall && event === 256 && [3, 4, 5, 6, 10, 12, 15, 16, 18, 28, 33, 41, 42, 54, 58, 62, 68, 69, 80, 81, 88, 90, 110, 113, 118, 134, 183, 185, 200, 213, 215, 216, 217, 218, 219, 225, 255].includes(Number(vm.ax()))) {
+        } else if (sys?.fileCall && event === 256 && [3, 4, 5, 6, 10, 12, 15, 16, 18, 28, 33, 41, 42, 54, 58, 62, 66, 67, 68, 69, 80, 81, 88, 90, 103, 104, 110, 113, 118, 120, 134, 183, 185, 200, 213, 215, 216, 217, 218, 219, 225, 255].includes(Number(vm.ax()))) {
             const call = Number(vm.ax());
             if (call === 183 && (args[1] !== 1 || args[2] || args[3])) break;
-            const at = call === 68 || call === 69;
-            if (at && args[0] !== 0xffd19553) break; // AT_FDCWD
-            const fdCall = at ? (call === 68 ? 5 : 225) : call;
+            const at = call >= 66 && call <= 69;
+            if (at && args[0] !== 0xffd19553 && vm.load8(args[1]) !== 47) {
+                vm.result32(-48); // relative lookup requires AT_FDCWD
+                continue;
+            }
+            const statAt = call === 66 || call === 67;
+            if (statAt && (args[3] & ~0x1000)) {
+                vm.result32(-22);
+                continue;
+            }
+            const fdCall = statAt ? (call === 66 ? (args[3] ? 88 : 18) : (args[3] ? 216 : 215)) :
+                at ? (call === 68 ? 5 : 225) : call;
             const params = at ? args.slice(1, 5) : args.slice(0, 4);
             const invoke = () => call === 183 ? sys.pollInput(args[0]) : sys.fileCall(fdCall, ...params);
             let result = invoke();

@@ -370,7 +370,7 @@ boot_entries(ino_t ino, size_t *pos, uint32_t addr, unsigned len, int wide, int 
 }
 
 int
-boot_statfs(uint32_t buf, int dev)
+boot_statfs(uint32_t buf, int dev, int wide)
 {
 	struct fs *fs = dev == USR_FS ? &usr_disk.un_fs.di_fs : &ufs_devp->un_fs.di_fs;
 	statvfs64_32_t st = {0};
@@ -385,6 +385,19 @@ boot_statfs(uint32_t buf, int dev)
 	bcopy("ufs", st.f_basetype, 4);
 	st.f_flag = ST_RDONLY;
 	st.f_namemax = MAXNAMLEN;
+	if (!wide) {
+		if (st.f_blocks > UINT32_MAX || st.f_bfree > UINT32_MAX ||
+		    st.f_files > UINT32_MAX || st.f_ffree > UINT32_MAX)
+			return -EOVERFLOW;
+		statvfs32_t small = {
+			.f_bsize = st.f_bsize, .f_frsize = st.f_frsize,
+			.f_blocks = st.f_blocks, .f_bfree = st.f_bfree,
+			.f_files = st.f_files, .f_ffree = st.f_ffree,
+			.f_fsid = dev, .f_flag = ST_RDONLY, .f_namemax = MAXNAMLEN
+		};
+		bcopy("ufs", small.f_basetype, 4);
+		return -copyout(&small, (void *)(uintptr_t)buf, sizeof (small));
+	}
 	return -copyout(&st, (void *)(uintptr_t)buf, sizeof (st));
 }
 

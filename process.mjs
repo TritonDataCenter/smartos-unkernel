@@ -4,6 +4,9 @@ export function processCall(vm, sys, args, top, size) {
     const [a, b, c] = args;
     const call = Number(vm.ax());
     switch (call) {
+        case 36: // sync: UFS is read-only, volatile writes complete synchronously.
+            vm.result32(0);
+            break;
         case 13: case 37: case 39: case 60: case 63: case 82: case 186: case 227: case 229:
             vm.result32(sys.processInfo(call, ...args));
             break;
@@ -145,6 +148,9 @@ export function processCall(vm, sys, args, top, size) {
         case 128:
             if (a !== 5) return false;
             vm.result32(sys.setFileLimit(b));
+            break;
+        case 221:
+            vm.result32(sys.wideLimit(a, b, size));
             break;
         case 129:
             if (a === 5) {

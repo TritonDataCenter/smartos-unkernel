@@ -31,6 +31,21 @@ file_limit(uint32_t addr)
 	return stack_limit(addr, BOOT_NFDS);
 }
 
+__attribute__((export_name("wideLimit")))
+int
+wide_limit(int which, uint32_t addr, uint32_t stack)
+{
+	uint64_t limit;
+	switch (which) {
+	case RLIMIT_STACK: limit = stack; break;
+	case RLIMIT_NOFILE: limit = BOOT_NFDS; break;
+	case RLIMIT_CORE: limit = 0; break;
+	default: return -ENOTSUP;
+	}
+	uint64_t pair[2] = { limit, limit };
+	return -copyout(pair, (void *)(uintptr_t)addr, sizeof (pair));
+}
+
 /* The bootstrap worker has a fixed-size descriptor table. */
 __attribute__((export_name("setFileLimit")))
 int

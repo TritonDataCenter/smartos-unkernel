@@ -1559,3 +1559,29 @@ test('mounted hostname, isalist and Bash use the kernel identity', pi, async () 
     assert.equal(result.exitCode, 0);
     assert.equal(result.output, 'unkernel\ni386\nhello\n');
 });
+
+test('directory descriptors, narrow UFS stats, sync and wide limits', pi, async () => {
+    const {vm} = guest(cpu);
+    const bytes = new Uint8Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
+    await run({vm, enter(sys) {
+        const f = sys.fileCall;
+        bytes.set(new TextEncoder().encode('/etc\0'));
+        const fd = f(5, 4096, 0);
+        assert.equal(f(120, 99), -9);
+        assert.equal(f(120, fd), 0);
+        assert.equal(f(103, 4096, 4352), 0);
+        assert.equal(f(104, fd, 4608), 0);
+        assert.equal(view.getUint32(256+32, true), 1);
+        assert.deepEqual(bytes.slice(256, 356), bytes.slice(512, 612));
+        bytes.set(new TextEncoder().encode('release\0'));
+        assert.equal(f(120, f(5, 4096, 0)), -20);
+        assert.equal(sys.wideLimit(5, 4352, 65536), 0);
+        assert.equal(view.getBigUint64(256, true), 256n);
+        assert.equal(view.getBigUint64(264, true), 256n);
+    }});
+    const {result} = await run(guest(cpu, undefined, ['/sbin/sh', '-c',
+        'sync && netstrategy']));
+    assert.equal(result.exitCode, 0);
+    assert.match(result.output, /ufs none none/);
+});

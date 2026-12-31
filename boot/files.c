@@ -354,7 +354,7 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d)
 	struct stat64_32 st;
 	int error;
 	if (call == SYS_pathconf || call == SYS_acl ||
-	    call == SYS_statvfs64 || call == SYS_chdir || call == SYS_open || call == SYS_open64 || call == SYS_stat64 || call == SYS_stat ||
+	    call == SYS_statvfs || call == SYS_statvfs64 || call == SYS_chdir || call == SYS_open || call == SYS_open64 || call == SYS_stat64 || call == SYS_stat ||
 	    call == SYS_lstat || call == SYS_lstat64 || call == SYS_access ||
 	    call == SYS_umount2 || call == SYS_chmod || call == SYS_chown || call == SYS_mkdir ||
 	    call == SYS_readlink || call == SYS_unlink || call == SYS_rename) {
@@ -392,10 +392,20 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d)
 		return -ram_setattr(name, call, b, c);
 	case SYS_pipe:
 		return make_pair(a, b);
+	case SYS_fchdir:
+		if (!valid(a))
+			return -EBADF;
+		if (!S_ISDIR(files[a]->st.st_mode))
+			return -ENOTDIR;
+		if (!IS_BOOT_FS(files[a]->st.st_dev))
+			return -ENOTSUP;
+		bcopy(files[a]->path, boot_cwd, strlen(files[a]->path) + 1);
+		return 0;
+	case SYS_statvfs:
 	case SYS_statvfs64:
 		if ((error = lookup(a, name, &st, 1)) != 0)
 			return -error;
-		return boot_statfs(b, st.st_dev);
+		return boot_statfs(b, st.st_dev, call == SYS_statvfs64);
 	case SYS_chdir:
 		if ((error = lookup(a, name, &st, 1)) != 0)
 			return -error;
@@ -531,10 +541,11 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d)
 			return -EINVAL;
 		/* Volatile writes are synchronous and UFS has no dirty buffers. */
 		return files[a]->ram || IS_BOOT_FS(files[a]->st.st_dev) ? 0 : -EINVAL;
+	case SYS_fstatvfs:
 	case SYS_fstatvfs64:
 		if (!valid(a))
 			return -EBADF;
-		return IS_BOOT_FS(files[a]->st.st_dev) ? boot_statfs(b, files[a]->st.st_dev) : -ENOTSUP;
+		return IS_BOOT_FS(files[a]->st.st_dev) ? boot_statfs(b, files[a]->st.st_dev, call == SYS_fstatvfs64) : -ENOTSUP;
 	case SYS_getdents:
 	case SYS_getdents64:
 		if (!valid(a))
