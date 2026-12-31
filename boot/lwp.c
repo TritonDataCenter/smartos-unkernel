@@ -8,10 +8,10 @@
 #include <sys/ucontext.h>
 #include "host.h"
 
-#define NLWP_BOOT 8
+#include "contracts.h"
 extern caddr32_t user_stack;
 
-enum state { EMPTY, SUSPENDED, READY, PARKED };
+enum state { EMPTY, SUSPENDED, READY, PARKED, PARKED_STOPPED };
 struct context {
 	klwp_t *lwp;
 	k_sigset_t mask;
@@ -75,6 +75,7 @@ create_lwp(uint32_t addr, unsigned flags, uint32_t out)
 	c->state = (flags & LWP_SUSPENDED) ? SUSPENDED : READY;
 	sigutok(&uc.uc_sigmask, &c->mask);
 	bcopy(uc.uc_mcontext.gregs, c->regs, sizeof (c->regs));
+	boot_ct_lwp(id);
 	curproc->p_lwpid = id;
 	curproc->p_lwpcnt++;
 	if (c->state == READY)
@@ -91,6 +92,27 @@ lwp_regs(unsigned id)
 	return (uintptr_t)groups[boot_depth].slots[id - 1].regs;
 }
 
+/* libc suspends other LWPs around fork1, including parked waiters. */
+__attribute__((export_name("suspendLwp")))
+int
+suspend_lwp(unsigned id)
+{
+	if (!id || id > curproc->p_lwpid)
+		return -ESRCH;
+	if (id == curthread->t_tid)
+		return -ENOTSUP;
+	struct context *c = &groups[boot_depth].slots[id - 1];
+	if (c->state == EMPTY)
+		return -ESRCH;
+	if (c->state == PARKED)
+		c->state = PARKED_STOPPED;
+	else if (c->state == READY) {
+		c->state = SUSPENDED;
+		curproc->p_lwprcnt--;
+	}
+	return 0;
+}
+
 __attribute__((export_name("continueLwp")))
 int
 continue_lwp(unsigned id, int detach)
@@ -104,6 +126,8 @@ continue_lwp(unsigned id, int detach)
 		if (c->flags & LWP_DETACHED)
 			return -EINVAL;
 		c->flags |= LWP_DETACHED;
+	} else if (c->state == PARKED_STOPPED) {
+		c->state = PARKED;
 	} else if (c->state == SUSPENDED) {
 		c->state = READY;
 		curproc->p_lwprcnt++;
@@ -152,6 +176,8 @@ unpark(unsigned id, int cancel)
 		return -ESRCH;
 	if (id == curthread->t_tid)
 		curthread->t_unpark = !cancel;
+	else if (!cancel && c->state == PARKED_STOPPED)
+		c->state = SUSPENDED;
 	else if (!cancel && c->state == PARKED) {
 		c->state = READY;
 		curproc->p_lwprcnt++;

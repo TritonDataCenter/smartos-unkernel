@@ -12,6 +12,7 @@
 #include <vm/as.h>
 
 #include "host.h"
+#include "contracts.h"
 extern void fork_files(unsigned), restore_files(unsigned);
 extern char canonical[MAXPATHLEN];
 extern caddr32_t user_stack;
@@ -92,6 +93,7 @@ fork32(int op, unsigned flags)
 	slot->saved_base = object_base;
 	parent->p_child = p;
 	parent->p_tlist = NULL;
+	boot_ct_fork();
 	fork_files(boot_depth++);
 	activate(p, &slot->lwp);
 	lwp_start();
@@ -105,6 +107,7 @@ finish_child(int code)
 	proc_t *p = curproc;
 	if (!boot_depth)
 		__builtin_trap();
+	boot_ct_exit();
 	struct child_slot *slot = &slots[--boot_depth];
 	if (p != &slot->process || !slot->saved_lwp)
 		__builtin_trap();
@@ -161,6 +164,7 @@ commit_exec(void)
 {
 	proc_t *p = curproc;
 	p->p_flag |= SEXECED;
+	boot_ct_exec();
 	lwp_reset();
 	commit_image();
 	exec_files();

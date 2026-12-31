@@ -125,7 +125,8 @@ test('stock init enters main, queries its zone and opens the state file', pi, as
     assert.equal(result.socketRequests, 22);
     assert.ok(result.opens.some(o => o.path === '/etc/svc/volatile/init-next.state' && o.result >= 0));
     assert.ok(result.opens.some(o => o.path === '/etc/inittab' && o.result >= 0));
-    assert.match(result.output, /INIT: Couldn't create process template/);
+    assert.doesNotMatch(result.output, /Couldn't create process template|Could not duplicate/);
+    assert.ok(result.execs.some(e => e.pid === 6 && e.name === '/lib/svc/bin/svc.configd'));
     assert.equal(times[0], 0x80596ff); // main after time@plt
     assert.ok(calls.some(([op, id, attr]) => op === 2 && id === 0 && attr === 7));
     assert.ok(result.opens.some(o => o.path === '/etc/svc/volatile/init.state' && o.result >= 3));
@@ -417,7 +418,7 @@ test('daemon setup can redirect descriptors and inspect the archive filesystem',
     await run({vm, enter(sys) {
         const file = sys.fileCall;
         assert.equal(sys.fileLimit(4352), 0);
-        assert.equal(data.getUint32(256, true), 32);
+        assert.equal(data.getUint32(256, true), 256);
         put('/');
         assert.equal(file(12, 4096), 0);
         put('/sbin/init');
@@ -427,7 +428,7 @@ test('daemon setup can redirect descriptors and inspect the archive filesystem',
         assert.equal(data.getUint32(256, true), 4096);
         put('/dev/null');
         const nul = file(5, 4096, 2);
-        assert.equal(file(62, nul, 9, 32), -9);
+        assert.equal(file(62, nul, 9, 256), -9);
         assert.equal(file(62, nul, 36, fd), fd);
         assert.equal(file(62, fd, 1), 1);
         assert.equal(file(62, nul, 9, 1), 1);
@@ -455,11 +456,51 @@ test('suspended LWPs resume with independent masks and park until woken', pi, as
         assert.equal(sys.identity(164), 2n);
         assert.equal(sys.lwpMask(3, 0, 0, 0, 0), 2n);
         assert.equal(sys.switchLwp(0), 0);
+        assert.equal(sys.suspendLwp(1), 0);
         assert.equal(sys.unpark(1, 0), 0);
+        assert.equal(sys.switchLwp(0), 0);
+        assert.equal(sys.continueLwp(1, 0), 0);
         assert.equal(sys.switchLwp(0), 1);
         assert.equal(sys.lwpMask(3, 0, 0, 0, 0), 0n);
         assert.equal(sys.unpark(1, 0), 0);
         assert.equal(sys.park(0), 0);
         assert.equal(sys.park(0), 2);
+    }});
+});
+
+test('process contract activation survives close and latest snapshots the fork terms', pi, async () => {
+    const {vm} = guest(cpu);
+    const page = new Uint8Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
+    const data = new DataView(page.buffer, page.byteOffset, page.length);
+    const put = name => page.set(new TextEncoder().encode('/system/contract/process/' + name + '\0'));
+    await run({vm, enter(sys) {
+        const file = sys.fileCall;
+        put('latest');
+        assert.equal(file(225, 4096, 0), -2);
+        put('template');
+        const fd = file(225, 4096, 2);
+        assert.equal(file(62, fd, 9, 255), 255);
+        assert.equal(file(6, fd), 0);
+        const set = id => {
+            data.setUint32(256, id, true);
+            return file(54, 255, 0x63747403, 4352);
+        };
+        data.setUint32(260, 8, true);
+        data.setUint32(264, 4608, true);
+        const cookie = 0xaabbccddeeff0011n;
+        data.setBigUint64(512, cookie, true);
+        assert.equal(set(1), -22);
+        assert.equal(set(102), 0);
+        assert.equal(file(54, 255, 0x63747400, 0), 0);
+        assert.equal(file(6, 255), 0);
+        assert.equal(sys.fork32(0, 0), 2);
+        put('latest');
+        assert.equal(file(225, 4096, 0), -2);
+        sys.finishChild(0);
+        const latest = file(225, 4096, 0);
+        assert.equal(file(54, latest, 0x63747300, 5120), 0);
+        assert.equal(data.getUint32(1024, true), 1);
+        assert.equal(data.getUint32(1036, true), 1);
+        assert.equal(data.getBigUint64(1080, true), cookie);
     }});
 });

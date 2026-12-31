@@ -1,6 +1,7 @@
 #pragma once
 
-#define BOOT_NFDS 32
+#define BOOT_NFDS 256
+#define NLWP_BOOT 8
 #define BOOT_FORK_DEPTH 3
 
 extern unsigned boot_depth;

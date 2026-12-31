@@ -14,6 +14,7 @@
 #include <vm/seg_kmem.h>
 #include "ramfile.h"
 #include "host.h"
+#include "contracts.h"
 
 extern const char *boot_executable(void);
 extern int console_input(uint32_t, unsigned);
@@ -28,6 +29,7 @@ extern int boot_walk(pathname_t *, pathname_t *, struct inode **, int);
 static struct description {
 	char path[MAXPATHLEN];
 	ramfile_t *ram;
+	struct endpoint *endpoint;
 	size_t offset;
 	int access, refs;
 	struct stat64_32 st;
@@ -49,8 +51,11 @@ static void
 close_file(unsigned fd)
 {
 	struct description *f = files[fd];
-	if (--f->refs == 0 && f->ram)
-		ram_close(f->ram);
+	if (--f->refs == 0) {
+		if (f->ram)
+			ram_close(f->ram);
+		boot_ct_close(f->endpoint);
+	}
 	files[fd] = NULL;
 	fdflags[fd] = 0;
 }
@@ -135,7 +140,7 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c)
 	char name[MAXPATHLEN], dest[MAXPATHLEN];
 	struct stat64_32 st;
 	int error;
-	if (call == SYS_chdir || call == SYS_open || call == SYS_open64 || call == SYS_stat64 || call == SYS_stat ||
+	if (call == SYS_statvfs64 || call == SYS_chdir || call == SYS_open || call == SYS_open64 || call == SYS_stat64 || call == SYS_stat ||
 	    call == SYS_lstat || call == SYS_lstat64 || call == SYS_access ||
 	    call == SYS_readlink || call == SYS_unlink || call == SYS_rename) {
 		error = copyinstr((char *)(uintptr_t)a, name, sizeof (name), NULL);
@@ -143,6 +148,10 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c)
 			return -error;
 	}
 	switch (call) {
+	case SYS_statvfs64:
+		if ((error = lookup(a, name, &st, 1)) != 0)
+			return -error;
+		return boot_statfs(b);
 	case SYS_chdir:
 		if ((error = lookup(a, name, &st, 1)) != 0)
 			return -error;
@@ -159,7 +168,10 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c)
 		struct description *f = allocate_file();
 		if (!f)
 			return -ENFILE;
-		if (console_stat(name, &f->st)) {
+		error = boot_ct_file(name, b, &f->st, &f->endpoint);
+		if (error < 0)
+			return error;
+		if (error || console_stat(name, &f->st)) {
 			if ((b & O_ACCMODE) > O_RDWR)
 				return -EINVAL;
 		} else if (ram_path(name)) {
@@ -263,6 +275,8 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c)
 	case SYS_ioctl:
 		if (!valid(a))
 			return -EBADF;
+		if (files[a]->endpoint)
+			return boot_ct_ioctl(files[a]->endpoint, b, c);
 		return S_ISCHR(files[a]->st.st_mode) && files[a]->st.st_rdev == 1 ?
 		    console_ioctl(b, c) : -ENOTTY;
 	case SYS_write:
@@ -270,6 +284,8 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c)
 		if (!valid(a) || (call == SYS_write && files[a]->access == O_RDONLY) ||
 		    (call == SYS_read && files[a]->access == O_WRONLY))
 			return -EBADF;
+		if (files[a]->endpoint)
+			return -EINVAL;
 		if (S_ISCHR(files[a]->st.st_mode) && files[a]->st.st_rdev == 2)
 			return call == SYS_read ? 0 : (c > INT32_MAX ? -EINVAL : (int)c);
 		if (S_ISCHR(files[a]->st.st_mode))

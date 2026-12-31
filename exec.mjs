@@ -150,7 +150,7 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
             const pos = sys.seek(args[0], offset, args[wide ? 3 : 2]);
             if (wide && pos >= 0) vm.pair32(BigInt(pos));
             else vm.result32(pos);
-        } else if (sys?.fileCall && event === 256 && [3, 4, 5, 6, 10, 12, 18, 28, 33, 54, 62, 68, 69, 81, 88, 90, 134, 183, 213, 215, 216, 217, 219, 225, 237].includes(Number(vm.ax()))) {
+        } else if (sys?.fileCall && event === 256 && [3, 4, 5, 6, 10, 12, 18, 28, 33, 54, 62, 68, 69, 81, 88, 90, 134, 183, 213, 215, 216, 217, 218, 219, 225, 237].includes(Number(vm.ax()))) {
             const call = Number(vm.ax());
             if (call === 183 && (args[1] !== 1 || args[2] || args[3])) break;
             const at = call === 68 || call === 69;

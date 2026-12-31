@@ -48,6 +48,9 @@ export function processCall(vm, sys, args, top, size) {
             vm.result32(Math.min(0, id));
             break;
         }
+        case 161:
+            vm.result32(sys.suspendLwp(a));
+            break;
         case 150: case 162: {
             const rc = sys.continueLwp(a, call === 150);
             vm.result32(rc);
@@ -96,6 +99,7 @@ export function processCall(vm, sys, args, top, size) {
         case 254:
             vm.result32(vm.uucopy(a, b, c));
             break;
+        case 151: // corectl has no crash dump backend
         case 247: // sockconfig requires sockfs and socket modules
         case 206:
             // schedctl has no shared mapping. libc falls back to lwp_sigmask.

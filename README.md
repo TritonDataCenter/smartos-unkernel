@@ -265,8 +265,8 @@ new stack via uucopy and supplies its TLS base in ESP and stack in UESP.
 The worker switches kwemu registers, signal masks and stack pointers at
 continue, yield and untimed park. The LWPs share memory and descriptors.
 There is no preemption, timed park, general join or thread reaping yet.
-In svc.startd the second LWP enters the configd launch path. A missing
-process contract template takes it into sulogin instead of svc.configd.
+In svc.startd the second LWP enters the configd launch path. During
+fork1 libc suspends the main LWP while it waits for the repository.
 
 ### Signal setup
 
@@ -278,7 +278,7 @@ frame. libc invokes init's handler, which reaps its child with waitid,
 and returns via SETCONTEXT. Only this child-exit case is supported.
 General asynchronous signal delivery and nested frames are pending.
 The reference init reads /etc/default/init and requests the process
-contract template. Process contracts and starting SMF are still pending.
+contract template. See the limited ctfs interface below.
 
 ### Interactive browser shell
 
@@ -313,8 +313,8 @@ The first three descriptors and /dev/console, /dev/syscon, /dev/tty
 and /dev/msglog refer to an output console with a 64 KiB buffer and
 shared terminal settings. Input is line-oriented. The adapter
 implements selected termios ioctls and reports an 80 by 24 window.
-On the reference PI, init prints errors for the unavailable process
-contract templates and opens /etc/inittab.
+On the reference PI, init warns that the process event bundle is
+unavailable and opens /etc/inittab.
 
 ### First child
 
@@ -362,12 +362,20 @@ The PI's soconfig reads this directory. Its exit status alone does not
 verify networking. The trace counts socket configuration calls rejected
 with ENOTSUP until sockfs is available.
 
-Without a process contract template, init treats the smf inittab line
-as a normal sysinit command. PID 4 execs /lib/svc/bin/svc.startd.
-The daemonizing fork starts PID 5, which changes directory to / and
-redirects descriptors using /dev/null. Its parent stays suspended
-until it exits. This does not yet start managed services. The bootstrap
-descriptor limit is 32. fstatvfs64 reports the read-only UFS geometry.
+The ctfs adapter handles /system/contract/process/template, including
+per-LWP activation, clearing and setting terms. A fork records the terms
+and a new ID for /system/contract/process/latest (CTD_COMMON). The
+adapter does not deliver events, enforce fatal terms, transfer ownership
+or implement pbundle. Service restart supervision remains unavailable.
+
+With descriptors 254 and 255 reserved for the two templates, init
+recognizes the smf entry and starts PID 4, /lib/svc/bin/svc.startd.
+The daemonizing fork starts PID 5, which redirects descriptors using
+/dev/null, then starts /lib/svc/bin/svc.configd as PID 6. The parents
+stay suspended until their children exit. The bootstrap descriptor
+limit is 256. statvfs64 and fstatvfs64 report read-only UFS geometry.
+corectl returns ENOTSUP. Reaching the repository executable does not
+indicate a working repository or managed services.
 
 Directory reads resume from the start of the containing UFS block and
 skip records already returned. The PI test reads all 192 entries in
