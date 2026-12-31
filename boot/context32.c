@@ -135,7 +135,9 @@ reset_delivery(void)
 	delivering[boot_slot] = 0;
 }
 
-static greg32_t restored[_NGREG32];
+/* Last word tells kwemu whether a signal interrupted the registers.
+ * Ordinary libc siglongjmp must preserve this LWP's active TLS state. */
+static greg32_t restored[_NGREG32 + 1];
 extern int wait32(int, int, uint32_t, int);
 
 uint64_t
@@ -199,15 +201,20 @@ deliver_child(uint32_t mask, uint32_t bottom, uint32_t top)
 	return deliver_signal(SIGCLD, mask, bottom, top);
 }
 
-__attribute__((export_name("restoreChild")))
-uintptr_t
-restore_child(uint32_t addr)
+__attribute__((export_name("restoreContext32")))
+intptr_t
+restore_context32(uint32_t addr)
 {
 	ucontext32_t uc;
-	if (!delivering[boot_slot] || copyin((void *)(uintptr_t)addr, &uc, sizeof (uc)) ||
-	    !(uc.uc_flags & UC_CPU))
-		return 0;
-	bcopy(uc.uc_mcontext.gregs, restored, sizeof (restored));
+	/* sigjmp_buf need only supply the integer part of the context. */
+	if (copyin((void *)(uintptr_t)addr, &uc, __builtin_offsetof(ucontext32_t, uc_mcontext.fpregs)))
+		return -EFAULT;
+	if (!(uc.uc_flags & UC_CPU) || (uc.uc_flags & ~(UC_CPU | UC_SIGMASK | UC_STACK)))
+		return -ENOTSUP;
+	if ((uc.uc_flags & UC_STACK) && user_stack)
+		(void) copyout(&uc.uc_stack, (void *)(uintptr_t)user_stack, sizeof (uc.uc_stack));
+	bcopy(uc.uc_mcontext.gregs, restored, sizeof (uc.uc_mcontext.gregs));
+	restored[_NGREG32] = delivering[boot_slot];
 	if (uc.uc_flags & UC_SIGMASK)
 		sigutok(&uc.uc_sigmask, &curthread->t_hold);
 	delivering[boot_slot] = 0;

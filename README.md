@@ -445,8 +445,12 @@ libc's fallback self-wakeup loop. Scheduling class controls return
 ENOTSUP. Cancellation and shared signal-block updates remain incomplete.
 The worker delivers a pending SIGCLD on sigsuspend and before a blocking
 event port wait using an i386 signal frame. libc invokes init's handler, which reaps its child with waitid,
-and returns via SETCONTEXT. Only this child-exit case is supported.
-General asynchronous signal delivery and nested frames are pending.
+and returns via SETCONTEXT. The i386 path also restores integer contexts
+saved by libc for siglongjmp outside a signal handler. This preserves
+thread-local state when Bash sources a profile. From the standalone Korn
+shell, run `cd /root`, then `bash`, then `. .bash_profile`. Use `exit`
+to return to the original shell. Floating-point context restoration,
+general asynchronous signal delivery and nested frames are pending.
 The reference init reads /etc/default/init and requests the process
 contract template. See the limited ctfs interface below.
 

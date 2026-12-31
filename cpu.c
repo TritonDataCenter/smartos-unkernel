@@ -418,9 +418,10 @@ door_frame(uint32_t sp)
 
 EXPORT(resume32) void
 resume32(uint32_t pc, uint32_t sp, uint32_t flags, uint32_t di, uint32_t si,
-    uint32_t bp, uint32_t bx, uint32_t dx, uint32_t cx, uint32_t ax)
+    uint32_t bp, uint32_t bx, uint32_t dx, uint32_t cx, uint32_t ax, int signal)
 {
-	regs = interrupted;
+	if (signal)
+		regs = interrupted;
 	set_gprs(pc, sp, flags, di, si, bp, bx, dx, cx, ax);
 }
 

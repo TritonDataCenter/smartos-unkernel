@@ -171,3 +171,19 @@ test('interrupting prstat between samples resumes the same interactive shell', p
     assert.deepEqual(result.failures, []);
     assert.match(result.output, /status=130 answer=42/);
 });
+
+test('interactive Bash can source the root profile and return to ksh', pi, async () => {
+    const lines = ['cd /root', 'bash', '. .bash_profile',
+        'echo "profile=$? pager=$PAGER bash=$BASH_VERSION"', 'exit', 'echo back-in-ksh', 'exit'];
+    let jumps = 0;
+    const runtime = guest(cpu, (event, call, args) => {
+        if (event === 256 && call === 100 && args[0] === 1) jumps++;
+    }, ['/sbin/sh', '-i', '-p'], () => lines.shift() ?? null);
+    runtime.mountUsr = true;
+    const {result} = await run(runtime);
+    assert.ok(jumps > 0);
+    assert.deepEqual(result.failures, []);
+    assert.equal(result.exitCode, 0, result.output);
+    assert.match(result.output, /\nprofile=0 pager=less bash=\d/);
+    assert.match(result.output, /\nback-in-ksh\nsmartos# /);
+});

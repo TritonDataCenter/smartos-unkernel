@@ -171,10 +171,14 @@ export function processCall(vm, sys, args, top, size) {
             break;
         case 100:
             if (a === 1) {
-                const ptr = Number(sys.restoreChild(b));
-                if (!ptr) return false;
-                const r = new Uint32Array(sys.memory.buffer, ptr, 19);
-                vm.resume32(r[14], r[17], r[16], r[4], r[5], r[6], r[8], r[9], r[10], r[11]);
+                if (vm.bits() !== 32) return false;
+                const ptr = Number(sys.restoreContext32(b));
+                if (ptr < 0) {
+                    vm.result32(ptr);
+                    break;
+                }
+                const r = new Uint32Array(sys.memory.buffer, ptr, 20);
+                vm.resume32(r[14], r[17], r[16], r[4], r[5], r[6], r[8], r[9], r[10], r[11], r[19]);
                 break;
             }
             if (![0, 2, 3].includes(a)) return false;
