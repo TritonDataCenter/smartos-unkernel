@@ -103,3 +103,29 @@ No caches, clock ticks, waiters, background reclamation or kstats exist.
 Unsupported waits and cache allocations trap. Replace this support before
 adding other threads. Tests cover arena exhaustion, reuse, coalescing and
 access across a page boundary.
+
+## Partial kernel build
+
+Run `make -j4 core` with LLVM 22 (including llvm-nm), awk and rpcgen on
+PATH. This target compiles 22 unmodified illumos C files and links them
+into a relocatable wasm64 object, build/core.o. The object includes the
+real main, dispatcher, threads, address spaces, kmem, vmem, pathname
+lookup, UFS, ELF exec and selected system calls. The build generates
+privilege and RPC headers locally. ELF and UFS module entry points get
+distinct names so they can coexist in a static link. See core.mk for the
+exact inputs and header flags. The test verifies the expected symbols.
+
+This object is separate from the browser probe. A relocatable link
+accepts unresolved symbols. Inspect build/core.undefined for the remaining
+references. The count includes globals, toolchain symbols and services
+from omitted subsystems. It is not a count of functions to implement.
+On e59aad51d0, Clang reports two nonliteral format warnings from
+common/fs/ufs/ufs_vnops.c at lines 2323 and 2327.
+
+The immediate kernel work is a wasm startup implementation and boot-time
+CPU and thread state. common/os/main.c enters the global lock and calls
+lgrp_init before startup. Compiling i86pc/os/startup.c directly fails at
+intel/asm/mmu.h because it emits privileged x86 CR4 operations. The wasm
+platform needs to describe its linear memory and page tables directly.
+The x86 ABI definitions used in this cross-compile are provisional.
+Neither an executable kernel nor a mounted root filesystem exists yet.

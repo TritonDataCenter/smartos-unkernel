@@ -58,3 +58,5 @@ build/vmem.o: $(UTS)/common/os/vmem.c Makefile
 	$(CLANG) $(KFLAGS) -Wno-ignored-pragmas -MMD -c $< -o $@
 
 -include $(KOBJS:.o=.d)
+
+include core.mk
