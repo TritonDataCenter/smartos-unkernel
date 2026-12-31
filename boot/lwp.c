@@ -26,12 +26,12 @@ static struct group {
 	struct context slots[NLWP_BOOT];
 	klwp_t extra[NLWP_BOOT - 1];
 	klwp_t *initial;
-} groups[BOOT_FORK_DEPTH + 1];
+} groups[BOOT_CHILDREN + 1];
 
 void
 lwp_start(void)
 {
-	struct group *g = &groups[boot_depth];
+	struct group *g = &groups[boot_slot];
 	bzero(g, sizeof (*g));
 	g->initial = curthread->t_lwp;
 	struct context *first = &g->slots[curthread->t_tid - 1];
@@ -44,7 +44,7 @@ lwp_reset(void)
 {
 	curthread->t_tid = curproc->p_lwpid = 1;
 	curproc->p_lwpcnt = curproc->p_lwprcnt = 1;
-	CPU->cpu_lwp = curthread->t_lwp = groups[boot_depth].initial;
+	CPU->cpu_lwp = curthread->t_lwp = groups[boot_slot].initial;
 	lwp_start();
 }
 
@@ -66,7 +66,7 @@ create_lwp(uint32_t addr, unsigned flags, uint32_t out)
 		return -EAGAIN;
 	if (out && copyout(&id, (void *)(uintptr_t)out, sizeof (id)))
 		return -EFAULT;
-	struct group *g = &groups[boot_depth];
+	struct group *g = &groups[boot_slot];
 	struct context *c = &g->slots[id - 1];
 	c->lwp = &g->extra[id - 2];
 	c->lwp->lwp_thread = curthread;
@@ -89,7 +89,7 @@ lwp_regs(unsigned id)
 {
 	if (!id || id > curproc->p_lwpid)
 		return 0;
-	return (uintptr_t)groups[boot_depth].slots[id - 1].regs;
+	return (uintptr_t)groups[boot_slot].slots[id - 1].regs;
 }
 
 /* libc suspends other LWPs around fork1, including parked waiters. */
@@ -101,7 +101,7 @@ suspend_lwp(unsigned id)
 		return -ESRCH;
 	if (id == curthread->t_tid)
 		return -ENOTSUP;
-	struct context *c = &groups[boot_depth].slots[id - 1];
+	struct context *c = &groups[boot_slot].slots[id - 1];
 	if (c->state == EMPTY)
 		return -ESRCH;
 	if (c->state == PARKED)
@@ -119,7 +119,7 @@ continue_lwp(unsigned id, int detach)
 {
 	if (!id || id > curproc->p_lwpid)
 		return -ESRCH;
-	struct context *c = &groups[boot_depth].slots[id - 1];
+	struct context *c = &groups[boot_slot].slots[id - 1];
 	if (c->state == EMPTY)
 		return -ESRCH;
 	if (detach) {
@@ -141,7 +141,7 @@ __attribute__((export_name("switchLwp")))
 int
 switch_lwp(int park)
 {
-	struct context *slots = groups[boot_depth].slots;
+	struct context *slots = groups[boot_slot].slots;
 	unsigned from = curthread->t_tid - 1, to = from;
 	do {
 		to = (to + 1) % NLWP_BOOT;
@@ -176,7 +176,7 @@ unpark(unsigned id, int cancel)
 {
 	if (!id || id > curproc->p_lwpid)
 		return -ESRCH;
-	struct context *c = &groups[boot_depth].slots[id - 1];
+	struct context *c = &groups[boot_slot].slots[id - 1];
 	if (c->state == EMPTY)
 		return -ESRCH;
 	if (id == curthread->t_tid)

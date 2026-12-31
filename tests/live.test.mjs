@@ -147,6 +147,9 @@ test('stock init launches configd and checkpoints the archive repository byte fo
     assert.ok(!result.opens.some(o => o.path === '/etc/svc/volatile/db_errors'));
     assert.deepEqual(result.attachments[0], {pid: 7, path: '/etc/svc/volatile/repository_door'});
     assert.doesNotMatch(result.output, /Backend copy failed|unable to create checkpoint/);
+    assert.ok(result.servers.includes(7));
+    assert.ok(result.children.some(child => child.pid === 6 && child.code === 0));
+    assert.ok(!result.children.some(child => child.pid === 7));
     assert.equal(result.limit, undefined);
     assert.equal(result.socketRequests, 22);
     assert.ok(result.opens.some(o => o.path === '/etc/svc/volatile/init-next.state' && o.result >= 0));
@@ -665,5 +668,32 @@ test('door controls and namefs attachments share descriptor identity', pi, async
         assert.equal(ctl(2, fd, 4608), -9);
         assert.equal(ctl(2, client, 4608), 0);
         assert.ok(data.getUint32(532, true) & 8);
+    }});
+});
+
+test('a parked server retains its descriptor while its launcher exits', pi, async () => {
+    const {vm} = guest(cpu);
+    const data = new DataView(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
+    await run({vm, enter(sys) {
+        const file = sys.fileCall;
+        assert.equal(sys.parkServer(), -22);
+        assert.equal(file(42, 4096, 0), 0);
+        const a = data.getInt32(0, true), b = data.getInt32(4, true);
+        assert.equal(sys.fork32(0, 0), 2);
+        assert.equal(sys.fork32(0, 0), 3);
+        assert.equal(file(6, a), 0);
+        assert.equal(file(4, b, 4096, 1), 1);
+        assert.equal(sys.parkServer(), 0);
+        assert.equal(sys.identity(20), 1n << 32n | 2n);
+        assert.equal(file(3, a, 4352, 1), 1);
+        sys.finishChild(0);
+        assert.equal(sys.wait32(0, 2, 4352, 1), 0);
+        assert.equal(file(6, b), 0);
+        assert.equal(file(3, a, 4352, 1), -11);
+        assert.equal(sys.fork32(0, 0), 4);
+        assert.equal(sys.fork32(0, 0), 5);
+        sys.finishChild(0);
+        sys.finishChild(0);
+        assert.equal(file(3, a, 4352, 1), -11);
     }});
 });

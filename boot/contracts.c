@@ -26,13 +26,13 @@ static struct owner {
 	struct endpoint *active;
 	ctid_t latest;
 	struct terms terms;
-} owners[BOOT_FORK_DEPTH + 1][NLWP_BOOT];
-static ctid_t membership[BOOT_FORK_DEPTH + 1], serial;
+} owners[BOOT_CHILDREN + 1][NLWP_BOOT];
+static ctid_t membership[BOOT_CHILDREN + 1], serial;
 
 static struct owner *
 current(void)
 {
-	return &owners[boot_depth][curthread->t_tid - 1];
+	return &owners[boot_slot][curthread->t_tid - 1];
 }
 
 void
@@ -54,30 +54,30 @@ activate(struct owner *owner, struct endpoint *ep)
 void
 boot_ct_lwp(unsigned id)
 {
-	activate(&owners[boot_depth][id - 1], current()->active);
+	activate(&owners[boot_slot][id - 1], current()->active);
 }
 
 void
-boot_ct_fork(void)
+boot_ct_fork(unsigned child)
 {
 	struct owner *owner = current();
 	struct endpoint *ep = owner->active;
-	ctid_t id = membership[boot_depth];
+	ctid_t id = membership[boot_slot];
 	if (ep) {
 		owner->terms = ep->terms;
 		owner->latest = id = ++serial;
 	}
-	membership[boot_depth + 1] = id;
-	activate(&owners[boot_depth + 1][curthread->t_tid - 1], ep);
+	membership[child] = id;
+	activate(&owners[child][curthread->t_tid - 1], ep);
 }
 
 void
 boot_ct_exit(void)
 {
 	for (unsigned i = 0; i < NLWP_BOOT; i++)
-		boot_ct_close(owners[boot_depth][i].active);
-	bzero(owners[boot_depth], sizeof (owners[0]));
-	membership[boot_depth] = 0;
+		boot_ct_close(owners[boot_slot][i].active);
+	bzero(owners[boot_slot], sizeof (owners[0]));
+	membership[boot_slot] = 0;
 }
 
 void
@@ -88,10 +88,10 @@ boot_ct_exec(void)
 		ep->refs++;
 	else
 		ep = NULL;
-	ctid_t member = membership[boot_depth];
+	ctid_t member = membership[boot_slot];
 	boot_ct_exit();
-	membership[boot_depth] = member;
-	owners[boot_depth][0].active = ep;
+	membership[boot_slot] = member;
+	owners[boot_slot][0].active = ep;
 }
 
 int

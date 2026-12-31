@@ -2,9 +2,9 @@
 
 #define BOOT_NFDS 256
 #define NLWP_BOOT 8
-#define BOOT_FORK_DEPTH 4
+#define BOOT_CHILDREN 4
 
-extern unsigned boot_depth;
+extern unsigned boot_slot;
 extern void lwp_start(void);
 extern void lwp_reset(void);
 

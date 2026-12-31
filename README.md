@@ -320,13 +320,14 @@ unavailable and opens /etc/inittab.
 
 ### First child
 
-The bootstrap fork adapter supports one child per parent, up to four
-levels deep. At forksys, the
+The bootstrap fork adapter supports one foreground child per parent and four
+child slots per worker, including waiting servers. At forksys, the
 worker copies the stopped kwemu instance into a second instance. It runs
 the child first with its own proc_t, LWP, memory and descriptor table.
 Open file descriptions, including offsets, are shared. A successful exec
 replaces the guest CPU and image, resets caught signals and closes marked
-descriptors. The parent resumes on child exit. waitid can inspect or reap
+descriptors. The parent resumes when its child exits or blocks with
+a server thread waiting for its first door request. waitid can inspect or reap
 the exit record. This is a serialized implementation without concurrent
 LWP scheduling, vfork, or full process accounting.
 
@@ -373,8 +374,8 @@ or implement pbundle. Service restart supervision remains unavailable.
 With descriptors 254 and 255 reserved for the two templates, init
 recognizes the smf entry and starts PID 4, /lib/svc/bin/svc.startd.
 The daemonizing fork starts PID 5, which redirects descriptors using
-/dev/null, then starts /lib/svc/bin/svc.configd as PID 6. The parents
-stay suspended until their children exit. The bootstrap descriptor
+/dev/null, then starts /lib/svc/bin/svc.configd as PID 6. A parked server keeps its
+VM, LWP state, descriptor references and guest mappings. The bootstrap descriptor
 limit is 256. statvfs64 and fstatvfs64 report read-only UFS geometry.
 corectl returns ENOTSUP. Reaching the repository executable does not
 indicate a working repository or managed services.
@@ -387,7 +388,9 @@ The repository daemon forks PID 7 with a readiness pipe. Each of eight
 pipe pairs can buffer 4096 bytes per direction. Both ends allow reads and
 writes, share state across dup and fork, and return EOF after the last
 peer closes and the queue drains. Operations that would block return
-EAGAIN. A waiting parent cannot run concurrently with a live child yet.
+EAGAIN. When PID 7 parks in door_return, PID 6 reads the readiness
+byte, exits successfully and is reaped by svc.startd. The server stays
+resident in that worker until execution stops.
 The request to raise RLIMIT_NOFILE to 262144 fails at the worker limit.
 PID 7 opens /etc/svc/repository.db from the archive read-only.
 

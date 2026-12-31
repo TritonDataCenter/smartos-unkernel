@@ -14,7 +14,8 @@
 #include "host.h"
 #include "contracts.h"
 #include "doors.h"
-extern void fork_files(unsigned), restore_files(unsigned);
+extern void save_files(unsigned), restore_files(unsigned);
+extern void fork_files(void), exit_files(void);
 extern char canonical[MAXPATHLEN];
 extern caddr32_t user_stack;
 extern uint32_t object_base;
@@ -25,15 +26,20 @@ static struct child_slot {
 	struct as space;
 	proc_t process;
 	klwp_t lwp;
-	klwp_t *saved_lwp;
-	k_sigset_t saved_mask;
-	uint8_t saved_unpark;
-	id_t saved_tid;
-	uint32_t saved_stack, saved_base;
-	char saved_path[MAXPATHLEN];
-	int notify_parent;
-} slots[BOOT_FORK_DEPTH];
-unsigned boot_depth;
+	unsigned parent;
+	int parked, notify_parent;
+} slots[BOOT_CHILDREN + 1];
+
+static struct activation {
+	proc_t *proc;
+	klwp_t *lwp;
+	k_sigset_t mask;
+	uint8_t unpark;
+	id_t tid;
+	uint32_t stack, base;
+	char path[MAXPATHLEN];
+} suspended[BOOT_CHILDREN + 1];
+unsigned boot_slot;
 static pid_t last_pid = 1;
 
 static void
@@ -46,6 +52,40 @@ activate(proc_t *p, klwp_t *active)
 	p->p_tlist = t;
 }
 
+static void
+save_current(void)
+{
+	struct activation *s = &suspended[boot_slot];
+	s->proc = curproc;
+	s->lwp = curthread->t_lwp;
+	s->mask = curthread->t_hold;
+	s->unpark = curthread->t_unpark;
+	s->tid = curthread->t_tid;
+	s->stack = user_stack;
+	s->base = object_base;
+	bcopy(canonical, s->path, MAXPATHLEN);
+	save_files(boot_slot);
+	curproc->p_tlist = NULL;
+}
+
+static void
+resume_process(unsigned index)
+{
+	struct activation *s = &suspended[index];
+	if (!s->lwp)
+		__builtin_trap();
+	boot_slot = index;
+	restore_files(index);
+	bcopy(s->path, canonical, MAXPATHLEN);
+	user_stack = s->stack;
+	object_base = s->base;
+	curthread->t_hold = s->mask;
+	curthread->t_unpark = s->unpark;
+	curthread->t_tid = s->tid;
+	activate(s->proc, s->lwp);
+	s->lwp = NULL;
+}
+
 __attribute__((export_name("fork32")))
 int
 fork32(int op, unsigned flags)
@@ -55,9 +95,15 @@ fork32(int op, unsigned flags)
 		return -ENOTSUP;
 	if (flags & ~(FORK_NOSIGCHLD | FORK_WAITPID))
 		return -EINVAL;
-	if (boot_depth == BOOT_FORK_DEPTH || parent->p_child || last_pid >= 32767)
+	unsigned index = 1;
+	for (; index <= BOOT_CHILDREN; index++) {
+		proc_t *child = &slots[index].process;
+		if (!child->p_stat || (child->p_stat == SZOMB && child->p_parent->p_child != child))
+			break;
+	}
+	if (index > BOOT_CHILDREN || parent->p_child || last_pid >= 32767)
 		return -EAGAIN;
-	struct child_slot *slot = &slots[boot_depth];
+	struct child_slot *slot = &slots[index];
 	bzero(slot, sizeof (*slot));
 	proc_t *p = &slot->process;
 	slot->notify_parent = !(flags & FORK_NOSIGCHLD);
@@ -82,23 +128,33 @@ fork32(int op, unsigned flags)
 	p->p_flag = parent->p_flag & (SJCTL | SNOWAIT | SUGID);
 	p->p_lwpcnt = p->p_lwprcnt = 1;
 	p->p_lwpid = parent->p_lwpid;
-	slot->saved_tid = curthread->t_tid;
+	slot->parent = boot_slot;
 	slot->lwp.lwp_thread = curthread;
 	slot->lwp.lwp_procp = p;
-	slot->saved_lwp = curthread->t_lwp;
-	slot->saved_mask = curthread->t_hold;
-	slot->saved_unpark = curthread->t_unpark;
-	curthread->t_unpark = 0;
-	bcopy(canonical, slot->saved_path, MAXPATHLEN);
-	slot->saved_stack = user_stack;
-	slot->saved_base = object_base;
 	parent->p_child = p;
-	parent->p_tlist = NULL;
-	boot_ct_fork();
-	fork_files(boot_depth++);
+	boot_ct_fork(index);
+	save_current();
+	fork_files();
+	boot_slot = index;
+	curthread->t_unpark = 0;
 	activate(p, &slot->lwp);
 	lwp_start();
 	return p->p_pid;
+}
+
+/* A server can wait for clients without losing its LWP or file table.
+ * Its launcher receives the ordinary parent return value from fork1. */
+__attribute__((export_name("parkServer")))
+int
+park_server(void)
+{
+	struct child_slot *slot = &slots[boot_slot];
+	if (!boot_slot || slot->parked || !suspended[slot->parent].lwp)
+		return -EINVAL;
+	slot->parked = 1;
+	save_current();
+	resume_process(slot->parent);
+	return 0;
 }
 
 __attribute__((export_name("finishChild")))
@@ -106,22 +162,22 @@ void
 finish_child(int code)
 {
 	proc_t *p = curproc;
-	if (!boot_depth)
+	if (!boot_slot)
 		__builtin_trap();
 	boot_doors_exit();
 	boot_ct_exit();
-	struct child_slot *slot = &slots[--boot_depth];
-	if (p != &slot->process || !slot->saved_lwp)
+	struct child_slot *slot = &slots[boot_slot];
+	if (p != &slot->process)
 		__builtin_trap();
-	restore_files(boot_depth);
-	bcopy(slot->saved_path, canonical, MAXPATHLEN);
-	user_stack = slot->saved_stack;
-	object_base = slot->saved_base;
-	curthread->t_hold = slot->saved_mask;
-	curthread->t_unpark = slot->saved_unpark;
-	curthread->t_tid = slot->saved_tid;
-	activate(p->p_parent, slot->saved_lwp);
-	slot->saved_lwp = NULL;
+	exit_files();
+	/* A waiting daemon outlives the process that launched it. */
+	if (p->p_child && p->p_child->p_stat == SRUN) {
+		proc_t *daemon = p->p_child;
+		daemon->p_parent = suspended[0].proc;
+		daemon->p_ppid = 1;
+		p->p_child = NULL;
+	}
+	resume_process(slot->parent);
 	p->p_tlist = NULL;
 	p->p_stat = SZOMB;
 	p->p_wdata = code & 255;
@@ -188,7 +244,7 @@ commit_exec(void)
 int
 group_call(int op, pid_t pid, pid_t pgid)
 {
-	static sess_t session[BOOT_FORK_DEPTH + 1];
+	static sess_t session[BOOT_CHILDREN + 1];
 	proc_t *p = curproc;
 	if (op == -1) { /* kill(pid, 0) */
 		if (pid == 0 || pid == -1 || pid == p->p_pid || pid == -p->p_pgrp)
@@ -201,8 +257,8 @@ group_call(int op, pid_t pid, pid_t pgid)
 	if (op == PGRPSYS_SETPGRP || op == PGRPSYS_SETSID) {
 		if (p->p_pid == p->p_pgrp)
 			return op == PGRPSYS_SETSID ? -EPERM : p->p_sessp->s_sid;
-		session[boot_depth].s_sidp = p->p_pgidp = p->p_pidp;
-		p->p_sessp = &session[boot_depth];
+		session[boot_slot].s_sidp = p->p_pgidp = p->p_pidp;
+		p->p_sessp = &session[boot_slot];
 		return p->p_pid;
 	}
 	if (pid && pid != p->p_pid) {

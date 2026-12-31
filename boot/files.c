@@ -40,13 +40,13 @@ static struct description {
 	size_t offset;
 	int access, refs, append;
 	struct stat64_32 st;
-} pool[BOOT_NFDS * (BOOT_FORK_DEPTH + 1)], *files[BOOT_NFDS];
+} pool[BOOT_NFDS * (BOOT_CHILDREN + 1)], *files[BOOT_NFDS];
 static int fdflags[BOOT_NFDS];
 
 static struct description *
 allocate_file(void)
 {
-	for (int i = 0; i < BOOT_NFDS * (BOOT_FORK_DEPTH + 1); i++)
+	for (int i = 0; i < BOOT_NFDS * (BOOT_CHILDREN + 1); i++)
 		if (!pool[i].refs) {
 			bzero(&pool[i], sizeof (pool[i]));
 			return &pool[i];
@@ -509,15 +509,21 @@ seek(unsigned fd, int64_t delta, int whence)
 	return files[fd]->offset;
 }
 
-static struct description *parent_files[BOOT_FORK_DEPTH][BOOT_NFDS];
-static int parent_flags[BOOT_FORK_DEPTH][BOOT_NFDS];
+/* A suspended process retains its existing description references. */
+static struct description *saved_files[BOOT_CHILDREN + 1][BOOT_NFDS];
+static int saved_flags[BOOT_CHILDREN + 1][BOOT_NFDS];
 
 void
-fork_files(unsigned depth)
+save_files(unsigned slot)
+{
+	bcopy(files, saved_files[slot], sizeof (files));
+	bcopy(fdflags, saved_flags[slot], sizeof (fdflags));
+}
+
+void
+fork_files(void)
 {
 	for (int i = 0; i < BOOT_NFDS; i++) {
-		parent_files[depth][i] = files[i];
-		parent_flags[depth][i] = fdflags[i];
 		if (fdflags[i] & FD_CLOFORK) {
 			files[i] = NULL;
 			fdflags[i] = 0;
@@ -528,14 +534,18 @@ fork_files(unsigned depth)
 }
 
 void
-restore_files(unsigned depth)
+restore_files(unsigned slot)
 {
-	for (int i = 0; i < BOOT_NFDS; i++) {
+	bcopy(saved_files[slot], files, sizeof (files));
+	bcopy(saved_flags[slot], fdflags, sizeof (fdflags));
+}
+
+void
+exit_files(void)
+{
+	for (int i = 0; i < BOOT_NFDS; i++)
 		if (valid(i))
 			close_file(i);
-		files[i] = parent_files[depth][i];
-		fdflags[i] = parent_flags[depth][i];
-	}
 }
 
 void
