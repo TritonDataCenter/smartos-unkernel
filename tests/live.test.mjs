@@ -1484,6 +1484,15 @@ test('standalone shell mounts /usr for real guest text utilities', pi, async () 
     assert.ok(result.execs.some(e => e.name === '/usr/bin/grep'));
 });
 
+test('find walks the mounted archive and follows a symlink only with -L', pi, async () => {
+    const shell = guest(cpu, undefined, ['/sbin/sh', '-c',
+        'find /etc -name release && find /bin -type l && find -L /bin -type d -prune']);
+    shell.mountUsr = true;
+    const {result} = await run(shell);
+    assert.equal(result.exitCode, 0);
+    assert.equal(result.output, '/etc/release\n/bin\n/bin\n');
+});
+
 test('UDP loopback is private to a guest with independent IPv4 and IPv6 ports', pi, async () => {
     const {vm} = guest(cpu);
     const bytes = new Uint8Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);

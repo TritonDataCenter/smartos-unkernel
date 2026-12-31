@@ -365,11 +365,13 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
                 continue;
             }
             const statAt = call === 66 || call === 67;
-            if (statAt && (args[3] & ~0x1000)) {
+            // _AT_TRIGGER requests an autofs mount. Both UFS volumes are already local.
+            const noFollow = args[3] & 0x1000;
+            if (statAt && (args[3] & ~(0x1000 | 2))) {
                 vm.result32(-22);
                 continue;
             }
-            const fdCall = statAt ? (call === 66 ? (args[3] ? 88 : 18) : (args[3] ? 216 : 215)) :
+            const fdCall = statAt ? (call === 66 ? (noFollow ? 88 : 18) : (noFollow ? 216 : 215)) :
                 at ? (call === 68 ? 5 : 225) : call;
             const params = at ? args.slice(1, 5) : args.slice(0, 4);
             const invoke = () => call === 183 ?

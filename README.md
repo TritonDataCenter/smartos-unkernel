@@ -539,7 +539,9 @@ The daemonizing fork starts PID 5, which redirects descriptors using
 VM, LWP state, descriptor references and guest mappings. The bootstrap descriptor
 limit is 256. statvfs and fstatvfs support both i386 layouts. fchdir uses the saved
 physical UFS path. fstatat accepts absolute paths and AT_FDCWD, with
-optional AT_SYMLINK_NOFOLLOW. sync has no pending writes on these
+optional AT_SYMLINK_NOFOLLOW. The _AT_TRIGGER flag used by find has no
+side effects on local UFS volumes. Try `find /etc -name release`.
+sync has no pending writes on these
 volumes. getrlimit64 reports the stack, descriptor and core limits.
 corectl returns ENOTSUP. Reaching the repository executable does not
 indicate a working repository or managed services.
