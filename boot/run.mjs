@@ -6,7 +6,7 @@ const fd = process.env.PI ? openSync(process.env.PI, 'r') : undefined;
 try {
     const read = fd === undefined ? undefined :
         (offset, dst) => readSync(fd, dst, 0, dst.length, offset);
-    console.log(formatBoot(start(module, 16, read).events));
+    console.log(formatBoot((await start(module, 16, read)).events));
 } finally {
     if (fd !== undefined) closeSync(fd);
 }

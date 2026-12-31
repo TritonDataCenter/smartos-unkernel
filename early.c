@@ -1,4 +1,4 @@
-/* Services for a single boot thread, before the scheduler and kmem exist.
+/* Services for one CPU with cooperative switching only.
  * Unsupported paths trap instead of pretending a wait or allocation worked. */
 #include <sys/param.h>
 #include <sys/systm.h>
@@ -11,7 +11,6 @@
 
 kthread_t t0;
 kthread_t *panic_thread;
-kthread_t *threadp(void) { return &t0; }
 
 uint32_t atomic_inc_32_nv(volatile uint32_t *p) { return ++*p; }
 int highbit(ulong_t x) { return x ? 64 - __builtin_clzl(x) : 0; }

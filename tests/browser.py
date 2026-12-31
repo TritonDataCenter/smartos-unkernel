@@ -22,6 +22,7 @@ with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server, sync_playwright()
         expect(boot).to_contain_text("illumos main → startup")
         expect(boot).to_contain_text("kmem · 66 caches")
         expect(boot).to_contain_text("110 priority levels · 0 queued")
+        expect(boot).to_contain_text("4 context switches · 0 queued")
         expect(status).to_contain_text("Waiting for a UFS boot archive")
         restart = page.get_by_role("button", name="Restart")
         restart.click()
@@ -35,6 +36,11 @@ with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server, sync_playwright()
         expect(boot).to_contain_text("boot_ufs · /sbin/init · 63048 bytes")
         expect(boot).to_contain_text("boot_ufs · /lib/ld.so.1 · 299500 bytes")
         expect(status).to_contain_text("System call 209 (resolvepath)", timeout=15000)
+        switches = [line for line in boot.inner_text().splitlines()
+                    if line.startswith(("swtch", "boot_ufs"))]
+        assert switches == ["swtch · kthread 0 → 1", "swtch · kthread 1 → 0",
+                            "swtch · kthread 0 → 1", "boot_ufs · /sbin/init · 63048 bytes",
+                            "boot_ufs · /lib/ld.so.1 · 299500 bytes", "swtch · kthread 1 → 0"]
         expect(status).to_contain_text("illumos systeminfo(5) returned 6")
         expect(status).to_contain_text("Requested path · /lib/ld.so.1")
         expect(restart).to_be_enabled()

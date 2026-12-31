@@ -3,6 +3,7 @@ REV = 9734344e4bd04ca715993e2d0a0f693e220c8297
 LIB = $(KW)/zig-out/lib/libkwemu.a
 CLANG ?= clang
 LDWASM ?= wasm-ld
+JSPI_FLAGS ?= --experimental-wasm-jspi
 CFLAGS = --target=wasm64-unknown-unknown -std=c11 -ffreestanding -mbulk-memory -O2 -Wall -Wextra -Werror -I$(KW)/include
 .PHONY: all deps test audit
 all: build/cpu.wasm build/kernel.wasm build/boot.wasm
@@ -19,7 +20,7 @@ build/cpu.wasm: cpu.c $(LIB) $(KW)/include/kw_emu.h Makefile
 	$(LDWASM) -mwasm64 --no-entry --export-memory -z stack-size=1048576 build/cpu.o $(LIB) -o $@
 
 test: all
-	node --test tests/*.test.mjs
+	node $(JSPI_FLAGS) --test tests/*.test.mjs
 
 audit: $(HEADERS)
 	test "$$(git -C "$(KW)" rev-parse HEAD)" = "$(REV)"
@@ -31,7 +32,7 @@ audit: $(HEADERS)
 .PHONY: site serve probe
 site: all
 	mkdir -p build/site/boot
-	cp boot/start.mjs boot/worker.mjs build/site/boot/
+	cp boot/start.mjs boot/stacks.mjs boot/worker.mjs build/site/boot/
 	cp index.html exec.mjs archive.mjs build/cpu.wasm build/kernel.wasm build/boot.wasm build/site/
 
 serve: site

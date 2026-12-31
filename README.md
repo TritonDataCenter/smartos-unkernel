@@ -2,7 +2,10 @@
 
 This branch starts an x86 SmartOS port beside the FreeBSD reference.
 Run the commands below from `smartos/`. Use Zig 0.16.0, LLVM 22 with
-wasm-ld, make and Node 24 with WebAssembly memory64 enabled. Set UTS
+wasm-ld, make and Node 24 with WebAssembly memory64 and JSPI enabled.
+The boot and test targets pass `--experimental-wasm-jspi` to Node 24.
+Set `JSPI_FLAGS=` for a runtime with JSPI enabled by default. The browser
+demo also requires JSPI and memory64 (tested in Chromium 145). Set UTS
 to the path of illumos-joyent's usr/src/uts directory if it is not at
 ../../illumos-joyent/usr/src/uts. Tested with e59aad51d0.
 
@@ -34,9 +37,9 @@ memory, no large pages, no kstats and no /etc/system overrides.
 The checkpoint at the call to streams_msg_init counts live caches, then
 calls disp_cpu_init under cpu_lock. The test uses the system priority range
 plus interrupt levels and checks every queue and bitmap entry. At the
-tested revision there are 66 caches and 110 priorities. This is an
-isolated dispatcher test inside startup. STREAMS, the rest of kmem_init,
-scheduling classes and context switching have not run.
+tested revision there are 66 caches before thread_init and 110 priorities.
+STREAMS and the rest of kmem_init have not run. The cooperative dispatch
+test runs at this checkpoint inside startup.
 Each instance has a fresh heap (16 MiB by default). Discard the instance
 after the host receives the intentional stop. A trap is a test failure.
 
@@ -44,13 +47,40 @@ The build in boot.mk uses link-time optimization. The declaration of
 startup as noreturn drops the unreachable remainder of main, and inlining
 the two lgroup stages drops the unused NUMA and later boot paths.
 There are no unresolved kernel imports in this module. The only host
-callbacks are reporting, halt and a synchronous read-only block device. The full object link described
-below covers a much larger set of code. It is still incomplete.
+callbacks are reporting, halt, a synchronous read-only block device and
+stack suspension. The partial object link below is still incomplete.
+
+### Two kernel threads
+
+`boot/threads.c` runs the common thread_init cache setup and stops that
+initialization at label_init. It supplies an early project 0 object and a
+256 KiB resident stack for a new kernel thread in process 0. The real
+illumos thread_create queues the worker via the SYS class. Both threads
+use the same priority. Each cooperative yield requeues the caller at the
+tail and calls swtch. The common dispatcher chooses the next thread.
+
+`boot/switch.c` implements resume on CPU 0. `boot/context.S` saves
+__stack_pointer in the outgoing PCB and restores the incoming C stack.
+`boot/stacks.mjs` uses JSPI to suspend and resume the corresponding wasm
+call frames. Thread numbers in the trace are kernel debugger IDs (t_did).
+The boot thread has ID 0 and owns LWP 1. The worker has ID 1 and no LWP.
+
+The expected sequence is `0 → 1 → 0 → 1 → 0`. Each thread checks a local
+marker across suspension. The worker checks boot mutex ownership, yields,
+then reads the optional archive on its own stack. On return, thread_stop
+leaves it stopped and swtch resumes the boot thread. The last line reads
+the CPU switch counter and queue depth. A worker error rejects the run.
+
+Only this pair runs. There is no preemption, interrupt delivery, blocking
+on contended locks, idle loop or reaper. The thread, turnstile and stack
+live until the instance is discarded. Early scheduler support in
+`boot/sched_support.c` assumes one CPU, zero ticks and no microstate
+accounting, processor groups or tracing. This test bypasses the rest of
+thread_init, including credentials, zones and resource controls.
 
 ### Early UFS reads
 
-With PI set, the dispatcher check is followed by a call to the real
-bufs_ops in illumos usr/src/common/fs/ufsops.c. The adapter in boot/ufs.c
+With PI set, the resumed worker calls the real bufs_ops in illumos usr/src/common/fs/ufsops.c. The adapter in boot/ufs.c
 provides diskread, kernel heap storage for boot metadata and temporary
 vmem buffers for the files. It checks two uncompressed i386 ELFs, copies
 them to the host and unmounts boot_ufs. Use a trusted local PI only.
@@ -152,11 +182,11 @@ The guest cannot unmap pages yet. This is a narrow adapter for the loader,
 not the full smmap32, as_map and segvn path. The next filesystem request
 needs kernel pathname lookup and VFS support.
 
-early.c assumes one non-preemptible boot thread. Mutexes check ownership.
+early.c assumes one CPU with cooperative switching. Mutexes check ownership.
 There are no clock ticks, waiters, background reclamation or kstats.
 Only the separate linker test uses probe_support.c in place of kmem.
-Unsupported waits and cache allocations trap. Replace this support before
-adding other threads. Tests cover arena exhaustion, reuse, coalescing and
+Unsupported waits and probe cache allocations trap. Replace this support
+before enabling preemption. Tests cover arena exhaustion, reuse, coalescing and
 access across a page boundary.
 
 ## Partial kernel build

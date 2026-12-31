@@ -30,6 +30,7 @@ struct as kas;
 kmutex_t ualock;
 
 cpu_t *curcpup(void) { return cpu[0]; }
+kthread_t *threadp(void) { return CPU->cpu_thread; }
 
 __attribute__((export_name("boot")))
 void
@@ -60,6 +61,8 @@ boot(unsigned mib, unsigned archive)
 	t0.t_plockp = &p0lock.pl_lock;
 	t0.t_lwp = &lwp0;
 	THREAD_ONPROC(&t0, cp);
+	LOCK_INIT_HELD(&t0.t_lock);
+	cp->cpu_lwp = &lwp0;
 	lwp0.lwp_thread = &t0;
 	lwp0.lwp_procp = &p0;
 	t0.t_tid = p0.p_lwpcnt = p0.p_lwprcnt = p0.p_lwpid = 1;

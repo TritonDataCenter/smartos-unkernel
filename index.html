@@ -24,8 +24,9 @@ pre[data-failed] { border-color:#ffb399 }
 <main>
 <header><small>SMARTOS / WASM64</small><button type="button">Restart</button></header>
 <h1>Early kernel startup</h1>
-<p>illumos runs on one virtual CPU with a 16 MiB heap. Startup stops before
-STREAMS initialization. No threads have switched and no shell is running.</p>
+<p>Two illumos kernel threads take turns on CPU 0 with a 16 MiB heap.
+The second thread reads the archive when selected. Startup stops before
+STREAMS initialization and the shell.</p>
 <pre id="boot" role="status" aria-label="Kernel startup"></pre>
 <h2>Read a SmartOS boot archive</h2>
 <p>Choose a trusted, unpacked <code>boot_archive</code> to restart with the illumos UFS boot reader.

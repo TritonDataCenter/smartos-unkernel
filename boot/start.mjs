@@ -1,14 +1,18 @@
+import {stacks} from './stacks.mjs';
+
 const paths = {6: '/sbin/init', 7: '/lib/ld.so.1'};
 
 // A completed early boot deliberately exits inside startup. Propagate traps
 // and unexpected returns separately so they cannot look like success.
-export function start(module, mib = 16, read) {
+export async function start(module, mib = 16, read) {
     if (!Number.isInteger(mib) || mib < 4 || mib > 128)
         throw new RangeError('Choose 4 to 128 MiB of heap');
+    const threads = stacks();
     const halt = Symbol('early boot halt');
     const events = [];
     const files = new Map();
     const {exports: kernel} = new WebAssembly.Instance(module, {host: {
+        park: threads.park,
         read(offset, ptr, size) {
             const dst = new Uint8Array(kernel.memory.buffer, Number(ptr), size);
             if (!read || read(offset >>> 0, dst) !== size)
@@ -23,7 +27,7 @@ export function start(module, mib = 16, read) {
         stop() { throw halt; }
     }});
     try {
-        kernel.boot(mib, Number(Boolean(read)));
+        await threads.run(kernel, mib, Number(Boolean(read)));
     } catch (error) {
         if (error !== halt) throw error;
         return {events, files};
@@ -34,13 +38,15 @@ export function start(module, mib = 16, read) {
 export function formatBoot(events) {
     return events.map(([stage, a, b]) => {
         switch (stage) {
-            case 1: return 'illumos main → startup · CPU ' + a + ' · thread ' + b;
+            case 1: return 'illumos main → startup · CPU ' + a + ' · LWP ' + b;
             case 2: return 'Locality group ' + a + ' · ' + b + ' CPU online';
             case 3: return 'vmem · ' + a + ' pages · ' + b + ' bytes free';
             case 4: return 'kmem · ' + a + ' caches · ' + b + ' heap bytes in use';
             case 5: return 'CPU 0 dispatcher · ' + a + ' priority levels · ' + b + ' queued';
             case 6:
             case 7: return 'boot_ufs · ' + paths[stage] + ' · ' + b + ' bytes';
+            case 8: return 'swtch · kthread ' + a + ' → ' + b;
+            case 9: return 'CPU 0 · ' + a + ' context switches · ' + b + ' queued';
             default: throw Error('Unknown boot stage ' + stage);
         }
     }).join('\n');

@@ -20,7 +20,7 @@ stop_before_streams(void)
 	report(4, caches, vmem_size(heap_arena, VMEM_ALLOC));
 
 	/* Exercise the per-CPU dispatcher initialization against the actual
-	 * slab allocator. Scheduling classes do not run at this checkpoint. */
+	 * slab allocator. Check the empty queue before creating any threads. */
 	mutex_enter(&cpu_lock);
 	v.v_nglobpris = MAXCLSYSPRI + 1 + LOCK_LEVEL;
 	disp_cpu_init(CPU);
@@ -37,7 +37,6 @@ stop_before_streams(void)
 			__builtin_trap();
 	}
 	report(5, dp->disp_npri, dp->disp_nrunnable);
-	if (use_archive)
-		read_archive();
-	host_stop();
+	thread_init();
+	__builtin_trap();
 }

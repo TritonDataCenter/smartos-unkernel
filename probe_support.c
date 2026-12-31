@@ -3,6 +3,9 @@
 #include <sys/systm.h>
 #include <sys/kmem.h>
 #include <sys/cmn_err.h>
+#include <sys/thread.h>
+
+kthread_t *threadp(void) { return &t0; }
 
 void kmem_reap(void) {}
 void kmem_reap_idspace(void) {}

@@ -16,7 +16,7 @@ self.onmessage = async ({data: file}) => {
     let target = 'boot';
     try {
         const module = await compile('boot');
-        const {events, files} = start(module, 16, file && disk(file));
+        const {events, files} = await start(module, 16, file && disk(file));
         postMessage({target, text: formatBoot(events), done: !file});
         if (!file) return;
         target = 'trace';

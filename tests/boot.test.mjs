@@ -6,17 +6,17 @@ import {openArchive} from '../archive.mjs';
 
 const module = new WebAssembly.Module(readFileSync('build/boot.wasm'));
 
-test('early startup imports only block reads, reporting and halt', () => {
+test('early startup imports only block reads, stack switching, reporting and halt', () => {
     const imports = WebAssembly.Module.imports(module).map(x => x.module + '.' + x.name);
-    assert.deepEqual(imports.sort(), ['host.read', 'host.report', 'host.stop']);
+    assert.deepEqual(imports.sort(), ['host.park', 'host.read', 'host.report', 'host.stop']);
 });
 
-test('fresh instances run main and initialize independent kernel heaps', () => {
+test('fresh instances run main and initialize independent kernel heaps', async () => {
     for (const mib of [4, 16, 32, 4]) {
-        const {events, files} = start(module, mib);
+        const {events, files} = await start(module, mib);
         assert.equal(files.size, 0);
         assert.deepEqual(events.slice(0, 3), [[1, 0, 1], [2, 0, 1], [3, mib * 256, mib * 1048576]]);
-        assert.equal(events.length, 5);
+        assert.equal(events.length, 10);
         assert.equal(events[3][0], 4);
         assert.equal(events[3][1], 66);
         assert.ok(events[3][2] > 0 && events[3][2] < mib * 1048576);
@@ -25,18 +25,49 @@ test('fresh instances run main and initialize independent kernel heaps', () => {
     }
 });
 
-test('a bad heap request cannot report a successful halt', () => {
-    for (const size of [0, 3, 129, 4.5]) assert.throws(() => start(module, size), RangeError);
+test('each instance resumes the same two kthreads, then drains the queue', async () => {
+    const runs = await Promise.all([start(module, 4), start(module, 16)]);
+    for (const {events} of runs) {
+        assert.deepEqual(events.slice(5), [
+            [8, 0, 1], [8, 1, 0], [8, 0, 1], [8, 1, 0], [9, 4, 0]
+        ]);
+        assert.match(formatBoot(events), /4 context switches · 0 queued/);
+    }
+});
+
+test('worker exceptions reach the suspended boot thread', async () => {
+    const failure = new Error('disk offline');
+    await assert.rejects(start(module, 16, () => { throw failure; }), e => e === failure);
+    assert.deepEqual((await start(module)).events.at(-1), [9, 4, 0]);
+});
+
+test('returning immediately on the outgoing stack fails the resume checks', () => {
+    const calls = [];
     const {exports: kernel} = new WebAssembly.Instance(module, {host: {
-        read() { assert.fail('unexpected disk read'); }, report() {}, stop() { assert.fail('unexpected halt'); }
+        park(...args) { calls.push(args); },
+        read() { assert.fail('unexpected disk read'); },
+        report() {},
+        stop() { assert.fail('unexpected halt'); }
+    }});
+    assert.throws(() => kernel.boot(16, 0), WebAssembly.RuntimeError);
+    assert.deepEqual(calls, [[0, 1, 0]]);
+});
+
+test('a bad heap request cannot report a successful halt', async () => {
+    for (const size of [0, 3, 129, 4.5]) await assert.rejects(start(module, size), RangeError);
+    const {exports: kernel} = new WebAssembly.Instance(module, {host: {
+        park() { assert.fail('unexpected context switch'); },
+        read() { assert.fail('unexpected disk read'); },
+        report() {},
+        stop() { assert.fail('unexpected halt'); }
     }});
     assert.throws(() => kernel.boot(0), WebAssembly.RuntimeError);
     assert.throws(() => kernel.boot(16), WebAssembly.RuntimeError);
 });
 
-test('the boot reader aborts on a short block or a non-UFS image', () => {
-    assert.throws(() => start(module, 16, () => 0), /Short read/);
-    assert.throws(() => start(module, 16, (_, dst) => dst.fill(0).length),
+test('the boot reader aborts on a short block or a non-UFS image', async () => {
+    await assert.rejects(start(module, 16, () => 0), /Short read/);
+    await assert.rejects(start(module, 16, (_, dst) => dst.fill(0).length),
         WebAssembly.RuntimeError);
 });
 
@@ -46,11 +77,14 @@ test('boot_ufs reads both PI executables byte for byte', {skip: !process.env.PI}
     const fd = openSync(process.env.PI, 'r');
     let total = 0;
     try {
-        const {events, files} = start(module, 16, (offset, dst) => {
+        const {events, files} = await start(module, 16, (offset, dst) => {
             total += dst.length;
             return readSync(fd, dst, 0, dst.length, offset);
         });
-        assert.deepEqual(events.slice(5).map(e => e[0]), [6, 7]);
+        assert.deepEqual(events.slice(5).map(e => e[0]), [8, 8, 8, 6, 7, 8, 9]);
+        assert.deepEqual(events[7], [8, 0, 1]);
+        assert.deepEqual(events[10], [8, 1, 0]);
+        assert.deepEqual(events.at(-1), [9, 4, 0]);
         assert.deepEqual([...files.keys()], ['/sbin/init', '/lib/ld.so.1']);
         for (const [path, bytes] of files)
             assert.deepEqual(bytes, await reference(path));
