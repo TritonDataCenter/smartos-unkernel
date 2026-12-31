@@ -3,12 +3,12 @@
 BOOT_FLAGS = $(CORE_FLAGS) -DSMARTOS_BOOT -I$(UTS)/../common
 BOOT_LOCAL = boot/entry.c boot/platform.c boot/heap.c boot/cache.c \
     boot/threads.c boot/switch.c boot/sched_support.c boot/clock.c boot/ufs.c \
-    boot/support.c boot/process.c boot/config.c boot/context32.c boot/files.c boot/ramfile.c boot/object.c boot/paths.c kernel.c arena.c early.c
+    boot/support.c boot/signals.c boot/process.c boot/config.c boot/context32.c boot/files.c boot/ramfile.c boot/object.c boot/paths.c kernel.c arena.c early.c
 BOOT_SRC = $(BOOT_LOCAL) \
-    $(addprefix $(UTS)/common/os/,cpu.c lgrp_topo.c vmem.c strext.c bitmap.c project.c) \
+    $(addprefix $(UTS)/common/os/,cpu.c lgrp_topo.c vmem.c strext.c bitmap.c project.c sig.c schedctl.c) \
     $(UTS)/common/os/condvar.c $(UTS)/common/os/sleepq.c \
     $(UTS)/common/syscall/lgrpsys.c $(UTS)/common/syscall/resolvepath.c \
-    $(addprefix $(UTS)/common/syscall/,getpid.c uid.c gid.c umask.c time.c) \
+    $(addprefix $(UTS)/common/syscall/,getpid.c uid.c gid.c sigpending.c sigprocmask.c umask.c time.c) \
     $(UTS)/common/fs/pathname.c \
     $(UTS)/common/disp/disp.c $(UTS)/common/disp/disp_lock.c $(UTS)/common/disp/sysclass.c \
     $(UTS)/../common/avl/avl.c \
@@ -20,6 +20,9 @@ build/boot/$(notdir $(1:.c=.o)): $(1) $(HEADERS) Makefile core.mk boot.mk
 	$$(CLANG) $$(BOOT_FLAGS) -flto -MMD -c $$< -o $$@
 endef
 $(foreach source,$(BOOT_SRC),$(eval $(call boot_object,$(source))))
+
+# Zero the reserved words of struct sigaction32 on copyout.
+build/boot/signals.o: BOOT_FLAGS += -ftrivial-auto-var-init=zero
 
 build/boot/context.o: boot/context.S boot.mk
 	mkdir -p $(@D)

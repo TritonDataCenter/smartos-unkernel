@@ -14,6 +14,12 @@ export function processCall(vm, sys, args, top, size) {
             if (a !== 41) return false;
             vm.result32(vm.fpstart(b, c, args[3]));
             break;
+        case 95: case 98: case 99:
+            vm.result32(sys.signalCall(call, a, b, c));
+            break;
+        case 165:
+            vm.pair32(sys.lwpMask(...args));
+            break;
         case 100:
             if (![0, 2, 3].includes(a)) return false;
             vm.result32(sys.context32(a, b, top - size, top));
@@ -28,6 +34,10 @@ export function processCall(vm, sys, args, top, size) {
         case 166:
             if (a !== 0) return false;
             vm.result32(vm.private32(b, c));
+            break;
+        case 206:
+            // No shared schedctl mapping yet. libc falls back to lwp_sigmask.
+            vm.result32(-48);
             break;
         case 172:
             vm.result32(sys.broadcast(a));

@@ -1,4 +1,4 @@
-/* The single initial LWP has an empty signal mask and a fixed user stack. */
+/* The single initial LWP has a fixed user stack. */
 #include <sys/param.h>
 #include <sys/systm.h>
 #include <sys/errno.h>
@@ -32,6 +32,7 @@ context32(int cmd, uint32_t addr, uint32_t bottom, uint32_t top)
 		ucontext32_t uc;
 		bzero(&uc, sizeof (uc));
 		uc.uc_flags = UC_SIGMASK | UC_STACK | UC_CPU;
+		sigktou(&curthread->t_hold, &uc.uc_sigmask);
 		uc.uc_stack.ss_sp = bottom;
 		uc.uc_stack.ss_size = top - bottom;
 		for (int i = 0; i < _NGREG32; i++)

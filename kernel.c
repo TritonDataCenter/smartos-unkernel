@@ -50,6 +50,7 @@ query(int cmd, uint32_t dest, int32_t count)
 }
 
 #ifdef SMARTOS_BOOT
+int syscall_errno(void) { return error_code; }
 extern int resolvepath(char *, char *, size_t);
 
 __attribute__((export_name("resolve")))

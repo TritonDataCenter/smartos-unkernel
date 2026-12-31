@@ -259,6 +259,16 @@ The interpreter's PT_SUNWDTRACE supplies the initial %gs base. The CPU
 adapter installs a kwemu TLS descriptor and exposes the illumos selector.
 libc can allocate aligned private pages with MAP_ALIGN, read the fixed
 64 KiB stack limit, query its initial context and register a stack pointer.
-This covers general registers, stack and an empty initial signal mask.
+This covers general registers, stack and the current signal mask.
 Restoring contexts, saving floating-point state and creating LWPs remain
 outside this early worker.
+
+### Signal setup
+
+The startup process uses illumos sigaction32, setsigact, sigpending,
+sigprocmask and lwp_sigmask. Masks are reflected in GETCONTEXT. libc
+uses its syscall fallback because the shared schedctl page is unavailable.
+There are no children of PID 1 to reap or repost SIGCLD for at this stage.
+Installing dispositions does not deliver asynchronous signals.
+The reference init reads /etc/default/init and requests the process
+contract template. Process contracts and starting SMF are still pending.

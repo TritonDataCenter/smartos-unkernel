@@ -107,6 +107,7 @@ test('stock init enters main, queries its zone and opens the state file', pi, as
         if (call === 13) times.push(args[3]);
         if (call === 227) calls.push(args.slice(0, 3));
     }));
+    assert.ok(result.opens.some(o => o.path === '/system/contract/process/template'));
     assert.equal(times[0], 0x80596ff); // main after time@plt
     assert.ok(calls.some(([op, id, attr]) => op === 2 && id === 0 && attr === 7));
     assert.ok(result.opens.some(o => o.path === '/etc/svc/volatile/init.state' && o.result >= 3));
@@ -188,4 +189,28 @@ test('brk grows from the ELF tail, without replacing its final page', pi, async 
         assert.equal(sys.brk32(4512, 0x40000001), -12);
     };
     await run(runtime);
+});
+
+test('illumos signal actions and masks round-trip through i386 guest buffers', pi, async () => {
+    const {vm} = guest(cpu);
+    const data = new DataView(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
+    await run({vm, enter(sys) {
+        assert.equal(sys.config(24), 74);
+        assert.equal(sys.signalCall(99, 2, 4096, 0), 0);
+        assert.equal(data.getUint32(0, true), 0xffffffff);
+        assert.equal(sys.signalCall(95, 3, 4096, 0), 0);
+        assert.equal(sys.signalCall(95, 0, 0, 4096), 0);
+        const mask = (0xffffffff & ~(1 << 8) & ~(1 << 22)) >>> 0;
+        assert.equal(data.getUint32(0, true), mask);
+        assert.equal(sys.context32(0, 4608, 0xdfff0000, 0xe0000000), 0);
+        assert.equal(data.getUint32(520, true), mask);
+        assert.equal(sys.lwpMask(3, 0, 0, 0, 0) & 0xffffffffn, BigInt(mask));
+        data.setUint32(68, 0x1234, true);
+        assert.equal(sys.signalCall(98, 9, 4160, 0), -22);
+        assert.equal(sys.signalCall(98, 2, 8192, 0), -14);
+        assert.equal(sys.signalCall(98, 2, 4160, 0), 0);
+        assert.equal(sys.signalCall(98, 2, 0, 4224), 0);
+        assert.equal(data.getUint32(132, true), 0x1234);
+        assert.equal(data.getUint32(152, true), 0);
+    }});
 });

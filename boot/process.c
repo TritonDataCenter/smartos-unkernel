@@ -47,6 +47,8 @@ run_process(void)
 	initial.lwp_procp = p;
 
 	kthread_t *forward = t->t_forw, *back = t->t_back;
+	k_sigset_t hold = t->t_hold;
+	sigemptyset(&t->t_hold);
 	id_t tid = t->t_tid;
 	cred_t *cred = t->t_cred;
 	t->t_procp = p;
@@ -61,6 +63,7 @@ run_process(void)
 	CPU->cpu_lwp = t->t_lwp = NULL;
 	t->t_forw = forward;
 	t->t_back = back;
+	t->t_hold = hold;
 	t->t_tid = tid;
 	t->t_cred = cred;
 	t->t_plockp = &p0.p_lock;
