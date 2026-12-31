@@ -444,7 +444,9 @@ Writes go directly to memory. fdsync does not provide persistence.
 The browser caches up to 512 immutable archive chunks of 64 KiB for
 random I/O. The trace distinguishes unhandled calls from the execution
 limits of 2,097,152 dispatches and ten billion instructions between inputs.
-The browser reports progress every 4096 completed door calls and stops
+The Console retains startup steps while Trace displays the latest
+progress update until the full trace is available. The browser reports
+progress every 4096 completed door calls and stops
 the boot worker after 60 seconds without progress. Start shell can
 interrupt a long service graph traversal and launches a fresh worker.
 
