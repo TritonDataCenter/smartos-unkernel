@@ -453,6 +453,11 @@ memory, variables and descriptors. Try the following lines separately.
     ./uname -s
     exit
 
+Guest libsocket can connect a pair of AF_UNIX stream descriptors for
+child process I/O. These share the bounded full-duplex pipe queues.
+Read, write, unflagged send and recv work on connected pairs. Named
+sockets, ancillary data and external connections are unavailable.
+
 Each kernel instance owns its lo0 interface and up to 32 IPv4 or IPv6
 UDP sockets. The read-only interface ioctls serve ifconfig and ipadm.
 Only 127.0.0.1 and ::1 are reachable. Each socket holds one datagram up

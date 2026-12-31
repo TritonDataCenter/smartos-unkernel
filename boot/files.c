@@ -232,20 +232,59 @@ new_special_fd(void)
 	return fd;
 }
 
+/* libsocket passes two already-open AF_UNIX sockets to so_socketpair. */
+static int
+local_stream(struct description *f)
+{
+	return S_ISSOCK(f->st.st_mode) && !f->udp;
+}
+
+static int
+connect_pair(uint32_t addr)
+{
+	int pair[2];
+	if (copyin((void *)(uintptr_t)addr, pair, sizeof (pair)))
+		return -EFAULT;
+	if (!valid(pair[0]) || !valid(pair[1]))
+		return -EBADF;
+	struct description *a = files[pair[0]], *b = files[pair[1]];
+	if (!local_stream(a) || !local_stream(b))
+		return -ENOTSOCK;
+	if (a == b)
+		return -EINVAL;
+	if (a->pipe || b->pipe)
+		return -EISCONN;
+	a->pipe = pipe_pair();
+	if (!a->pipe)
+		return -ENOBUFS;
+	b->pipe = pipe_peer(a->pipe);
+	return 0;
+}
+
 __attribute__((export_name("socketCall")))
 int
 socket_call(int op, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t e, uint32_t g)
 {
 	if (op == SYS_so_socketpair)
-		return -ENOTSUP;
+		return connect_pair(a);
 	if (op != SYS_so_socket) {
 		if (!valid(a))
 			return -EBADF;
+		if (local_stream(files[a])) {
+			if (!files[a]->pipe)
+				return -ENOTCONN;
+			if ((op != SYS_send && op != SYS_recv) || d)
+				return -ENOTSUP;
+			return pipe_io(files[a]->pipe, op == SYS_send, b, c);
+		}
 		return files[a]->udp ? udp_call(files[a]->udp, op, b, c, d, e, g) : -ENOTSOCK;
 	}
-	if (a != AF_INET && a != AF_INET6)
+	if (a != AF_INET && a != AF_INET6 && a != AF_UNIX)
 		return -EAFNOSUPPORT;
-	if ((b & SOCK_TYPE_MASK) != SOCK_DGRAM || (c && c != 17) || d)
+	if (a == AF_UNIX) {
+		if ((b & SOCK_TYPE_MASK) != SOCK_STREAM || c || d)
+			return -EPROTONOSUPPORT;
+	} else if ((b & SOCK_TYPE_MASK) != SOCK_DGRAM || (c && c != 17) || d)
 		return -EPROTONOSUPPORT;
 	if (b & ~(SOCK_TYPE_MASK | SOCK_NONBLOCK | SOCK_NDELAY | SOCK_CLOEXEC | SOCK_CLOFORK))
 		return -EINVAL;
@@ -253,8 +292,7 @@ socket_call(int op, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t e, 
 	if (fd < 0)
 		return fd;
 	struct description *f = files[fd];
-	f->udp = udp_open(a);
-	if (!f->udp) {
+	if (a != AF_UNIX && !(f->udp = udp_open(a))) {
 		close_file(fd);
 		return -ENOBUFS;
 	}
@@ -664,6 +702,8 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t hig
 			return counter_call(&files[a]->event, call, b, c);
 		if (files[a]->pipe)
 			return pipe_io(files[a]->pipe, call == SYS_write, b, c);
+		if (local_stream(files[a]))
+			return -ENOTCONN;
 		if (files[a]->endpoint || files[a]->door)
 			return -EINVAL;
 		if (S_ISCHR(files[a]->st.st_mode) && files[a]->st.st_rdev == BOOT_RANDOM)

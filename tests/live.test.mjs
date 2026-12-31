@@ -1681,6 +1681,31 @@ test('find walks the mounted archive and follows a symlink only with -L', pi, as
     assert.equal(result.output, '/etc/release\n/bin\n/bin\n');
 });
 
+test('libsocket pairs two existing local streams with independent directions', pi, async () => {
+    const {vm} = guest(cpu);
+    const buf = new Uint32Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 1024);
+    await run({vm, enter({socketCall: sock, fileCall: file}) {
+        const a = sock(230, 1, 2, 0), b = sock(230, 1, 2, 0);
+        assert.ok(a >= 3 && b > a);
+        assert.equal(file(3, a, 4104, 4), -134);
+        assert.equal(sock(231, 8192), -14);
+        buf.set([a, a]);
+        assert.equal(sock(231, 4096), -22);
+        buf.set([a, b, 42, 73]);
+        assert.equal(sock(231, 4096), 0);
+        assert.equal(sock(231, 4096), -133);
+        assert.equal(sock(240, a, 4104, 4), 4);
+        assert.equal(file(4, b, 4108, 4), 4);
+        assert.equal(file(3, b, 4112, 4), 4);
+        assert.equal(sock(237, a, 4116, 4), 4);
+        assert.deepEqual([...buf.slice(4, 6)], [42, 73]);
+        assert.equal(file(6, a), 0);
+        assert.equal(file(3, b, 4104, 4), 0);
+        assert.equal(file(4, b, 4104, 4), -32);
+        assert.equal(file(6, b), 0);
+    }});
+});
+
 test('UDP loopback is private to a guest with independent IPv4 and IPv6 ports', pi, async () => {
     const {vm} = guest(cpu);
     const bytes = new Uint8Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
