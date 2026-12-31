@@ -4,7 +4,7 @@ export function processCall(vm, sys, args, top, size) {
     const [a, b, c] = args;
     const call = Number(vm.ax());
     switch (call) {
-        case 13: case 60: case 82: case 227: case 229:
+        case 13: case 39: case 60: case 82: case 227: case 229:
             vm.result32(sys.processInfo(call, ...args));
             break;
         case 20: case 24: case 47: case 164:

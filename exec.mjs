@@ -60,7 +60,7 @@ function stack(vm, app, linker, argv) {
     const last = page(vm, TOP - PAGE, 6);
     const platform = TOP - 32, random = TOP - 16;
     let cursor = platform;
-    const args = argv.map(arg => {
+    const strings = array => array.map(arg => {
         if (typeof arg !== 'string' || arg.includes('\0')) throw Error('Invalid guest argument');
         const bytes = new TextEncoder().encode(arg + '\0');
         cursor -= bytes.length;
@@ -68,11 +68,14 @@ function stack(vm, app, linker, argv) {
         last.set(bytes, cursor % PAGE);
         return cursor;
     });
+    const args = strings(argv);
+    const env = argv[0] === '/sbin/init' ? [] :
+        strings(['PATH=/sbin:/usr/bin', 'HOME=/', 'LOGNAME=root', 'TERM=dumb', 'PS1=smartos# ']);
     const path = args[0];
     last.set(new TextEncoder().encode('i86pc\0'), platform % PAGE);
     crypto.getRandomValues(last.subarray(PAGE - 16));
     const words = [
-        args.length, ...args, 0, 0, // argc, argv, empty environment
+        args.length, ...args, 0, ...env, 0, // argc, argv, environment
         3, app.phdr, 4, 32, 5, app.count, 6, PAGE, 7, BASE, 8, 0, 9, app.entry,
         25, random, 2000, 0, 2001, 0, 2002, 0, 2003, 0, 2008, platform,
         2009, 0, 2014, path, 2016, linker.data, 2017, 0, 0, 0
@@ -110,15 +113,21 @@ function segment(vm, addr, length, bytes, prot) {
         page(vm, addr + off, flags).set(bytes.subarray(off, off + PAGE));
 }
 
-export function guest(cpu, trace, argv = ['/sbin/init']) {
+export function guest(cpu, trace, argv = ['/sbin/init'], readLine) {
     if (!argv.length) throw Error('Missing guest executable');
     const program = argv[0];
     const vm = new WebAssembly.Instance(cpu).exports;
-    return {vm, program, segment: segment.bind(null, vm), enter: (sys, files) =>
-        execute(vm, sys, files.get(program), files.get('/lib/ld.so.1'), trace, argv)};
+    return {vm, program, segment: segment.bind(null, vm), enter: (sys, files, events) =>
+        execute(vm, sys, files.get(program), files.get('/lib/ld.so.1'), trace, argv,
+            readLine && (output => readLine(output, events)))};
 }
 
-function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/init']) {
+function consoleText(sys) {
+    return sys?.consoleSize ? new TextDecoder().decode(new Uint8Array(
+        sys.memory.buffer, Number(sys.consoleBytes()), sys.consoleSize())) : '';
+}
+
+async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/init'], readLine) {
     const app = load(vm, executable, 0);
     if (!app.phdr || !['/lib/ld.so.1', '/usr/lib/ld.so.1'].includes(app.interp))
         throw Error('Unsupported i386 interpreter or missing PT_PHDR');
@@ -130,11 +139,11 @@ function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/init'])
     if (sys && !sys.initArenas()) throw Error('vmem_init failed');
     const queries = [], mappings = [], paths = [], objects = [];
     const fds = new Map(), opens = [];
-    let event, args, exitCode, clocks = 0;
+    let event, args, exitCode, clocks = 0, origin = 0n;
     for (let step = 0; step <= 4096; step++) {
         event = vm.run(1_000_000);
         args = event === 256 ? Array.from({length: 6}, (_, i) => Number(vm.arg32(i))) : [];
-        if (step === 4096 || vm.count() >= 20_000_000n) break;
+        if (step === 4096 || vm.count() - origin >= 20_000_000n) break;
         if (event === 0) continue;
         trace?.(event, Number(vm.ax()), args, vm);
         if (event === 256 && vm.ax() === 1n) {
@@ -178,8 +187,22 @@ function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/init'])
             const pos = sys.seek(args[0], offset, args[wide ? 3 : 2]);
             if (wide && pos >= 0) vm.pair32(BigInt(pos));
             else vm.result32(pos);
-        } else if (sys?.fileCall && event === 256 && [3, 4, 5, 6, 10, 18, 28, 54, 62, 90, 134, 215, 217, 225].includes(Number(vm.ax()))) {
-            const result = sys.fileCall(Number(vm.ax()), ...args.slice(0, 3));
+        } else if (sys?.fileCall && event === 256 && [3, 4, 5, 6, 10, 18, 28, 33, 54, 62, 90, 134, 183, 215, 217, 225, 237].includes(Number(vm.ax()))) {
+            const call = Number(vm.ax());
+            if (call === 183 && (args[1] !== 1 || args[2] || args[3])) break;
+            const invoke = () => call === 183 ? sys.pollInput(args[0]) : sys.fileCall(call, ...args.slice(0, 3));
+            let result = invoke();
+            if ((call === 183 || call === 3) && result === -11) {
+                if (!readLine) break;
+                const line = await readLine(consoleText(sys));
+                const bytes = new TextEncoder().encode(line == null ? '' : line + '\n');
+                if (bytes.length > 4096) throw Error('Console line too long');
+                new Uint8Array(sys.memory.buffer, Number(sys.lineBuffer()), bytes.length).set(bytes);
+                if (sys.feed(bytes.length)) throw Error('Console buffer full');
+                step = 0;
+                origin = vm.count();
+                result = invoke();
+            }
             if (vm.ax() === 5n || vm.ax() === 225n) {
                 const path = readPath(vm, args[0]);
                 opens.push({path, result});
@@ -208,8 +231,7 @@ function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/init'])
         }
     }
     const path = event === 256 && vm.ax() === 209n ? readPath(vm, args[0]) : undefined;
-    const output = sys?.consoleSize ? new TextDecoder().decode(new Uint8Array(
-        sys.memory.buffer, Number(sys.consoleBytes()), sys.consoleSize())) : '';
+    const output = consoleText(sys);
     return {program: argv[0], exitCode, output, path, paths, opens, objects, args, queries, mappings, interpreter: app.interp, entry: linker.entry, clocks, event,
         pc: Number(vm.pc()), eax: Number(vm.ax()), fault: event === 2 ? Number(vm.fault()) : undefined,
         instructions: Number(vm.count())};

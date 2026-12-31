@@ -2,7 +2,7 @@
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>SmartOS · Early kernel startup</title>
+<title>SmartOS · Guest console</title>
 <style>
 :root { color-scheme:dark; background:#101822; color:#edf6ff; font:17px/1.55 system-ui }
 main { width:min(46rem,92%); margin:clamp(2rem,6vh,5rem) auto }
@@ -20,71 +20,43 @@ header { display:flex; align-items:center; justify-content:space-between; gap:.5
 pre { background:#080e15; border-left:3px solid #70d5c7; padding:1.1em 1.3em;
   white-space:pre-wrap; overflow-wrap:anywhere; font:clamp(13px,2.5vw,15px)/1.7 monospace }
 pre[data-failed] { border-color:#ffb399 }
+.controls, form { display:flex; align-items:center; gap:.6rem; flex-wrap:wrap }
+form[hidden] { display:none }
+#output { max-height:42vh; overflow:auto; margin-bottom:.55rem }
+#command { min-width:0; flex:1; background:#080e15; border:1px solid #598880; border-radius:5px;
+  color:inherit; padding:.6rem; font:16px monospace }
+#command:focus { outline:2px solid #70d5c7 }
+#shell { background:#70d5c7; color:#101822 }
+details { margin-top:1.5rem }
+summary { cursor:pointer; color:#c3d0df }
 </style>
 <main>
 <header><small>SMARTOS / WASM64</small><button type="button">Restart</button></header>
-<h1>Early kernel startup</h1>
-<p>Two illumos kernel threads take turns on CPU 0 with a 16 MiB heap.
-The second thread reads the archive when selected. Startup stops before
-STREAMS initialization and the shell.</p>
-<pre id="boot" role="status" aria-label="Kernel startup"></pre>
-<h2>Read a SmartOS boot archive</h2>
-<p>Choose a trusted, unpacked <code>boot_archive</code> to restart with the illumos UFS boot reader.
-The image stays on this device.</p>
+<h1>SmartOS guest console</h1>
+<p>Choose a trusted, unpacked <code>boot_archive</code> to run SmartOS init locally.
+The image stays on this device. Full service startup is still in progress.</p>
+<div class="controls">
 <input type="file" aria-label="SmartOS boot archive">
+<button id="shell" type="button" disabled>Start shell</button>
+</div>
+<p>Start shell launches the archive’s Korn shell directly in a fresh kernel worker.
+Try <code>print $KSH_VERSION</code> or <code>pwd</code>. Restart returns to init.</p>
 <section hidden id="terminal">
 <h2>Guest console</h2>
-<pre id="output" aria-label="Guest console"></pre>
+<pre id="output" aria-label="Guest console" role="log"></pre>
+<form hidden>
+<input id="command" aria-label="Shell command" autocomplete="off" spellcheck="false" autocapitalize="off">
+<button type="submit">Send</button>
+</form>
 </section>
-<h2>SmartOS init</h2>
-<p>The worker runs the archive’s 32-bit linker, libc and <code>/sbin/init</code>
-as a single process in kwemu. The trace ends at the first unsupported operation.</p>
-<pre id="trace" role="status" aria-label="Linker trace"></pre>
+<details open>
+<summary>Kernel startup</summary>
+<pre id="boot" role="status" aria-label="Kernel startup"></pre>
+</details>
+<details open>
+<summary>Execution trace</summary>
+<pre id="trace" role="status" aria-label="Execution trace"></pre>
+</details>
 </main>
-<script type="module">
-const input = document.querySelector('input');
-const restart = document.querySelector('button');
-const terminal = document.querySelector('#terminal');
-const output = document.querySelector('#output');
-const logs = {boot: document.querySelector('#boot'), trace: document.querySelector('#trace')};
-
-function run() {
-    terminal.hidden = true;
-    output.textContent = '';
-    const file = input.files[0];
-    input.disabled = restart.disabled = true;
-    logs.boot.textContent = 'Starting illumos…';
-    logs.trace.textContent = file ? 'Waiting for boot_ufs…' : 'Waiting for a UFS boot archive…';
-    for (const log of Object.values(logs)) log.removeAttribute('data-failed');
-
-    const worker = new Worker('./boot/worker.mjs', {type: 'module'});
-    let current = 'boot';
-    const timer = setTimeout(() => fail('Test timed out'), 30000);
-    function finish() {
-        clearTimeout(timer);
-        worker.terminate();
-        input.disabled = restart.disabled = false;
-    }
-    function fail(message) {
-        logs[current].textContent = message;
-        logs[current].toggleAttribute('data-failed', true);
-        if (current === 'boot') logs.trace.textContent = 'Linker test skipped.';
-        finish();
-    }
-    worker.onerror = event => fail(event.message || 'Could not load the startup worker.');
-    worker.onmessage = ({data: {target, text, done, failed, output: consoleText}}) => {
-        if (failed) return fail(text);
-        if (consoleText) {
-            terminal.hidden = false;
-            output.textContent = consoleText;
-        }
-        logs[target].textContent = text;
-        if (done) finish();
-        else current = 'trace';
-    };
-    worker.postMessage(file);
-}
-input.onchange = restart.onclick = run;
-run();
-</script>
+<script type="module" src="./console.mjs"></script>
 </html>

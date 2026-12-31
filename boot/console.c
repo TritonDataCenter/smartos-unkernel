@@ -3,6 +3,8 @@
 #include <sys/systm.h>
 #include <sys/errno.h>
 #include <sys/stat.h>
+#include <sys/proc.h>
+#include <sys/poll.h>
 #include <sys/termio.h>
 
 static struct termios tty = {
@@ -49,7 +51,15 @@ console_ioctl(unsigned cmd, uint32_t addr)
 	struct winsize win = { .ws_row = 24, .ws_col = 80 };
 	struct termio old = {0};
 	struct termios next;
+	pid_t group = curproc->p_pgrp;
 	switch (cmd) {
+	case TIOCGSID:
+	case TIOCGPGRP:
+		return -copyout(&group, buf, sizeof (group));
+	case TIOCSPGRP:
+		if (copyin(buf, &group, sizeof (group)))
+			return -EFAULT;
+		return group == curproc->p_pgrp ? 0 : -EPERM;
 	case TCGETA:
 		old.c_iflag = tty.c_iflag;
 		old.c_oflag = tty.c_oflag;
@@ -71,4 +81,58 @@ console_ioctl(unsigned cmd, uint32_t addr)
 	default:
 		return -ENOTTY;
 	}
+}
+
+/* The worker supplies a complete canonical line while kwemu is suspended. */
+static char input[4096];
+static unsigned head, tail;
+static int eof;
+
+__attribute__((export_name("lineBuffer")))
+uintptr_t line_buffer(void) { return (uintptr_t)input; }
+
+__attribute__((export_name("feed")))
+int
+feed(unsigned n)
+{
+	if (n > sizeof (input) || head != tail || eof || n > sizeof (output) - used)
+		return -1;
+	head = 0;
+	tail = n;
+	eof = !n;
+	if (tty.c_lflag & ECHO) {
+		bcopy(input, output + used, n);
+		used += n;
+	}
+	return 0;
+}
+
+int
+console_input(uint32_t addr, unsigned count)
+{
+	if (!count || eof)
+		return 0;
+	if (head == tail)
+		return -EAGAIN;
+	if (count > tail - head)
+		count = tail - head;
+	if (copyout(input + head, (void *)(uintptr_t)addr, count))
+		return -EFAULT;
+	head += count;
+	return count;
+}
+
+__attribute__((export_name("pollInput")))
+int
+poll_input(uint32_t addr)
+{
+	struct pollfd p;
+	if (copyin((void *)(uintptr_t)addr, &p, sizeof (p)))
+		return -EFAULT;
+	if (p.fd != 0 || !(p.events & (POLLIN | POLLRDNORM)))
+		return -ENOTSUP;
+	if (head == tail && !eof)
+		return -EAGAIN;
+	p.revents = p.events & (POLLIN | POLLRDNORM);
+	return copyout(&p, (void *)(uintptr_t)addr, sizeof (p)) ? -EFAULT : 1;
 }

@@ -29,7 +29,7 @@ export async function start(module, mib = 16, read, {clock = realtime, guest} = 
         }
     };
     const {exports: kernel} = new WebAssembly.Instance(module, {user, host: {
-        enter() { result = guest?.enter(kernel, files); },
+        enter: new WebAssembly.Suspending(async () => { result = await guest?.enter(kernel, files, events); }),
         park: threads.park,
         now: () => BigInt(Math.trunc((clock.now() - origin) * 1e6)),
         seconds: () => BigInt(Math.floor(Date.now() / 1000)),

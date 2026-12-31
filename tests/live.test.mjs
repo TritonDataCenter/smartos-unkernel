@@ -263,3 +263,35 @@ test('uname reports the port identity and cat returns the actual PI release file
     assert.equal(await program('/usr/bin/cat', '/etc/release'),
         new TextDecoder().decode(await read('/etc/release')));
 });
+
+test('shell resumes on input with variables intact and exits through the worker', pi, async () => {
+    const lines = ['x=21', 'print $((x*2))', 'exit 7'];
+    const prompts = [];
+    const shell = guest(cpu, undefined, ['/sbin/sh', '-i', '-p'], async text => {
+        prompts.push(text);
+        await new Promise(resolve => setImmediate(resolve));
+        return lines.shift();
+    });
+    const {result, events} = await run(shell);
+    assert.equal(prompts.length, 3);
+    assert.match(prompts[2], /\n42\nsmartos# $/);
+    assert.equal(result.exitCode, 7);
+    assert.deepEqual(events.at(-1), [9, 6, 0]);
+});
+
+test('F_DUPFD shares the file offset but keeps independent descriptor flags', pi, async () => {
+    const {vm} = guest(cpu);
+    const bytes = new Uint8Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
+    bytes.set(new TextEncoder().encode('/sbin/init\0'));
+    await run({vm, enter(sys) {
+        const file = sys.fileCall;
+        const fd = file(5, 4096, 0);
+        assert.equal(file(62, fd, 0, 10), 10);
+        assert.equal(file(62, 10, 2, 1), 0);
+        assert.equal(file(62, fd, 1), 0);
+        assert.equal(file(3, fd, 4352, 1), 1);
+        assert.equal(file(6, fd), 0);
+        assert.equal(file(3, 10, 4353, 3), 3);
+        assert.deepEqual([...bytes.slice(256, 260)], [127, 69, 76, 70]);
+    }});
+});

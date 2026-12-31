@@ -3,6 +3,7 @@
 #include <sys/param.h>
 #include <sys/systm.h>
 #include <sys/proc.h>
+#include <sys/pgrpsys.h>
 #include <sys/cred_impl.h>
 #include <sys/syscall.h>
 #include <sys/cpuvar.h>
@@ -34,7 +35,7 @@ run_process(void)
 	p0.p_child = p;
 	p->p_parent = &p0;
 	p->p_ppid = p0.p_pid;
-	p->p_pidp = &child_id;
+	p->p_pgidp = p->p_pidp = &child_id;
 	p->p_lockp = &lock;
 	p->p_zone = &boot_zone;
 	boot_zone.zone_proc_initpid = p->p_pid;
@@ -100,6 +101,12 @@ process_info(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t 
 	if (curproc != &child)
 		__builtin_trap();
 	switch (call) {
+	case SYS_pgrpsys:
+		if (a == PGRPSYS_GETPGRP)
+			return curproc->p_pgrp;
+		if (a == PGRPSYS_GETSID || a == PGRPSYS_GETPGID)
+			return (!b || b == curproc->p_pid) ? curproc->p_pgrp : -ESRCH;
+		return -EPERM;
 	case SYS_getcwd:
 		if (b < 2)
 			return -ERANGE;

@@ -12,13 +12,26 @@ function disk(file) {
     };
 }
 
-self.onmessage = async ({data: file}) => {
+let pending;
+function readLine(output, events) {
+    pending = Promise.withResolvers();
+    postMessage({target: 'boot', text: formatBoot(events, '/sbin/sh'), output, waiting: true});
+    return pending.promise;
+}
+
+self.onmessage = async ({data: {file, shell, line}}) => {
+    if (pending) {
+        pending.resolve(line);
+        pending = undefined;
+        return;
+    }
     let target = 'boot';
     try {
         const module = await compile('boot');
-        const runtime = file && guest(await compile('cpu'));
+        const runtime = file && guest(await compile('cpu'), undefined,
+            shell ? ['/sbin/sh', '-i', '-p'] : undefined, shell ? readLine : undefined);
         const {events, result} = await start(module, 16, file && disk(file), {guest: runtime});
-        postMessage({target, text: formatBoot(events), done: !file});
+        postMessage({target, text: formatBoot(events, runtime?.program), done: !file});
         if (!file) return;
         target = 'trace';
         postMessage({target, text: describe({...result, output: ''}), output: result.output, done: true});

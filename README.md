@@ -273,12 +273,33 @@ Installing dispositions does not deliver asynchronous signals.
 The reference init reads /etc/default/init and requests the process
 contract template. Process contracts and starting SMF are still pending.
 
+### Interactive browser shell
+
+Select a trusted PI in the browser, then choose **Start shell** to run
+`/sbin/sh -i -p` as the worker's only process. The PI resolves that path
+to /usr/bin/i86/ksh93. The -p option skips the normal startup scripts
+and their full-screen editing setup. It grants no host permissions.
+JSPI suspends the worker during a blocking console read or a poll for
+standard input. Each submitted line resumes the same guest registers,
+memory, variables and descriptors. Try the following lines separately.
+
+    x=21
+    print $((x * 2))
+    print $KSH_VERSION
+    pwd
+    exit
+
+Restart discards this worker and begins the init path again. The shell
+accepts 4095 bytes per line with a 64 KiB transcript. Builtins work
+within the available syscall subset. Forking other commands, job control,
+pipes and a full tty line discipline are not available.
+
 ### Console
 
 The browser shows the guest's own output separately from the trace.
 The first three descriptors and /dev/console, /dev/syscon, /dev/tty
 and /dev/msglog refer to an output console with a 64 KiB buffer and
-shared terminal settings. Reads currently return EAGAIN. The adapter
+shared terminal settings. Input is line-oriented. The adapter
 implements selected termios ioctls and reports an 80 by 24 window.
 On the reference PI, init prints errors for the unavailable process
 contract templates, opens /etc/inittab and reaches forksys (142).

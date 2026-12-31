@@ -16,28 +16,53 @@
 #include "host.h"
 
 extern const char *boot_executable(void);
+extern int console_input(uint32_t, unsigned);
 extern int console_output(uint32_t, uint32_t);
 extern int console_stat(const char *, struct stat64_32 *);
 extern int console_ioctl(unsigned, uint32_t);
 extern struct boot_fs_ops bufs_ops;
 extern int boot_lookup(pathname_t *, pathname_t *, struct inode **);
 
-static struct {
+static struct description {
 	char path[MAXPATHLEN];
 	ramfile_t *ram;
 	size_t offset;
-	int access, fdflags;
+	int access, refs;
 	struct stat64_32 st;
-} files[BOOT_NFDS];
+} pool[BOOT_NFDS], *files[BOOT_NFDS];
+static int fdflags[BOOT_NFDS];
+
+static struct description *
+allocate_file(void)
+{
+	for (int i = 0; i < BOOT_NFDS; i++)
+		if (!pool[i].refs) {
+			bzero(&pool[i], sizeof (pool[i]));
+			return &pool[i];
+		}
+	return NULL;
+}
+
+static void
+close_file(unsigned fd)
+{
+	struct description *f = files[fd];
+	if (--f->refs == 0 && f->ram)
+		ram_close(f->ram);
+	files[fd] = NULL;
+	fdflags[fd] = 0;
+}
 
 void
 console_init(void)
 {
 	for (int fd = 0; fd < 3; fd++) {
 		const char name[] = "/dev/console";
-		bcopy(name, files[fd].path, sizeof (name));
-		console_stat(name, &files[fd].st);
-		files[fd].access = fd ? O_WRONLY : O_RDONLY;
+		files[fd] = allocate_file();
+		files[fd]->refs = 1;
+		bcopy(name, files[fd]->path, sizeof (name));
+		console_stat(name, &files[fd]->st);
+		files[fd]->access = fd ? O_WRONLY : O_RDONLY;
 	}
 }
 
@@ -74,7 +99,7 @@ lookup(uint32_t path, char *name, struct stat64_32 *st)
 static int
 valid(unsigned fd)
 {
-	return fd < BOOT_NFDS && files[fd].path[0];
+	return fd < BOOT_NFDS && files[fd] != NULL;
 }
 
 /* Reopening avoids keeping pointers into boot_ufs's shared inode cache. */
@@ -82,12 +107,12 @@ static int
 read_ufs(unsigned fd, uint32_t buf, size_t count)
 {
 	char bytes[8192];
-	size_t off = files[fd].offset;
-	if (!count || off >= files[fd].st.st_size)
+	size_t off = files[fd]->offset;
+	if (!count || off >= files[fd]->st.st_size)
 		return 0;
 	if (count > sizeof (bytes))
 		count = sizeof (bytes);
-	int f = bufs_ops.fsw_open(files[fd].path, 0);
+	int f = bufs_ops.fsw_open(files[fd]->path, 0);
 	if (f < 0)
 		return -EIO;
 	ssize_t n = bufs_ops.fsw_lseek(f, off, 0) ? -1 :
@@ -97,7 +122,7 @@ read_ufs(unsigned fd, uint32_t buf, size_t count)
 		return -EIO;
 	if (copyout(bytes, (void *)(uintptr_t)buf, n))
 		return -EFAULT;
-	files[fd].offset += n;
+	files[fd]->offset += n;
 	return n;
 }
 
@@ -109,7 +134,7 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c)
 	struct stat64_32 st;
 	int error;
 	if (call == SYS_open || call == SYS_open64 || call == SYS_stat64 || call == SYS_stat ||
-	    call == SYS_readlink || call == SYS_unlink || call == SYS_rename) {
+	    call == SYS_access || call == SYS_readlink || call == SYS_unlink || call == SYS_rename) {
 		error = copyinstr((char *)(uintptr_t)a, name, sizeof (name), NULL);
 		if (error)
 			return -error;
@@ -122,26 +147,47 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c)
 			;
 		if (fd == BOOT_NFDS)
 			return -EMFILE;
-		if (console_stat(name, &files[fd].st)) {
+		struct description *f = allocate_file();
+		if (!f)
+			return -ENFILE;
+		if (console_stat(name, &f->st)) {
 			if ((b & O_ACCMODE) > O_RDWR)
 				return -EINVAL;
 		} else if (ram_path(name)) {
-			if ((error = ram_open(name, b, c, &files[fd].ram)) != 0)
+			if ((error = ram_open(name, b, c, &f->ram)) != 0)
 				return -error;
 		} else {
 			if (b & ~(O_LARGEFILE | O_CLOEXEC))
 				return -EROFS;
-			if ((error = lookup(a, name, &files[fd].st)) != 0)
+			if ((error = lookup(a, name, &f->st)) != 0)
 				return -error;
-			if (!S_ISREG(files[fd].st.st_mode))
+			if (!S_ISREG(f->st.st_mode))
 				return -EISDIR;
 		}
-		files[fd].access = b & O_ACCMODE;
-		files[fd].fdflags = b & O_CLOEXEC ? FD_CLOEXEC : 0;
-		files[fd].offset = 0;
-		bcopy(name, files[fd].path, strlen(name) + 1);
+		files[fd] = f;
+		f->refs = 1;
+		f->access = b & O_ACCMODE;
+		fdflags[fd] = b & O_CLOEXEC ? FD_CLOEXEC : 0;
+		files[fd]->offset = 0;
+		bcopy(name, files[fd]->path, strlen(name) + 1);
 		return fd;
 	}
+	case SYS_access:
+		if (b & ~7)
+			return -EINVAL;
+		if (console_stat(name, &st))
+			return b & 1 ? -EACCES : 0;
+		if (ram_path(name))
+			error = ram_stat(name, NULL, &st);
+		else
+			error = lookup(a, name, &st);
+		if (error)
+			return -error;
+		if ((b & 2) && st.st_dev == 1)
+			return -EROFS;
+		if ((b & 1) && !S_ISDIR(st.st_mode) && !(st.st_mode & 0111))
+			return -EACCES;
+		return 0;
 	case SYS_readlink: {
 		if (strcmp(name, "/proc/self/path/a.out"))
 			return -ENOTSUP;
@@ -160,31 +206,43 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c)
 		if (!valid(a))
 			return -EBADF;
 		switch (b) {
-		case F_GETFL: return files[a].access;
-		case F_GETFD: return files[a].fdflags;
-		case F_SETFD: files[a].fdflags = c & FD_CLOEXEC; return 0;
+		case F_DUPFD:
+		case F_DUPFD_CLOEXEC:
+			if (c >= BOOT_NFDS)
+				return -EINVAL;
+			while (valid(c))
+				c++;
+			if (c == BOOT_NFDS)
+				return -EMFILE;
+			files[c] = files[a];
+			files[c]->refs++;
+			fdflags[c] = b == F_DUPFD ? 0 : FD_CLOEXEC;
+			return c;
+		case F_GETFL: return files[a]->access;
+		case F_GETFD: return fdflags[a];
+		case F_SETFD: fdflags[a] = c & FD_CLOEXEC; return 0;
 		default: return -ENOTSUP;
 		}
+	case SYS_recv:
+		return valid(a) ? -ENOTSOCK : -EBADF;
 	case SYS_ioctl:
 		if (!valid(a))
 			return -EBADF;
-		return S_ISCHR(files[a].st.st_mode) ? console_ioctl(b, c) : -ENOTTY;
+		return S_ISCHR(files[a]->st.st_mode) ? console_ioctl(b, c) : -ENOTTY;
 	case SYS_write:
 	case SYS_read:
-		if (!valid(a) || (call == SYS_write && files[a].access == O_RDONLY) ||
-		    (call == SYS_read && files[a].access == O_WRONLY))
+		if (!valid(a) || (call == SYS_write && files[a]->access == O_RDONLY) ||
+		    (call == SYS_read && files[a]->access == O_WRONLY))
 			return -EBADF;
-		if (S_ISCHR(files[a].st.st_mode))
-			return call == SYS_write ? console_output(b, c) : -EAGAIN;
-		if (!files[a].ram)
+		if (S_ISCHR(files[a]->st.st_mode))
+			return call == SYS_write ? console_output(b, c) : console_input(b, c);
+		if (!files[a]->ram)
 			return read_ufs(a, b, c);
-		return ram_io(files[a].ram, call == SYS_write, &files[a].offset, b, c);
+		return ram_io(files[a]->ram, call == SYS_write, &files[a]->offset, b, c);
 	case SYS_close:
 		if (!valid(a))
 			return -EBADF;
-		if (files[a].ram)
-			ram_close(files[a].ram);
-		bzero(&files[a], sizeof (files[a]));
+		close_file(a);
 		return 0;
 	case SYS_stat:
 	case SYS_stat64:
@@ -198,10 +256,10 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c)
 	case SYS_fstat64:
 		if (!valid(a))
 			return -EBADF;
-		if (files[a].ram)
-			(void) ram_stat(NULL, files[a].ram, &st);
+		if (files[a]->ram)
+			(void) ram_stat(NULL, files[a]->ram, &st);
 		else
-			st = files[a].st;
+			st = files[a]->st;
 		break;
 	default:
 		return -ENOSYS;
@@ -228,12 +286,12 @@ read_object(unsigned fd, void **data, size_t *len)
 {
 	if (!valid(fd))
 		return EBADF;
-	if (files[fd].ram || !S_ISREG(files[fd].st.st_mode))
+	if (files[fd]->ram || !S_ISREG(files[fd]->st.st_mode))
 		return ENOEXEC;
-	*len = files[fd].st.st_size;
+	*len = files[fd]->st.st_size;
 	if (!*len || *len > 8 * 1024 * 1024)
 		return ENOEXEC;
-	int file = bufs_ops.fsw_open(files[fd].path, 0);
+	int file = bufs_ops.fsw_open(files[fd]->path, 0);
 	if (file < 0)
 		return EIO;
 	*data = vmem_alloc(heap_arena, *len, VM_NOSLEEP);
@@ -256,16 +314,16 @@ seek(unsigned fd, int64_t delta, int whence)
 	if (!valid(fd))
 		return -EBADF;
 	struct stat64_32 st;
-	if (files[fd].ram)
-		(void) ram_stat(NULL, files[fd].ram, &st);
+	if (files[fd]->ram)
+		(void) ram_stat(NULL, files[fd]->ram, &st);
 	else
-		st = files[fd].st;
+		st = files[fd]->st;
 	if (S_ISCHR(st.st_mode))
 		return -ESPIPE;
 	int64_t base;
 	switch (whence) {
 	case 0: base = 0; break;
-	case 1: base = files[fd].offset; break;
+	case 1: base = files[fd]->offset; break;
 	case 2: base = st.st_size; break;
 	default: return -EINVAL;
 	}
@@ -273,6 +331,6 @@ seek(unsigned fd, int64_t delta, int whence)
 		return -EINVAL;
 	if (delta > INT32_MAX - base)
 		return -EOVERFLOW;
-	files[fd].offset = base + delta;
-	return files[fd].offset;
+	files[fd]->offset = base + delta;
+	return files[fd]->offset;
 }
