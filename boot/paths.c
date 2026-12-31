@@ -30,10 +30,10 @@ void ovbcopy(const void *src, void *dst, size_t n) { bcopy(src, dst, n); }
 /* Resolve absolute paths from the read-only archive root. A symlink
  * rewrites the pending pathname, retaining its parent for relative links. */
 int
-lookuppn(pathname_t *in, pathname_t *out, int follow, vnode_t **dir, vnode_t **vp)
+boot_lookup(pathname_t *in, pathname_t *out, struct inode **node)
 {
-	if (!ufs_devp || !out || dir || vp || follow != FOLLOW)
-		return ENOTSUP;
+	if (!ufs_devp)
+		return ENODEV;
 	if (!in->pn_pathlen || in->pn_path[0] != '/')
 		return ENOENT;
 	fileid_t f = { .fi_devp = ufs_devp };
@@ -96,5 +96,15 @@ lookuppn(pathname_t *in, pathname_t *out, int follow, vnode_t **dir, vnode_t **v
 	out->pn_buf[n] = 0;
 	out->pn_path = out->pn_buf;
 	out->pn_pathlen = n;
+	if (node)
+		*node = f.fi_inode;
 	return 0;
+}
+
+int
+lookuppn(pathname_t *in, pathname_t *out, int follow, vnode_t **dir, vnode_t **vp)
+{
+	if (!out || dir || vp || follow != FOLLOW)
+		return ENOTSUP;
+	return boot_lookup(in, out, NULL);
 }

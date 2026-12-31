@@ -18,7 +18,15 @@ export async function start(module, mib = 16, read, {clock = realtime, guest} = 
     const events = [];
     const files = new Map();
     let result;
-    const user = guest?.vm ?? {load8: () => -1, store: () => -1};
+    const vm = guest?.vm;
+    const user = {
+        load8: vm?.load8 ?? (() => -1),
+        store: vm?.store ?? (() => -1),
+        segment(addr, length, ptr, size, prot) {
+            guest.segment(addr >>> 0, length,
+                new Uint8Array(kernel.memory.buffer, Number(ptr), size), prot);
+        }
+    };
     const {exports: kernel} = new WebAssembly.Instance(module, {user, host: {
         enter() { result = guest?.enter(kernel, files); },
         park: threads.park,

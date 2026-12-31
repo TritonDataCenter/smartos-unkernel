@@ -86,13 +86,19 @@ export async function probeFiles(module, read, kernel) {
     return execute(vm, sys, await read('/sbin/init'), await read('/lib/ld.so.1'));
 }
 
-export function guest(cpu) {
-    const vm = new WebAssembly.Instance(cpu).exports;
-    return {vm, enter: (sys, files) =>
-        execute(vm, sys, files.get('/sbin/init'), files.get('/lib/ld.so.1'))};
+function segment(vm, addr, length, bytes, prot) {
+    const flags = 4 | (prot & 2) | ((prot & 4) >> 2);
+    for (let off = 0; off < length; off += PAGE)
+        page(vm, addr + off, flags).set(bytes.subarray(off, off + PAGE));
 }
 
-function execute(vm, sys, executable, interpreter) {
+export function guest(cpu, trace) {
+    const vm = new WebAssembly.Instance(cpu).exports;
+    return {vm, segment: segment.bind(null, vm), enter: (sys, files) =>
+        execute(vm, sys, files.get('/sbin/init'), files.get('/lib/ld.so.1'), trace)};
+}
+
+function execute(vm, sys, executable, interpreter, trace) {
     const app = load(vm, executable, 0);
     if (!app.phdr || app.interp !== '/lib/ld.so.1')
         throw Error('Unsupported init interpreter or missing PT_PHDR');
@@ -100,12 +106,14 @@ function execute(vm, sys, executable, interpreter) {
     if (!linker.data || !vm.start(BigInt(linker.entry), BigInt(stack(vm, app, linker)), 32))
         throw Error('Cannot initialize i386');
     if (sys && !sys.initArenas()) throw Error('vmem_init failed');
-    const queries = [], mappings = [], paths = [];
+    const queries = [], mappings = [], paths = [], objects = [];
+    const fds = new Map();
     let event, args, clocks = 0;
-    for (let step = 0; step <= 32; step++) {
+    for (let step = 0; step <= 512; step++) {
         event = vm.run(1_000_000);
         args = event === 256 ? Array.from({length: 6}, (_, i) => Number(vm.arg32(i))) : [];
-        if (step === 32) break;
+        if (step === 512) break;
+        trace?.(event, Number(vm.ax()), args, vm);
         if (event === 257 && vm.ax() === 5n) {
             const ms = Date.now();
             vm.realtime(Math.floor(ms / 1000), (ms % 1000) * 1_000_000);
@@ -125,6 +133,20 @@ function execute(vm, sys, executable, interpreter) {
                 page(vm, base + off, flags);
             mappings.push({base, length, prot});
             vm.result32(base);
+        } else if (sys?.mapObject && event === 256 && vm.ax() === 127n) {
+            const result = sys.mapObject(...args);
+            if (!result) objects.push(fds.get(args[0]));
+            vm.result32(result);
+        } else if (sys?.fileCall && event === 256 && [5, 6, 215, 217, 225].includes(Number(vm.ax()))) {
+            const result = sys.fileCall(Number(vm.ax()), ...args.slice(0, 3));
+            if (result >= 0 && (vm.ax() === 5n || vm.ax() === 225n))
+                fds.set(result, readPath(vm, args[0]));
+            if (result === 0 && vm.ax() === 6n) fds.delete(args[0]);
+            vm.result32(result);
+        } else if (sys?.config && event === 256 && vm.ax() === 137n) {
+            const result = sys.config(args[0]);
+            if (result < 0) break;
+            vm.result32(result);
         } else if (sys?.resolve && event === 256 && vm.ax() === 209n) {
             const path = readPath(vm, args[0]);
             const result = sys.resolve(...args.slice(0, 3));
@@ -140,7 +162,7 @@ function execute(vm, sys, executable, interpreter) {
         }
     }
     const path = event === 256 && vm.ax() === 209n ? readPath(vm, args[0]) : undefined;
-    return {path, paths, args, queries, mappings, interpreter: app.interp, entry: linker.entry, clocks, event,
+    return {path, paths, objects, args, queries, mappings, interpreter: app.interp, entry: linker.entry, clocks, event,
         pc: Number(vm.pc()), eax: Number(vm.ax()), fault: event === 2 ? Number(vm.fault()) : undefined,
         instructions: Number(vm.count())};
 }
@@ -158,6 +180,7 @@ export function describe(result) {
         ...result.queries.map(q => 'illumos systeminfo(' + q.cmd + ') returned ' + q.result),
         ...result.mappings.map(m => 'vmem reserved ' + m.length + ' bytes (rounded to pages) at ' + hex(m.base)),
         ...result.paths.map(p => 'resolvepath(' + p.path + ') returned ' + p.result),
+        ...result.objects.map(path => 'mmapobj · ' + path),
         'Instructions retired by kwemu · ' + result.instructions,
         stop + ' · stopped at PC ' + hex(result.pc),
         ...(result.path ? ['Requested path · ' + result.path] : [])

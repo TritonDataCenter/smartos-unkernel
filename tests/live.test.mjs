@@ -23,7 +23,8 @@ test('linker resolves both loaded objects during the kernel worker lifetime', pi
     assert.deepEqual(result.paths.slice(0, 2), [
         {path: '/lib/ld.so.1', result: 12}, {path: '/sbin/init', result: 10}
     ]);
-    assert.ok(result.instructions > 12954);
+    assert.ok(result.objects.includes('/lib/libc.so.1'));
+    assert.ok(result.instructions > 23640);
     assert.deepEqual(events.at(-1), [9, 6, 0]);
 });
 
@@ -51,4 +52,33 @@ test('resolvepath uses UFS inodes, follows links and respects guest buffers', pi
         assert.equal(sys.resolve(8192, 8192, 0), 0);
         assert.equal(resolve('/' + 'a'.repeat(1023)), -78);
     }});
+});
+
+test('PI stat64, read-only opens and mmapobj result records', pi, async () => {
+    const runtime = guest(cpu);
+    const {vm} = runtime;
+    const buf = new Uint8Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
+    const data = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+    buf.set(new TextEncoder().encode('/lib/libc.so.1\0'));
+    runtime.enter = sys => {
+        assert.equal(sys.config(6), 4096);
+        assert.equal(sys.config(7), 100);
+        assert.equal(sys.fileCall(215, 4096, 4352, 0), 0);
+        assert.equal(data.getBigUint64(256 + 52, true), 1624884n);
+        assert.equal(sys.fileCall(5, 4096, 1, 0), -30);
+        const fd = sys.fileCall(5, 4096, 0, 0);
+        assert.equal(fd, 3);
+        const map = () => sys.mapObject(fd, 0x20000, 5120, 4608, 0);
+        assert.equal(map(), -7);
+        assert.equal(data.getUint32(512, true), 2);
+        assert.equal(map(), 0);
+        const addr = data.getUint32(1024, true);
+        assert.equal(data.getUint32(1024 + 16, true), 5);
+        assert.equal(data.getUint32(1024 + 20, true), 2);
+        assert.equal(vm.load8(addr), 127);
+        assert.equal(vm.store(addr, 0), -1);
+        assert.equal(sys.fileCall(6, fd, 0, 0), 0);
+        assert.equal(map(), -9);
+    };
+    await run(runtime);
 });

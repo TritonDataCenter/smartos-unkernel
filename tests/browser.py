@@ -46,6 +46,7 @@ with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server, sync_playwright()
                             "boot_ufs · /lib/ld.so.1 · 299500 bytes", "swtch · kthread 1 → 0"]
         expect(status).to_contain_text("illumos systeminfo(5) returned 6")
         expect(status).to_contain_text("resolvepath(/lib/ld.so.1) returned 12")
+        expect(status).to_contain_text("mmapobj · /lib/libc.so.1")
         expect(restart).to_be_enabled()
         restart.click()
         expect(status).to_contain_text("resolvepath(/sbin/init) returned 10", timeout=15000)
