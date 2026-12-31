@@ -200,8 +200,11 @@ Alternatively choose a trusted, unpacked boot_archive or drop it on the terminal
 The worker reads the file locally using FileReaderSync. The server
 exposes only build/site. The console shows progress, Kernel shows the
 illumos startup log and Trace shows guest operations. A boot times out
-after 60 seconds without progress. The shell allows 30 seconds per
-command and waits indefinitely for input.
+after 60 seconds without progress. The shell waits indefinitely for input.
+While a command runs, the worker reports progress every 32 million guest
+instructions. The console stops the worker after 30 seconds without
+progress or three minutes total. The instruction and dispatch limits
+still apply. Loading Node-based tools can take longer than 30 seconds.
 
 Open Settings with the gear in the toolbar or desktop panel. Machine
 selects the kernel heap, startup program and verbose output for the next

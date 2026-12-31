@@ -48,9 +48,12 @@ function run(interactive = false) {
     const worker = new Worker('./boot/worker.mjs', {type:'module'});
     const detailed = verbose(), heap = heapSize();
 
+    let commandDeadline = 0;
     function arm() {
         clearTimeout(timer);
-        timer = setTimeout(() => fail('Guest timed out'), interactive ? 30000 : 60000);
+        const budget = commandDeadline ? Math.min(30000, commandDeadline - performance.now()) :
+            (interactive ? 30000 : 60000);
+        timer = setTimeout(() => fail('Guest timed out'), Math.max(0, budget));
     }
     function finish(status) {
         clearTimeout(timer);
@@ -100,12 +103,21 @@ function run(interactive = false) {
         cursor = history.length;
         clearMatches();
         command.disabled = true;
+        commandDeadline = performance.now() + 180000;
+        $('state').textContent = 'Running command';
         worker.postMessage({line: command.value});
         command.value = '';
         arm();
     };
     worker.onerror = event => fail(event.message || 'Could not load the startup worker.');
     worker.onmessage = ({data}) => {
+        if (data.instructions) {
+            if (commandDeadline) {
+                $('state').textContent = 'Running · ' + data.instructions / 1000000n + 'M instructions';
+                arm();
+            }
+            return;
+        }
         if (data.completion) {
             const {id, suffix, hint} = data.completion;
             if (id !== request || command.disabled || caret !== command.selectionStart ||
@@ -174,6 +186,7 @@ function run(interactive = false) {
             arm();
         }
         if (data.waiting) {
+            commandDeadline = 0;
             clearTimeout(timer);
             if (form.hidden) step(diagnostic ? 'Korn shell · boot diagnostics' : 'Korn shell · standalone session');
             $('state').textContent = 'Shell ready';

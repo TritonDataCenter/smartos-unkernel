@@ -46,6 +46,15 @@ with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server, sync_playwright()
             expect(page.locator('#command')).to_be_enabled()
             if check:
                 expect(output).to_contain_text(check)
+        # The guest loads Node and runs its own zoneadm and zfs children.
+        # Slow browsers can exceed a single watchdog interval.
+        command.fill("imgadm import 2f1dc911-6401-4fa4-8e9d-67ea2e39c271")
+        command.press("Enter")
+        expect(page.locator("#state")).to_contain_text("M instructions", timeout=30000)
+        expect(output).to_contain_text("zfs: cannot execute [Operation not supported]", timeout=180000)
+        command.fill("print import-status=$?")
+        command.press("Enter")
+        expect(output).to_contain_text("import-status=1")
         external = [r for r in requests if not r.url.startswith(page.url)]
         assert external and all(r.method == 'GET' and r.url ==
             'https://us-central.manta.mnx.io/Joyent_Dev/public/SmartOS/20261207T202507Z/'

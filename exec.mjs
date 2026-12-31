@@ -109,6 +109,8 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
         return true;
     }
     const dispatchLimit = 2_097_152;
+    const progressInterval = 32_000_000n;
+    let nextProgress = progressInterval;
     for (let step = 0; step <= dispatchLimit; step++) {
         const error = sys?.parkError?.();
         if (error) vm.result32(error);
@@ -121,6 +123,10 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
         if (step === dispatchLimit || instructions - origin >= 10_000_000_000n) {
             limit = step === dispatchLimit ? 'dispatch' : 'instruction';
             break;
+        }
+        if (readLine && runtime?.commandProgress && instructions - origin >= nextProgress) {
+            runtime.commandProgress(instructions - origin);
+            nextProgress = instructions - origin + progressInterval;
         }
         if (event === 0) continue;
         trace?.(event, Number(vm.ax()), args, vm);
@@ -408,6 +414,7 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
                 if (sys.feed(bytes.length)) throw Error('Console buffer full');
                 step = 0;
                 origin = instructions;
+                nextProgress = progressInterval;
                 result = invoke();
             }
             if (fdCall === 5 || fdCall === 225) {

@@ -46,6 +46,7 @@ self.onmessage = async ({data: {file, shell, line, inspect, completion, heap}}) 
         const module = await compile('boot');
         runtime = file && guest(await compile('cpu'), undefined,
             shell ? ['/sbin/sh', '-i', '-p'] : undefined, shell ? readLine : undefined);
+        if (runtime) runtime.commandProgress = count => postMessage({instructions: count});
         if (runtime && shell) runtime.mountUsr = true;
         if (runtime && !shell) {
             runtime.diagnostics = offerDiagnostics;
