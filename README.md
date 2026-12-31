@@ -2,7 +2,9 @@
 
 This branch starts an x86 SmartOS port beside the FreeBSD reference.
 Run the commands below from `smartos/`. Use Zig 0.16.0, LLVM 22 with
-wasm-ld, make and Node 24 with WebAssembly memory64 enabled.
+wasm-ld, make and Node 24 with WebAssembly memory64 enabled. Set UTS
+to the path of illumos-joyent's usr/src/uts directory if it is not at
+../../illumos-joyent/usr/src/uts. Tested with e59aad51d0.
 
     make deps
     make test audit
@@ -21,7 +23,7 @@ kwemu expects, starts in 32- or 64-bit mode and returns to the caller
 on traps. The adapter recognizes the illumos i386 syscall vector 0x91
 and fast trap 0xd2 at the faulting PC. See illumos
 `usr/src/uts/intel/sys/trap.h` and the i386 and amd64 libc `inc/SYS.h`.
-This tests trap entry only. It lacks a kernel, syscall services and devices.
+This tests trap entry only. It lacks a booted kernel and devices.
 For local experiments only. Review kwemu's GPL terms and the CDDL before
 distributing a combined build.
 
@@ -56,8 +58,9 @@ The reference PI is 20260831T080059Z. The reader supports its UFS1
 layout, direct and single-indirect blocks and ordinary files. It maps
 the i386 executable and interpreter, builds a minimal initial stack,
 then enters the interpreter. One T_GETHRESTIME request is served with
-millisecond resolution. The test stops at SYS_systeminfo (139), before
-control reaches init. Newer images may use different call sequences.
+millisecond resolution. The CPU-only test stops at SYS_systeminfo (139).
+The default probe continues through the machine name query to SYS_mmap
+(115), before control reaches init. Newer images may use different call sequences.
 The clock response is test scaffolding. No kernel image is loaded here.
 
 ## Future full-system emulation
@@ -68,3 +71,16 @@ privileged instructions, address translation, interrupts and timers,
 plus integration with memory and device exits. The user-mode kwemu
 frontend used here does not implement that contract. Native zones are
 the first target for the control plane.
+
+## Running illumos code
+
+kernel.c builds a small standalone wasm64 module from the unchanged
+illumos common/syscall/systeminfo.c implementation. It uses the x86 LP64
+kernel headers for data definitions and restricts calls to SI_MACHINE and
+SI_PLATFORM. Inlining constant commands lets dead code elimination remove
+references to services that are unavailable during bring-up. The test
+supplies i86pc as the platform and machine name, implements copyout via
+the CPU's user mappings and converts errno to the i386 carry convention.
+This exercises real code in isolation. No scheduler, VFS, boot loader or
+general syscall dispatch is present. Keep the two modules and image local
+pending review of redistribution terms.

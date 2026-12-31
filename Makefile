@@ -5,7 +5,7 @@ CLANG ?= clang
 LDWASM ?= wasm-ld
 CFLAGS = --target=wasm64-unknown-unknown -std=c11 -ffreestanding -mbulk-memory -O2 -Wall -Wextra -Werror -I$(KW)/include
 .PHONY: all deps test audit
-all: build/cpu.wasm
+all: build/cpu.wasm build/kernel.wasm
 
 deps:
 	test -d "$(KW)/.git" || git clone --no-checkout https://github.com/pithings/unkernel.git "$(KW)"
@@ -25,14 +25,28 @@ audit:
 	test "$$(git -C "$(KW)" rev-parse HEAD)" = "$(REV)"
 	git -C "$(KW)" diff --exit-code HEAD -- src include build.zig build.zig.zon
 	$(CLANG) $(CFLAGS) --analyze -Xanalyzer -analyzer-output=text cpu.c
+	$(CLANG) $(KFLAGS) --analyze -Xanalyzer -analyzer-output=text kernel.c
 
 .PHONY: site serve probe
 site: all
 	mkdir -p build/site
-	cp index.html exec.mjs archive.mjs build/cpu.wasm build/site/
+	cp index.html exec.mjs archive.mjs build/cpu.wasm build/kernel.wasm build/site/
 
 serve: site
 	python3 -m http.server 8048 --bind 127.0.0.1 --directory build/site
 
 probe: all
 	node probe.mjs "$(PI)"
+
+UTS ?= ../../illumos-joyent/usr/src/uts
+KFLAGS = --target=wasm64-unknown-unknown -nostdinc -ffreestanding -std=gnu11 -O2 \
+    -D_KERNEL -D__sun -D__SVR4 -D__amd64 -D__x86_64 -D__amd64__ -D__x86_64__ \
+    -D_SYSCALL32 -D_SYSCALL32_IMPL -I$(UTS)/intel -I$(UTS)/i86pc -I$(UTS)/common \
+    -I$(UTS)/common/inet -I$(UTS)/common/io
+
+build/kernel.wasm: kernel.c Makefile $(UTS)/common/syscall/systeminfo.c
+	mkdir -p build
+	$(CLANG) $(KFLAGS) -MMD -MF build/kernel.d -MT $@ -c kernel.c -o build/kernel.o
+	$(LDWASM) -mwasm64 --no-entry --export-memory build/kernel.o -o $@
+
+-include build/kernel.d

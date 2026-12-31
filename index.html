@@ -19,8 +19,7 @@ pre { background:#080e15; border-left:3px solid #70d5c7; padding:1.5em;
 <small>SMARTOS / WASM64</small>
 <h1>Trace x86 startup</h1>
 <p>Choose an unpacked SmartOS <code>boot_archive</code> to run the 32-bit runtime linker
-for <code>/sbin/init</code>. The test stops at the first system call after the clock
-request. It runs locally in this tab and never uploads the image.</p>
+for <code>/sbin/init</code>. The test stops when the linker requests memory with <code>mmap</code>. It runs locally in this tab and never uploads the image.</p>
 <input type="file" aria-label="SmartOS boot archive">
 <pre role="status">Waiting for a UFS boot archive…</pre>
 <p>This is a user-mode test. The illumos kernel and shell are still to come.</p>
@@ -35,7 +34,8 @@ input.onchange = async () => {
     log.textContent = 'Loading kwemu and reading the archive…';
     try {
         const wasm = await WebAssembly.compileStreaming(fetch('cpu.wasm'));
-        log.textContent = describe(await probe(wasm, input.files[0]));
+        const kernel = await WebAssembly.compileStreaming(fetch('kernel.wasm'));
+        log.textContent = describe(await probe(wasm, input.files[0], kernel));
     } catch (error) {
         log.textContent = 'Stopped · ' + error.message;
     } finally {

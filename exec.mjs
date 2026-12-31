@@ -66,7 +66,7 @@ function stack(vm, app, linker) {
     return sp;
 }
 
-export async function probe(module, archive) {
+export async function probe(module, archive, kernel) {
     const read = await openArchive(archive);
     const vm = new WebAssembly.Instance(module).exports;
     const app = load(vm, await read('/sbin/init'), 0);
@@ -83,20 +83,35 @@ export async function probe(module, archive) {
         clocks++;
         event = vm.run(1_000_000);
     }
-    return {interpreter: app.interp, entry: linker.entry, clocks, event,
+    const queries = [];
+    if (kernel) {
+        const sys = new WebAssembly.Instance(kernel, {user: {store: vm.store}}).exports;
+        while (event === 256 && vm.ax() === 139n && queries.length < 8) {
+            const args = [0, 1, 2].map(i => Number(vm.arg32(i)));
+            if (args.includes(-1) || ![5, 513].includes(args[0])) break;
+            const result = sys.query(...args);
+            queries.push({cmd: args[0], result});
+            vm.result32(result);
+            event = vm.run(1_000_000);
+        }
+    }
+    const args = event === 256 ? Array.from({length: 6}, (_, i) => Number(vm.arg32(i))) : [];
+    return {args, queries, interpreter: app.interp, entry: linker.entry, clocks, event,
         pc: Number(vm.pc()), eax: Number(vm.ax()), fault: event === 2 ? Number(vm.fault()) : undefined,
         instructions: Number(vm.count())};
 }
 
 export function describe(result) {
     const hex = n => '0x' + n.toString(16);
+    const names = {115: 'mmap', 139: 'systeminfo'};
     const stop = result.event === 256
-        ? 'System call ' + result.eax + (result.eax === 139 ? ' (systeminfo)' : '')
+        ? 'System call ' + result.eax + (names[result.eax] ? ' (' + names[result.eax] + ')' : '')
         : 'kwemu event ' + result.event + (result.fault == null ? '' : ' at ' + hex(result.fault));
     return [
         'Mapped /sbin/init and ' + result.interpreter,
         'Entered i386 runtime linker at ' + hex(result.entry),
         'Clock requests served · ' + result.clocks,
+        ...result.queries.map(q => 'illumos systeminfo(' + q.cmd + ') returned ' + q.result),
         'Instructions retired by kwemu · ' + result.instructions,
         stop + ' · stopped at PC ' + hex(result.pc)
     ].join('\n');

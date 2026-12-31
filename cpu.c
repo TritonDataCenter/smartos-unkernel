@@ -119,3 +119,45 @@ realtime(uint32_t seconds, uint32_t nanoseconds)
 	regs.gpr[0] = seconds;
 	regs.gpr[2] = nanoseconds;
 }
+
+/* User memory belongs to kwemu. Never treat a guest VA as a wasm pointer. */
+EXPORT(store) int
+store(uint32_t va, uint32_t value)
+{
+	uint64_t *pte = walk(va, 0);
+	if (!pte || !(*pte & 4))
+		return -1;
+	uintptr_t ptr = (uintptr_t)ram + PTE_PA(*pte) + (va & (PAGE - 1));
+	*(uint8_t *)ptr = value;
+	if ((*pte & 8) && cpu->phys_base)
+		kw_x64_code_written(cpu, ptr, 1);
+	return 0;
+}
+
+/* i386 stack arguments begin after the return address. */
+EXPORT(arg32) int64_t
+arg32(unsigned index)
+{
+	if (index >= 8 || !regs.is_compat)
+		return -1;
+	uint64_t addr = regs.gpr[4] + (index + 1) * 4;
+	if (addr > 0xfffffffc)
+		return -1;
+	uint32_t word = 0;
+	for (unsigned i = 0; i < 4; i++, addr++) {
+		uint64_t *pte = walk(addr, 0);
+		if (!pte || !(*pte & 2))
+			return -1;
+		uint8_t byte = ((uint8_t *)ram)[PTE_PA(*pte) + (addr & (PAGE - 1))];
+		word |= (uint32_t)byte << (i * 8);
+	}
+	return word;
+}
+
+/* The query wrapper returns negative errno on failure. */
+EXPORT(result32) void
+result32(int32_t value)
+{
+	regs.gpr[0] = value < 0 ? -(uint32_t)value : (uint32_t)value;
+	regs.rflags = (regs.rflags & ~1ULL) | (value < 0);
+}
