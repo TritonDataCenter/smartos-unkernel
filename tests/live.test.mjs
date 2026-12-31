@@ -157,7 +157,7 @@ test('stock init launches configd and checkpoints the archive repository byte fo
     assert.ok(result.deferred >= 1);
     assert.ok(result.doorCalls > 40000, 'restarter uses the repository session door');
     assert.ok(unmaps.some(base => base >= 0x60000000), 'linker unloads object pages');
-    assert.ok(result.opens.some(o => o.path?.endsWith('/system-filesystem-root:default.log')));
+    assert.ok(result.opens.some(o => o.path?.endsWith('/system-filesystem-root:default.log') && o.result >= 0));
     assert.equal(ports[0], 0x100);
     assert.ok(result.children.some(child => child.pid === 6 && child.code === 0));
     assert.ok(!result.children.some(child => child.pid === 7));
@@ -205,8 +205,15 @@ test('volatile handles survive replacement, respect limits and stay off UFS', pi
     put(128, '/etc/svc/volatile/init-next.state');
     put(256, '/etc/svc/volatile/../escape');
     put(384, '/sbin/init');
+    put(640, '/etc/svc/volatile//init.state');
+    put(768, '/etc/svc/volatile///init-next.state');
     await run({vm, enter(sys) {
         const file = sys.fileCall;
+        const log = file(225, 4736, 0x109, 0o644);
+        assert.equal(log, 3);
+        assert.equal(file(6, log), 0);
+        assert.equal(file(134, 4096, 4864), 0);
+        assert.equal(file(10, 4224), 0);
         const old = file(5, 4096, 0x502, 0o600);
         assert.equal(old, 3);
         assert.equal(file(5, 4096, 0x502, 0o600), -17);

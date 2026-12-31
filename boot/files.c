@@ -250,6 +250,22 @@ read_ufs(unsigned fd, uint32_t buf, size_t count)
 	return n;
 }
 
+/* svc.startd joins a directory ending in / with /<service>.log.
+ * Normalize separators before dispatch to the flat volatile directory. */
+static int
+copy_path(uint32_t addr, char *path)
+{
+	int error = copyinstr((char *)(uintptr_t)addr, path, MAXPATHLEN, NULL);
+	if (error)
+		return error;
+	char *dst = path;
+	for (char *src = path; *src; src++)
+		if (*src != '/' || dst == path || dst[-1] != '/')
+			*dst++ = *src;
+	*dst = 0;
+	return 0;
+}
+
 __attribute__((export_name("fileCall")))
 int
 file_call(int call, uint32_t a, uint32_t b, uint32_t c)
@@ -260,7 +276,7 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c)
 	if (call == SYS_statvfs64 || call == SYS_chdir || call == SYS_open || call == SYS_open64 || call == SYS_stat64 || call == SYS_stat ||
 	    call == SYS_lstat || call == SYS_lstat64 || call == SYS_access ||
 	    call == SYS_readlink || call == SYS_unlink || call == SYS_rename) {
-		error = copyinstr((char *)(uintptr_t)a, name, sizeof (name), NULL);
+		error = copy_path(a, name);
 		if (error)
 			return -error;
 	}
@@ -351,7 +367,7 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c)
 		if (named_door(name)) return -EBUSY;
 		return -ram_remove(name, NULL);
 	case SYS_rename:
-		error = copyinstr((char *)(uintptr_t)b, dest, sizeof (dest), NULL);
+		error = copy_path(b, dest);
 		if (!error && (named_door(name) || named_door(dest))) return -EBUSY;
 		return error ? -error : -ram_remove(name, dest);
 	case SYS_fcntl:

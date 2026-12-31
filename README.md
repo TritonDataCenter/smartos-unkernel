@@ -440,6 +440,8 @@ The bootstrap implements process-owned whole-file locks with the i386
 flock64 layout. Conflicting requests return EAGAIN, including blocking
 requests. Range locks are unsupported. SQLite can create temporary files
 with O_NOFOLLOW in the flat volatile directory and append diagnostics.
+File calls collapse repeated slashes, including the double slash in
+svc.startd method log names. Nested volatile paths remain unsupported.
 Writes go directly to memory. fdsync does not provide persistence.
 The browser caches up to 512 immutable archive chunks of 64 KiB for
 random I/O. The trace distinguishes unhandled calls from the execution
