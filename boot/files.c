@@ -18,6 +18,8 @@
 #include "datalink.h"
 #include <sys/socket.h>
 #include "loopback.h"
+#include "counter.h"
+#include <sys/poll.h>
 #include "volume.h"
 #include "host.h"
 #include "contracts.h"
@@ -43,6 +45,7 @@ static struct description {
 	struct boot_door *door;
 	struct event_queue *port;
 	struct local_udp *udp;
+	struct counter event;
 	size_t offset;
 	int access, refs, append;
 	struct stat64_32 st;
@@ -138,6 +141,55 @@ int
 console_fd(unsigned fd)
 {
 	return valid(fd) && S_ISCHR(files[fd]->st.st_mode) && files[fd]->st.st_rdev == 1;
+}
+
+extern int poll_input(uint32_t);
+
+/* Guest execution is serialized. Only the console can receive new
+ * external data while this process is waiting. */
+__attribute__((export_name("pollFiles")))
+int
+poll_files(uint32_t addr, unsigned count, int timed)
+{
+	if (count > BOOT_NFDS)
+		return -EINVAL;
+	struct pollfd list[BOOT_NFDS];
+	unsigned bytes = sizeof (list[0]) * count;
+	if (copyin((void *)(uintptr_t)addr, list, bytes))
+		return -EFAULT;
+	int ready = 0;
+	for (unsigned i = 0; i < count; i++) {
+		struct pollfd *p = &list[i];
+		p->revents = 0;
+		if (p->fd < 0)
+			continue;
+		if (!valid(p->fd)) {
+			p->revents = POLLNVAL;
+		} else {
+			struct description *f = files[p->fd];
+			int events = POLLIN | POLLRDNORM | POLLOUT;
+			if (is_counter(&f->st)) {
+				if (!f->event.value)
+					events &= ~(POLLIN | POLLRDNORM);
+				if (f->event.value == UINT64_MAX - 1)
+					events &= ~POLLOUT;
+			} else if (console_fd(p->fd) && count == 1 && p->fd == 0) {
+				int n = poll_input(addr);
+				if (n != -EAGAIN || !timed)
+					return n;
+				events = POLLOUT;
+			} else if (!S_ISREG(f->st.st_mode) &&
+			    !(S_ISCHR(f->st.st_mode) && f->st.st_rdev == 2)) {
+				return -ENOTSUP;
+			}
+			p->revents = p->events & events;
+		}
+		if (p->revents)
+			ready++;
+	}
+	if (copyout(list, (void *)(uintptr_t)addr, bytes))
+		return -EFAULT;
+	return ready || timed ? ready : -ENOTSUP;
 }
 
 struct boot_door *
@@ -428,7 +480,7 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d)
 		if (error < 0)
 			return error;
 		if (error || console_stat(name, &f->st) || lofi_stat(name, &f->st) ||
-		    datalink_stat(name, &f->st)) {
+		    datalink_stat(name, &f->st) || counter_stat(name, &f->st)) {
 			if (S_ISBLK(f->st.st_mode) && (b & (O_ACCMODE | O_TRUNC)))
 				return -EROFS;
 			if ((b & O_ACCMODE) > O_RDWR)
@@ -559,6 +611,8 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d)
 			return lofi_ioctl32(b, c);
 		if (S_ISCHR(files[a]->st.st_mode) && files[a]->st.st_rdev == DLD_CONTROL)
 			return datalink_ioctl(b, c);
+		if (is_counter(&files[a]->st))
+			return counter_call(&files[a]->event, call, b, c);
 		if (files[a]->udp)
 			return udp_call(files[a]->udp, call, b, c, 0, 0, 0);
 		if (files[a]->endpoint)
@@ -572,6 +626,8 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d)
 			return -EBADF;
 		if (files[a]->udp)
 			return udp_call(files[a]->udp, call, b, c, 0, 0, 0);
+		if (is_counter(&files[a]->st))
+			return counter_call(&files[a]->event, call, b, c);
 		if (files[a]->pipe)
 			return pipe_io(files[a]->pipe, call == SYS_write, b, c);
 		if (files[a]->endpoint || files[a]->door)
@@ -602,7 +658,7 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d)
 	case SYS_lstat64:
 	case SYS_stat:
 	case SYS_stat64:
-		if (console_stat(name, &st) || lofi_stat(name, &st) || datalink_stat(name, &st))
+		if (console_stat(name, &st) || lofi_stat(name, &st) || datalink_stat(name, &st) || counter_stat(name, &st))
 			break;
 		if (named_door(name)) {
 			door_stat(named_door(name), &st);

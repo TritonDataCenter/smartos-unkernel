@@ -1639,3 +1639,40 @@ test('guest clock layouts and nanosleep suspend and resume through JSPI', pi, as
         assert.ok(sys.monotonic() - start >= 2000000n);
     }});
 });
+
+test('eventfd shares its counter across dup and reports poll readiness', pi, async () => {
+    const {vm} = guest(cpu);
+    const page = new Uint8Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
+    page.set(new TextEncoder().encode('/dev/eventfd\0'));
+    const view = new DataView(page.buffer, page.byteOffset, page.byteLength);
+    await run({vm, enter(sys) {
+        const f = sys.fileCall;
+        const fd = f(5, 4096, 0x800082);
+        assert.equal(fd, 3);
+        view.setInt32(64, fd, true);
+        view.setInt16(68, 1, true);
+        assert.equal(sys.pollFiles(4160, 1, 1), 0);
+        assert.equal(f(3, fd, 4224, 8), -11);
+        view.setBigUint64(128, 7n, true);
+        assert.equal(f(4, fd, 4224, 8), 8);
+        assert.equal(sys.pollFiles(4160, 1, 1), 1);
+        assert.equal(view.getInt16(70, true), 1);
+        const dup = f(62, fd, 0, 4);
+        assert.equal(f(54, dup, 0x65666401, 0), 0);
+        assert.equal(f(3, dup, 4224, 8), 8);
+        assert.equal(view.getBigUint64(128, true), 1n);
+        assert.equal(f(54, fd, 0x65666401, 0), 0);
+        assert.equal(f(3, fd, 8192, 8), -14);
+        assert.equal(f(3, fd, 4224, 8), 8);
+        assert.equal(view.getBigUint64(128, true), 6n);
+        assert.equal(sys.pollFiles(4160, 1, 1), 0);
+    }});
+});
+
+test('curl can transfer an immutable file from the guest UFS volume', pi, async () => {
+    const runtime = guest(cpu, undefined, ['/sbin/sh', '-c', 'curl -sS file:///etc/release']);
+    runtime.mountUsr = true;
+    const {result} = await run(runtime);
+    assert.equal(result.exitCode, 0);
+    assert.match(result.output, /SmartOS \d{8}T\d{6}Z/);
+});

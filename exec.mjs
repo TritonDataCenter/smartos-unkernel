@@ -359,10 +359,6 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
             vm.result32(sys.socketCall(Number(vm.ax()), ...args));
         } else if (sys?.fileCall && event === 256 && [3, 4, 5, 6, 10, 12, 15, 16, 18, 28, 33, 41, 42, 54, 58, 62, 66, 67, 68, 69, 80, 81, 88, 90, 103, 104, 110, 113, 118, 120, 134, 183, 185, 200, 213, 215, 216, 217, 218, 219, 225, 255].includes(Number(vm.ax()))) {
             const call = Number(vm.ax());
-            if (call === 183 && (args[1] !== 1 || args[2] || args[3])) {
-                if (failCommand()) continue;
-                break;
-            }
             const at = call >= 66 && call <= 69;
             if (at && args[0] !== 0xffd19553 && vm.load8(args[1]) !== 47) {
                 vm.result32(-48); // relative lookup requires AT_FDCWD
@@ -376,8 +372,12 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
             const fdCall = statAt ? (call === 66 ? (args[3] ? 88 : 18) : (args[3] ? 216 : 215)) :
                 at ? (call === 68 ? 5 : 225) : call;
             const params = at ? args.slice(1, 5) : args.slice(0, 4);
-            const invoke = () => call === 183 ? sys.pollInput(args[0]) : sys.fileCall(fdCall, ...params);
+            const invoke = () => call === 183 ?
+                (args[3] ? -48 : sys.pollFiles(args[0], args[1], Boolean(args[2]))) :
+                sys.fileCall(fdCall, ...params);
             let result = invoke();
+            if (call === 183 && !result && args[2])
+                result = await clockCall(199, args[2], 0, 0n);
             if (call === 54 && result === -11 && [0x63746501, 0x63746502].includes(args[1])) {
                 const from = Number(sys.identity(164));
                 const to = sys.switchLwp(5);

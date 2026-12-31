@@ -75,6 +75,12 @@ archive on its own stack. On return, thread_stop
 leaves it stopped and swtch resumes the boot thread. The last line reads
 the CPU switch counter and queue depth. A worker error rejects the run.
 
+The /dev/eventfd counter supports nonblocking 64-bit reads and writes,
+semaphore mode and readiness queries. Polling covers regular files,
+counters, /dev/null and a single console input descriptor. A finite
+timeout suspends this worker. Other poll combinations can return ENOTSUP.
+Try `curl -sS file:///etc/release` for a guest-local transfer.
+
 Guest clock_gettime reads wall, monotonic and thread user time. gettimeofday
 and wall-clock timestamps use browser milliseconds. nanosleep suspends the
 single worker through JSPI, so other guest threads wait as well. It does
