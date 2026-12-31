@@ -119,7 +119,15 @@ run JavaScript such as `/usr/node/bin/node -e 'process.exit(6*7)'`. V8 reserves 
 frames and commits page-aligned ranges inside that reservation with
 private anonymous MAP_FIXED. Unmapping a page releases the frame while
 the arena reservation lasts until exec or exit. Executing a script also needs the V8 runtime and the
-services used by that script. No process has been started by main.
+services used by that script.
+
+The PI's `imgadm --version` runs through the guest interpreter. The
+legacy utssys uname call supplies five short fields. The loader rejects
+the PI's optional Node 0.10 DTrace provider with ENOTSUP because this
+kernel has no DTrace helper device. This selects the JavaScript fallback
+shipped with Node. Image import still needs networking and writable ZFS.
+
+No process has been started by main.
 The PI test compares every byte to the independent JS archive reader.
 
 ## Independent user-mode test

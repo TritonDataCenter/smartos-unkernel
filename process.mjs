@@ -71,6 +71,10 @@ export function processCall(vm, sys, args, top, size) {
         case 95: case 98: case 99:
             vm.result32(sys.signalCall(call, a, b, c));
             break;
+        case 57: // utssys(UTS_UNAME)
+            if (c !== 0) return false;
+            vm.result32(sys.oldUname(a));
+            break;
         case 135:
             vm.result32(sys.uname32(a));
             break;

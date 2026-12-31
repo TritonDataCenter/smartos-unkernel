@@ -1549,6 +1549,28 @@ test('large guest Node executable and script arguments pass through the PI loade
     assert.ok(result.execs.some(e => e.name === '/usr/bin/date'));
 });
 
+test('legacy uname returns fixed width fields and checks the full destination', pi, async () => {
+    const {vm} = guest(cpu);
+    const page = new Uint8Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
+    await run({vm, enter(sys) {
+        page.fill(255);
+        assert.equal(sys.oldUname(4096), 1);
+        const fields = ['SunOS', 'unkernel', '5.11', 'wasm64', 'i86pc'];
+        assert.equal(new TextDecoder().decode(page.subarray(0, 45)),
+            fields.map(field => field.padEnd(9, '\0')).join(''));
+        assert.equal(page[45], 255);
+        assert.equal(sys.oldUname(8192 - 44), -14);
+    }});
+});
+
+test('stock imgadm starts through its Node interpreter', pi, async () => {
+    const runtime = guest(cpu, undefined, ['/sbin/sh', '-c', 'imgadm --version']);
+    runtime.mountUsr = true;
+    const {result} = await run(runtime, 128);
+    assert.equal(result.exitCode, 0, result.output);
+    assert.match(result.output, /^imgadm \d+\.\d+\.\d+\s*$/);
+});
+
 test('stock guest Node initializes V8 and executes JavaScript', pi, async () => {
     const runtime = guest(cpu, undefined, ['/sbin/sh', '-c',
         '/usr/node/bin/node -e "process.exit(6*7)"']);

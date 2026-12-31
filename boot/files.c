@@ -755,6 +755,11 @@ open_object(unsigned fd, size_t *len)
 		return -EBADF;
 	if (files[fd]->ram || !S_ISREG(files[fd]->st.st_mode))
 		return -ENOEXEC;
+	/* No DTrace helper device. Reject the optional native provider
+	 * at dlopen so the PI's JS provider can select its own fallback. */
+	if (!strcmp(files[fd]->path, "/usr/node/0.10/node_modules/src/build/"
+	    "Release/DTraceProviderBindings.node"))
+		return -ENOTSUP;
 	*len = files[fd]->st.st_size;
 	if (!*len || *len > INT32_MAX)
 		return -ENOEXEC;

@@ -76,6 +76,20 @@ query(int cmd, uint32_t dest, int32_t count)
 int syscall_errno(void) { return error_code; }
 #include <syscall/uname.c>
 
+/* SYS_utssys UTS_UNAME uses five eight-byte fields and terminators.
+ * Match utssys_uname32 in uts/common/syscall/utssys.c. */
+__attribute__((export_name("oldUname")))
+int
+old_uname(uint32_t addr)
+{
+	const char *fields[] = {utsname.sysname, uts_nodename(),
+	    utsname.release, utsname.version, utsname.machine};
+	char data[5][9] = {0};
+	for (unsigned i = 0; i < 5; i++)
+		bcopy(fields[i], data[i], 8);
+	return copyout(data, (void *)(uintptr_t)addr, sizeof (data)) ? -EFAULT : 1;
+}
+
 __attribute__((export_name("uname32")))
 int
 uname32(uint32_t addr)
