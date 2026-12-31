@@ -10,11 +10,11 @@ const wasm = name => new WebAssembly.Module(readFileSync('build/' + name + '.was
 const boot = wasm('boot'), cpu = wasm('cpu');
 const pi = {skip: !process.env.PI};
 
-async function run(runtime) {
+async function run(runtime, mib = 16) {
     const fd = openSync(process.env.PI, 'r');
     try {
         const read = (offset, dst) => readSync(fd, dst, 0, dst.length, offset);
-        return await start(boot, 16, read, {guest: runtime});
+        return await start(boot, mib, read, {guest: runtime});
     } finally {
         closeSync(fd);
     }
@@ -1487,18 +1487,20 @@ test('standalone shell mounts /usr for real guest text utilities', pi, async () 
 test('large guest Node executable and script arguments pass through the PI loader', pi, async () => {
     const shell = guest(cpu, undefined, ['/sbin/sh', '-c', '/usr/node/bin/node --version && dmesg']);
     shell.mountUsr = true;
-    const fd = openSync(process.env.PI, 'r');
-    try {
-        const {result} = await start(boot, undefined, (offset, dst) =>
-            readSync(fd, dst, 0, dst.length, offset), {guest:shell});
-        assert.equal(result.exitCode, 0);
-        assert.match(result.output, /^v0\.10\.\d+\n/);
-        assert.deepEqual(result.execs.find(e => e.name === '/usr/bin/dmesg')?.argv,
-            ['/usr/bin/sh', '/usr/bin/dmesg']);
-        assert.ok(result.execs.some(e => e.name === '/usr/bin/date'));
-    } finally {
-        closeSync(fd);
-    }
+    const {result} = await run(shell, 128);
+    assert.equal(result.exitCode, 0);
+    assert.match(result.output, /^v0\.10\.\d+\n/);
+    assert.deepEqual(result.execs.find(e => e.name === '/usr/bin/dmesg')?.argv,
+        ['/usr/bin/sh', '/usr/bin/dmesg']);
+    assert.ok(result.execs.some(e => e.name === '/usr/bin/date'));
+});
+
+test('stock guest Node initializes V8 and executes JavaScript', pi, async () => {
+    const runtime = guest(cpu, undefined, ['/sbin/sh', '-c',
+        '/usr/node/bin/node -e "process.exit(6*7)"']);
+    runtime.mountUsr = true;
+    const {result} = await run(runtime, 128);
+    assert.equal(result.exitCode, 42, result.output);
 });
 
 test('positioned reads preserve shared offsets and retain the high word of pread64', pi, async () => {

@@ -41,12 +41,12 @@ reserve(uint32_t hint, uint32_t len, int prot, int flags, int fd, int off)
 				return -EINVAL;
 			align = hint;
 		}
-	} else if (hint) {
-		return -EINVAL;
 	}
+	/* An address without MAP_FIXED or MAP_ALIGN is only a preference.
+	 * The shared arena chooses a free range instead. */
 	if (!anon || !len || fd != -1 || off ||
 	    flags != (MAP_PRIVATE | MAP_ANON) ||
-	    (prot & ~7) || !(prot & PROT_READ))
+	    (prot & ~7) || (prot && !(prot & PROT_READ)))
 		return -EINVAL;
 	if (len > ANON_SIZE)
 		return -ENOMEM;

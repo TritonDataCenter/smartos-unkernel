@@ -2,8 +2,27 @@ import {openAsBlob, readFileSync} from 'node:fs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {openArchive} from '../archive.mjs';
+import {commitAnonymous} from '../image.mjs';
 import {spawnArgs} from '../spawn.mjs';
 import {load, probe, describe} from '../exec.mjs';
+
+test('V8 commits only aligned anonymous ranges within a PROT_NONE reservation', () => {
+    const vm = new WebAssembly.Instance(new WebAssembly.Module(readFileSync('build/cpu.wasm'))).exports;
+    const maps = [{base:4096, length:8192, prot:0}, {base:12288, length:4096, prot:3}];
+    const commit = (base, len, prot, flags = 0x112) =>
+        commitAnonymous(vm, maps, [base, len, prot, flags, 0xffffffff, 0]);
+    assert.equal(commit(4097, 1, 7), -22);
+    assert.equal(commit(4096, 1, 7, 0x12), -22);
+    assert.equal(commit(12288, 1, 7), -12);
+    assert.equal(commit(8192, 4097, 7), -12);
+    assert.equal(commit(8192, 4096, 7), 8192);
+    assert.equal(vm.store(8192, 42), 0);
+    assert.equal(commit(8192, 4096, 1), 8192);
+    assert.equal(vm.load8(8192), 0);
+    assert.equal(vm.store(8192, 42), -1);
+    assert.equal(commit(8192, 4096, 0), 8192);
+    assert.equal(vm.load8(8192), -1);
+});
 
 test('reject truncated archives and wrong filesystem', async () => {
     await assert.rejects(openArchive(new Blob()), /outside boot archive/);

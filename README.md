@@ -115,7 +115,10 @@ files are limited to 32 MiB each and must fit in the available kernel
 heap. Guest exec and spawn support one level of #! with an absolute
 interpreter and one optional argument. The i386 recovery shell handles
 /bin/sh and /usr/bin/sh scripts. The PI's 32-bit Node interpreter can
-run --version. Executing a script also needs the V8 runtime and the
+run JavaScript such as `/usr/node/bin/node -e 'process.exit(6*7)'`. V8 reserves PROT_NONE memory without consuming user
+frames and commits page-aligned ranges inside that reservation with
+private anonymous MAP_FIXED. Unmapping a page releases the frame while
+the arena reservation lasts until exec or exit. Executing a script also needs the V8 runtime and the
 services used by that script. No process has been started by main.
 The PI test compares every byte to the independent JS archive reader.
 

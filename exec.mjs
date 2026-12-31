@@ -2,7 +2,7 @@ import {spawnArgs} from './spawn.mjs';
 import {processCall} from './process.mjs';
 import {openArchive} from './archive.mjs';
 
-import {PAGE, TOP, STACK, page, initialize, readPath, readVector} from './image.mjs';
+import {PAGE, TOP, STACK, page, commitAnonymous, initialize, readPath, readVector} from './image.mjs';
 export {load} from './image.mjs';
 
 export async function probe(module, archive, kernel) {
@@ -286,6 +286,10 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
                 continue;
             }
             const file = sys.mapFile && args[4] !== 0xffffffff;
+            if (!file && args[3] & 0x10) {
+                vm.result32(commitAnonymous(vm, mappings, args));
+                continue;
+            }
             const base = file ? sys.mapFile(...args) : sys.reserve(...args);
             if (base < 0) {
                 if (!file && !readLine && !runtime?.mountUsr) break;
@@ -293,7 +297,7 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
                 continue;
             }
             const length = args[1], prot = args[2];
-            if (!file) segment(vm, base, length, new Uint8Array(), prot);
+            if (!file && prot) segment(vm, base, length, new Uint8Array(), prot);
             mappings.push({base, length, prot});
             vm.result32(base);
         } else if (sys?.brk32 && event === 256 && vm.ax() === 17n) {

@@ -9,6 +9,27 @@ export function page(vm, va, flags) {
     return new Uint8Array(vm.memory.buffer, Number(ptr), PAGE);
 }
 
+// PROT_NONE reserves address space without allocating frames. V8 commits
+// private, zero-filled pages inside that reservation using MAP_FIXED.
+export function commitAnonymous(vm, mappings, [addr, length, prot, flags, fd, offset]) {
+    if ((flags & ~0x80000040) !== 0x112 || fd !== 0xffffffff || offset ||
+        !length || addr % PAGE || prot > 7 || (prot && !(prot & 1))) return -22;
+    if (!mappings.some(m => m.prot === 0 && addr >= m.base &&
+        addr + length <= m.base + Math.ceil(m.length / PAGE) * PAGE)) return -12;
+    const rc = vm.unmap32(addr, length);
+    if (rc) return rc;
+    if (prot) {
+        const permissions = 4 | (prot & 2) | (prot >> 2);
+        for (let i = 0; i < length; i += PAGE) {
+            if (!vm.map(BigInt(addr + i), permissions)) {
+                if (i) vm.unmap32(addr, i);
+                return -12;
+            }
+        }
+    }
+    return addr;
+}
+
 // Load the two ELF32 objects the kernel maps for a dynamic exec.
 export function load(vm, bytes, base) {
     const elf = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
