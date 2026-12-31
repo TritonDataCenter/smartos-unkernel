@@ -213,21 +213,24 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
                 vm.result32(packed);
                 continue;
             }
-            const vector = spawn ? packed.argv : readVector(vm, args[1]);
+            let vector = spawn ? packed.argv : readVector(vm, args[1]);
             const env = spawn ? packed.environment : readVector(vm, args[2]);
             if (name == null || !vector || !env) {
                 vm.result32(-14);
                 continue;
             }
+            runtime.script = undefined;
             const error = sys.prepareImage(args[0]);
             if (error) {
                 vm.result32(error);
                 continue;
             }
+            if (runtime.script)
+                vector = [...runtime.script, name, ...vector.slice(1)];
             const next = runtime.create();
             let image;
             try {
-                image = initialize(next, runtime.image, interpreter, name, vector, env);
+                image = initialize(next, runtime.image, interpreter, runtime.script?.[0] ?? name, vector, env);
             } catch (e) {
                 vm.result32(e.message === 'Guest arguments too long' ? -7 : -8);
                 continue;

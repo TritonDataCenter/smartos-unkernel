@@ -111,7 +111,12 @@ vmem buffers for the files. It checks two uncompressed i386 ELFs, copies
 them to the host and unmounts boot_ufs after the linker run. Use a trusted local PI only.
 The boot reader assumes valid filesystem metadata. It is a standalone
 reader, separate from the kernel VFS and its pathname lookup. The two
-files are limited to 4 MiB each. No process has been started by main.
+files are limited to 32 MiB each and must fit in the available kernel
+heap. Guest exec and spawn support one level of #! with an absolute
+interpreter and one optional argument. The i386 recovery shell handles
+/bin/sh and /usr/bin/sh scripts. The PI's 32-bit Node interpreter can
+run --version. Executing a script also needs the V8 runtime and the
+services used by that script. No process has been started by main.
 The PI test compares every byte to the independent JS archive reader.
 
 ## Independent user-mode test

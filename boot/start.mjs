@@ -44,6 +44,11 @@ export async function start(module, mib = 128, read, {clock = realtime, guest} =
             if (stage === 15)
                 throw Error('Could not reserve ' + a + ' MiB for the kernel. Choose a smaller heap in Settings.');
             // Copy before boot_ufs releases the resident buffer.
+            if (stage === 13) {
+                const line = new TextDecoder().decode(new Uint8Array(kernel.memory.buffer, a, b));
+                guest.script = line.split(/ +/, 2).filter(Boolean);
+                return;
+            }
             if (stage === 12) {
                 guest.image = new Uint8Array(kernel.memory.buffer, a, b).slice();
                 return;

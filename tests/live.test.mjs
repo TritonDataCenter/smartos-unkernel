@@ -1484,6 +1484,23 @@ test('standalone shell mounts /usr for real guest text utilities', pi, async () 
     assert.ok(result.execs.some(e => e.name === '/usr/bin/grep'));
 });
 
+test('large guest Node executable and script arguments pass through the PI loader', pi, async () => {
+    const shell = guest(cpu, undefined, ['/sbin/sh', '-c', '/usr/node/bin/node --version && dmesg']);
+    shell.mountUsr = true;
+    const fd = openSync(process.env.PI, 'r');
+    try {
+        const {result} = await start(boot, undefined, (offset, dst) =>
+            readSync(fd, dst, 0, dst.length, offset), {guest:shell});
+        assert.equal(result.exitCode, 0);
+        assert.match(result.output, /^v0\.10\.\d+\n/);
+        assert.deepEqual(result.execs.find(e => e.name === '/usr/bin/dmesg')?.argv,
+            ['/usr/bin/sh', '/usr/bin/dmesg']);
+        assert.ok(result.execs.some(e => e.name === '/usr/bin/date'));
+    } finally {
+        closeSync(fd);
+    }
+});
+
 test('positioned reads preserve shared offsets and retain the high word of pread64', pi, async () => {
     const {vm} = guest(cpu);
     const page = new Uint8Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
