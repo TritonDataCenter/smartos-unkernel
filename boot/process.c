@@ -18,6 +18,7 @@
 __attribute__((import_module("host"), import_name("enter")))
 extern void enter_user(void);
 extern void console_init(void);
+extern void boot_initial_task(proc_t *);
 extern int64_t getpid(void), getuid(void), getgid(void);
 
 static struct pid parent_id, child_id = { .pid_id = 1, .pid_ref = 1 };
@@ -49,6 +50,8 @@ run_process(void)
 	CR_LPRIV(&root) = priv_fullset;
 	boot_zone.zone_privset = &priv_fullset;
 	PTOU(p)->u_cmask = 022;
+	boot_initial_task(p);
+	psecflags_default(&p->p_secflags);
 	p->p_model = DATAMODEL_ILP32;
 	p->p_as = &space;
 	p->p_stat = SRUN;

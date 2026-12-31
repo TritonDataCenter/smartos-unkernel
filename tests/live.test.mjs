@@ -158,6 +158,9 @@ test('stock init launches configd and checkpoints the archive repository byte fo
     assert.ok(result.doorCalls > 40000, 'restarter uses the repository session door');
     assert.ok(unmaps.some(base => base >= 0x60000000), 'linker unloads object pages');
     assert.ok(result.opens.some(o => o.path?.endsWith('/system-filesystem-root:default.log') && o.result >= 0));
+    assert.ok(result.execs.some(e => e.name === '/sbin/sh' &&
+        e.argv.at(-1) === 'exec /lib/svc/method/fs-root'));
+    assert.ok(result.opens.some(o => o.path === '/lib/svc/share/fs_include.sh' && o.result >= 0));
     assert.equal(ports[0], 0x100);
     assert.ok(result.children.some(child => child.pid === 6 && child.code === 0));
     assert.ok(!result.children.some(child => child.pid === 7));
@@ -839,6 +842,9 @@ test('door RPC switches processes and transfers the session descriptor on reply'
         assert.equal(sys.attachDoor(0, 4096, 0x804, 4224, 4352, 4), 0);
         assert.equal(sys.parkServer(), 0);
         const client = file(5, 4096, 0);
+        put(7000, 12);
+        put(7004, 37);
+        assert.equal(sys.methodCred(91, 2, 7000), 0);
         assert.equal(sys.doorCred(5120), -22);
         assert.equal(sys.beginCall(client, 8192), -14);
         assert.equal(sys.beginCall(client, 4608), -132);
@@ -858,6 +864,9 @@ test('door RPC switches processes and transfers the session descriptor on reply'
         assert.equal(get(sp + 20), 42);
         assert.equal(sys.doorCred(5120), 0);
         assert.equal(get(5132), 1);
+        const cred = 5120 + get(5124);
+        assert.deepEqual([get(cred + 24), get(cred + 28), get(cred + 32)], [2, 12, 37]);
+        assert.equal(sys.methodCred(92, 0, 0), 0); // server retains its own list
         assert.equal(sys.processInfo(186, 29, 20, 5632, 4), 0);
         assert.equal(get(5632), 0x100);
         const session = ctl(0, 57, 9, 0xc1);
@@ -1036,5 +1045,43 @@ test('SMF logs leave room for SQLite temporary files and release slots on unlink
         assert.equal(fd, 3);
         assert.equal(file(3, fd, 4096, 16), 0);
         assert.equal(file(6, fd), 0);
+    }});
+});
+
+test('root method context checks credentials and isolates fork group updates', pi, async () => {
+    const {vm} = guest(cpu);
+    const words = new Uint32Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 1024);
+    await run({vm, enter(sys) {
+        const call = sys.methodCred;
+        assert.equal(call(203, 0, -1), 0);
+        assert.equal(call(202, -1, 0), 0);
+        assert.equal(call(202, 1, 0), -48);
+        assert.equal(call(203, 0, 1), -48);
+        words.set([1, 0, -1, 7, 0]); // POP_AND, P_PID, P_MYID, P_ALL
+        assert.equal(call(2, 4096, 1, 4128), 0);
+        words[8] = 1;
+        assert.equal(call(2, 4096, 1, 4128), -48);
+        assert.equal(call(2, 4096, 3, 8192), -14);
+        words.set([0, 12, 34]);
+        assert.equal(call(91, 3, 4096), 0);
+        assert.equal(call(91, 65, 4096), -22);
+        assert.equal(call(91, 1, 8192), -14);
+        assert.equal(call(92, 1, 4096), -22);
+        assert.equal(call(70, 2), 0);
+        const task = call(70, 1);
+        assert.ok(task > 0);
+        assert.equal(sys.fork32(0, 0), 2);
+        assert.equal(call(70, 1), task);
+        assert.equal(call(70, 0, -1, 0), -22);
+        assert.equal(call(70, 0, 1, 0), -48);
+        assert.equal(call(70, 0, 0, 1), task + 1);
+        assert.equal(call(70, 0, 0, 0), -13);
+        assert.equal(call(92, 0), 3);
+        assert.equal(call(91, 0, 0), 0);
+        assert.equal(call(92, 0), 0);
+        sys.finishChild(0);
+        assert.equal(call(70, 1), task);
+        assert.equal(call(92, 3, 4128), 3);
+        assert.deepEqual([...words.slice(8, 11)], [0, 12, 34]);
     }});
 });

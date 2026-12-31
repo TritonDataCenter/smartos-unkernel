@@ -7,6 +7,9 @@ export function processCall(vm, sys, args, top, size) {
         case 13: case 37: case 39: case 60: case 63: case 82: case 186: case 227: case 229:
             vm.result32(sys.processInfo(call, ...args));
             break;
+        case 2: case 70: case 91: case 92: case 202: case 203:
+            vm.result32(sys.methodCred(call, a, b, c));
+            break;
         case 182: {
             const rc = sys.portCall(...args);
             if (a === 5 && rc === -11) {

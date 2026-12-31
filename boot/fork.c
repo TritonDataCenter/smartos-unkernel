@@ -12,6 +12,7 @@
 #include <vm/as.h>
 
 #include "host.h"
+extern void boot_copy_cred(proc_t *, unsigned);
 #include "contracts.h"
 #include "doors.h"
 extern void save_files(unsigned), restore_files(unsigned);
@@ -47,6 +48,7 @@ activate(proc_t *p, klwp_t *active)
 {
 	kthread_t *t = curthread;
 	t->t_procp = p;
+	t->t_cred = p->p_cred;
 	t->t_plockp = &p->p_lock;
 	t->t_lwp = CPU->cpu_lwp = active;
 	p->p_tlist = t;
@@ -115,7 +117,8 @@ fork32(int op, unsigned flags)
 	p->p_sessp = parent->p_sessp;
 	p->p_pgidp = parent->p_pgidp;
 	p->p_model = parent->p_model;
-	p->p_cred = parent->p_cred;
+	boot_copy_cred(p, index);
+	p->p_secflags = parent->p_secflags;
 	p->p_zone = parent->p_zone;
 	p->p_lockp = &slot->lock;
 	p->p_stat = SRUN;

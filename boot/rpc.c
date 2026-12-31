@@ -102,7 +102,7 @@ dispatch_call(uint32_t top, uint32_t space)
 	return sp;
 }
 
-/* Root in the bootstrap zone has no supplementary groups or audit data. */
+/* The i386 caller receives the client group list after the fixed fields. */
 __attribute__((export_name("doorCred")))
 int
 door_cred(uint32_t addr)
@@ -114,11 +114,14 @@ door_cred(uint32_t addr)
 	uc->uc_privoff = UCRED_PRIV_OFF;
 	uc->uc_credoff = UCRED_AUD_OFF;
 	uc->uc_size = uc->uc_credoff + sizeof (prcred_t);
+	cred_t *c = rpc.client->p_cred;
+	unsigned count = c->cr_grps ? c->cr_grps->crg_ngroups : 0;
+	if (count > 1)
+		uc->uc_size += (count - 1) * sizeof (gid_t);
 	if (uc->uc_size > sizeof (storage))
 		return -EOVERFLOW;
 	uc->uc_pid = rpc.client->p_pid;
 	uc->uc_zoneid = rpc.client->p_zone->zone_id;
-	cred_t *c = rpc.client->p_cred;
 	cred2prpriv(c, UCPRIV(uc));
 	prcred_t *pr = UCCRED(uc);
 	pr->pr_euid = c->cr_uid;
@@ -127,6 +130,9 @@ door_cred(uint32_t addr)
 	pr->pr_egid = c->cr_gid;
 	pr->pr_rgid = c->cr_rgid;
 	pr->pr_sgid = c->cr_sgid;
+	pr->pr_ngroups = count;
+	if (count)
+		bcopy(c->cr_grps->crg_groups, pr->pr_groups, count * sizeof (gid_t));
 	return -copyout(uc, (void *)(uintptr_t)addr, uc->uc_size);
 }
 

@@ -462,6 +462,22 @@ The worker generates the privilege tables with illumos privs.awk and
 uses priv_fillset for the global zone privilege limit. These queries let
 libc size its user credential buffers. Privilege enforcement is incomplete.
 
+### Service method credentials
+
+On the reference PI, svc.startd forks the filesystem root method.
+Its child executes /sbin/sh and reads /lib/svc/method/fs-root and the
+SMF include files. This verifies method entry. Mounting /usr from the
+compressed /usr.lgz volume and reaching online state are still pending. Each child inherits
+a private copy of the bootstrap credential and up to 64 supplementary
+groups. Door servers see the calling process's groups. The adapter
+supports setgroups, getgroups and setregid/setreuid requests that keep
+the root identity. It uses the illumos psecflags defaults and accepts
+self-targeted requests only if they leave those defaults intact. Other
+identity or security policy changes return ENOTSUP. Task IDs inherit
+across fork and can be replaced within project 0. TASK_FINAL prevents
+further replacement. Task accounting and project changes are absent. This bootstrap
+worker does not isolate services from one another.
+
 ### Repository door
 
 The reference daemon creates its public door, sets the request size
