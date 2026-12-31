@@ -1,0 +1,113 @@
+/* Single address-space harness. One fresh wasm instance per exec. */
+#include <kw_emu.h>
+
+_Static_assert(KW_ABI_VERSION == 10, "check kwemu event and register layout");
+#define EXPORT(name) __attribute__((export_name(#name)))
+#define PAGE 4096
+#define NPAGES 4096
+#define PTE_PA(pte) (((pte) >> 10) << 12)
+#define PTE(ppn) (((uint64_t)(ppn) << 10) | 1)
+
+static _Alignas(64) uint8_t storage[KW_CPU_SIZE];
+static struct kw_cpu *const cpu = (struct kw_cpu *)storage;
+static struct kw_x64_regs regs;
+static _Alignas(PAGE) uint64_t ram[NPAGES][PAGE / 8];
+static unsigned next = 2; /* Reserve frame zero and the root table. */
+
+/* Sv48 layout used by kwemu on both ISAs. Return zero on failure.
+ * Tables are never user-mapped. Leaf permissions are ELF PF_R/W/X. */
+static uint64_t *
+walk(uint64_t va, unsigned flags)
+{
+	if (va >= (1ULL << 48))
+		return 0;
+	uint64_t *table = ram[1];
+	for (int shift = 39; shift >= 12; shift -= 9) {
+		uint64_t *pte = &table[(va >> shift) & 511];
+		if (!*pte) {
+			if (!flags || next == NPAGES)
+				return 0;
+			*pte = PTE(next++);
+			if (shift == 12) {
+				*pte |= 0xd0 | ((flags & 4) >> 1) |
+				    ((flags & 2) << 1) | ((flags & 1) << 3);
+			}
+		} else if (shift == 12 && flags) {
+			return 0;
+		}
+		if (shift == 12)
+			return pte;
+		table = ram[*pte >> 10];
+	}
+	return 0;
+}
+
+EXPORT(map) uintptr_t
+map(uint64_t va, unsigned flags)
+{
+	if ((va & (PAGE - 1)) || !va || flags > 7 || !(flags & 4))
+		return 0;
+	uint64_t *pte = walk(va, flags);
+	return pte ? (uintptr_t)ram + PTE_PA(*pte) : 0;
+}
+
+EXPORT(start) int
+start(uint64_t entry, uint64_t sp, unsigned bits)
+{
+	if ((bits != 32 && bits != 64) || cpu->phys_base)
+		return 0;
+	kw_cpu_init(cpu, sizeof (storage));
+	cpu->phys_base = (uintptr_t)ram;
+	kw_set_pgd(cpu, PAGE);
+	regs.rip = entry;
+	regs.gpr[4] = sp;
+	regs.rflags = 0x202;
+	regs.mxcsr = 0x1f80;
+	regs.fpu_cw = 0x37f;
+	regs.xcr0 = 3;
+	/* kwemu's flat user descriptors, indexed ES, CS, SS, DS. */
+	for (unsigned i = 0; i < 4; i++) {
+		uint16_t sel = i == 1 ? (bits == 32 ? 0x23 : 0x33) : 0x2b;
+		if (kw_x64_load_segment(&regs, i, sel))
+			return 0;
+	}
+	return 1;
+}
+
+static int
+fetch(uint64_t va)
+{
+	uint64_t *pte = walk(va, 0);
+	if (!pte || !(*pte & 8))
+		return -1;
+	return ((uint8_t *)ram)[PTE_PA(*pte) + (va & (PAGE - 1))];
+}
+
+enum { SYSCALL_ILLUMOS = 0x100, FASTTRAP_ILLUMOS };
+
+/* kwemu reports software interrupts other than int3/int80 as #GP.
+ * Only consume matching instructions. Preserve all other event PCs. */
+EXPORT(run) unsigned
+run(unsigned budget)
+{
+	if (!cpu->phys_base)
+		return KW_EV_ILLEGAL;
+	cpu->budget = budget;
+	unsigned event = kw_x64_run(cpu, &regs);
+	if (event == KW_EV_SYSCALL && (cpu->ev.insn == KW_SYSCALL_64 ||
+	    cpu->ev.insn == KW_SYSCALL_SYSENTER ||
+	    cpu->ev.insn == KW_SYSCALL_COMPAT))
+		return SYSCALL_ILLUMOS;
+	if (event != KW_EV_GPF || cpu->ev.insn != 0 || fetch(regs.rip) != 0xcd)
+		return event;
+	int vector = fetch(regs.rip + 1);
+	if (vector != 0xd2 && !(vector == 0x91 && regs.is_compat))
+		return event;
+	regs.rip += 2;
+	return vector == 0xd2 ? FASTTRAP_ILLUMOS : SYSCALL_ILLUMOS;
+}
+
+EXPORT(pc) uint64_t pc(void) { return regs.rip; }
+EXPORT(ax) uint64_t ax(void) { return regs.gpr[0]; }
+EXPORT(fault) uint64_t fault(void) { return cpu->ev.addr; }
+EXPORT(count) uint64_t count(void) { return cpu->icount; }
