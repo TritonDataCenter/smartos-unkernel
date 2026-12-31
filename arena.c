@@ -28,7 +28,7 @@ __attribute__((export_name("reserve")))
 int
 reserve(uint32_t hint, uint32_t len, int prot, int flags, int fd, int off)
 {
-	flags &= ~_MAP_NEW;
+	flags &= ~(_MAP_NEW | MAP_NORESERVE);
 	size_t align = 4096;
 	if (flags & MAP_ALIGN) {
 		flags &= ~MAP_ALIGN;

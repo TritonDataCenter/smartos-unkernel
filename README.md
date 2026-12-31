@@ -313,7 +313,8 @@ contract templates and opens /etc/inittab.
 
 ### First child
 
-The bootstrap fork adapter supports one child at a time. At forksys, the
+The bootstrap fork adapter supports one child per parent, up to three
+levels deep. At forksys, the
 worker copies the stopped kwemu instance into a second instance. It runs
 the child first with its own proc_t, LWP, memory and descriptor table.
 Open file descriptions, including offsets, are shared. A successful exec
@@ -358,8 +359,10 @@ with ENOTSUP until sockfs is available.
 
 Without a process contract template, init treats the smf inittab line
 as a normal sysinit command. PID 4 execs /lib/svc/bin/svc.startd.
-At the one-child limit its daemonizing fork fails. The console prints
-the failure and init requests maintenance mode.
+The daemonizing fork starts PID 5, which changes directory to / and
+redirects descriptors using /dev/null. Its parent stays suspended
+until it exits. This does not yet start managed services. The bootstrap
+descriptor limit is 32. fstatvfs64 reports the read-only UFS geometry.
 
 Directory reads resume from the start of the containing UFS block and
 skip records already returned. The PI test reads all 192 entries in

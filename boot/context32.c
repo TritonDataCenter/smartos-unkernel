@@ -7,6 +7,7 @@
 #include <sys/resource.h>
 #include <sys/synch.h>
 #include <sys/synch32.h>
+#include "host.h"
 
 __attribute__((import_module("user"), import_name("reg32")))
 extern uint32_t reg32(unsigned);
@@ -21,6 +22,13 @@ stack_limit(uint32_t addr, uint32_t bytes)
 {
 	struct rlimit32 rl = { bytes, bytes };
 	return -copyout(&rl, (void *)(uintptr_t)addr, sizeof (rl));
+}
+
+__attribute__((export_name("fileLimit")))
+int
+file_limit(uint32_t addr)
+{
+	return stack_limit(addr, BOOT_NFDS);
 }
 
 static void

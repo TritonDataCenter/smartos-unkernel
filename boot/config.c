@@ -8,6 +8,8 @@ int
 config(int which)
 {
 	switch (which) {
+	case _CONFIG_STACK_PROT:
+		return PROT_READ | PROT_WRITE;
 	case _CONFIG_PAGESIZE:
 		return sysconfig(_CONFIG_PAGESIZE);
 	case _CONFIG_NGROUPS:
@@ -17,7 +19,7 @@ config(int which)
 	case _CONFIG_XOPEN_VER:
 		return sysconfig(_CONFIG_XOPEN_VER);
 	case _CONFIG_CHILD_MAX:
-		return 2;
+		return BOOT_FORK_DEPTH + 1;
 	case _CONFIG_OPEN_FILES:
 		return BOOT_NFDS;
 	case _CONFIG_NPROC_CONF:

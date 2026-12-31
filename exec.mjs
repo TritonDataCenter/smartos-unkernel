@@ -47,12 +47,12 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
     const opens = [], children = [], execs = [];
     let socketRequests = 0;
     let event, args, exitCode, clocks = 0, origin = 0n, instructions = 0n;
-    for (let step = 0; step <= 4096; step++) {
+    for (let step = 0; step <= 8192; step++) {
         const before = vm.count();
         event = vm.run(1_000_000);
         instructions += vm.count() - before;
         args = event === 256 ? Array.from({length: 6}, (_, i) => Number(vm.arg32(i))) : [];
-        if (step === 4096 || instructions - origin >= 20_000_000n) break;
+        if (step === 8192 || instructions - origin >= 40_000_000n) break;
         if (event === 0) continue;
         trace?.(event, Number(vm.ax()), args, vm);
         if (event === 256 && vm.ax() === 247n) socketRequests++;
@@ -65,7 +65,7 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
             }
             // All kwemu pointers are offsets in the same wasm module layout.
             // Copy while stopped at the syscall, before writing either return pair.
-            parent = {vm, app, linker, fds, pid, firstMap: mappings.length};
+            parent = {previous: parent, vm, app, linker, fds, pid, firstMap: mappings.length};
             const clone = runtime.create();
             new Uint8Array(clone.memory.buffer).set(new Uint8Array(vm.memory.buffer));
             runtime.vm = vm = clone;
@@ -107,7 +107,7 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
                 runtime.vm = vm = parent.vm;
                 ({app, linker, fds} = parent);
                 vm.pair32(BigInt(parent.pid));
-                parent = undefined;
+                parent = parent.previous;
                 continue;
             }
             exitCode = args[0] & 255;
@@ -150,7 +150,7 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
             const pos = sys.seek(args[0], offset, args[wide ? 3 : 2]);
             if (wide && pos >= 0) vm.pair32(BigInt(pos));
             else vm.result32(pos);
-        } else if (sys?.fileCall && event === 256 && [3, 4, 5, 6, 10, 18, 28, 33, 54, 62, 68, 69, 81, 88, 90, 134, 183, 213, 215, 216, 217, 225, 237].includes(Number(vm.ax()))) {
+        } else if (sys?.fileCall && event === 256 && [3, 4, 5, 6, 10, 12, 18, 28, 33, 54, 62, 68, 69, 81, 88, 90, 134, 183, 213, 215, 216, 217, 219, 225, 237].includes(Number(vm.ax()))) {
             const call = Number(vm.ax());
             if (call === 183 && (args[1] !== 1 || args[2] || args[3])) break;
             const at = call === 68 || call === 69;
@@ -198,9 +198,9 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
         }
     }
     const path = event === 256 && vm.ax() === 209n ? readPath(vm, args[0]) : undefined;
-    if (parent) {
+    for (let saved = parent; saved; saved = saved.previous) {
         sys.finishChild(-1);
-        runtime.vm = parent.vm;
+        runtime.vm = saved.vm;
     }
     const output = consoleText(sys);
     return {program: argv[0], pid: parent?.pid ?? 1, children, execs, socketRequests, exitCode, output, path, paths, opens, objects, args, queries, mappings, interpreter: app.interp, entry: linker.entry, clocks, event,

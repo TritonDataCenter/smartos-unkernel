@@ -85,7 +85,7 @@ __attribute__((export_name("identity")))
 int64_t
 identity(int call)
 {
-	if (curproc != &child && curproc->p_parent != &child)
+	if (curproc->p_zone != &boot_zone)
 		__builtin_trap();
 	switch (call) {
 	case SYS_getpid: return getpid();
@@ -104,7 +104,7 @@ __attribute__((export_name("processInfo")))
 int
 process_info(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t e)
 {
-	if (curproc != &child && curproc->p_parent != &child)
+	if (curproc->p_zone != &boot_zone)
 		__builtin_trap();
 	switch (call) {
 	case SYS_lwp_park:
@@ -153,7 +153,7 @@ int
 brk32(uint32_t base, uint32_t requested)
 {
 	proc_t *p = curproc;
-	if ((p != &child && p->p_parent != &child) || !base || base >= 0x40000000)
+	if (p->p_zone != &boot_zone || !base || base >= 0x40000000)
 		return -EINVAL;
 	if (!p->p_brkbase)
 		p->p_brkbase = (caddr_t)(uintptr_t)base;

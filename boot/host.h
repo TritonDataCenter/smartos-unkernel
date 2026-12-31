@@ -1,6 +1,7 @@
 #pragma once
 
 #define BOOT_NFDS 32
+#define BOOT_FORK_DEPTH 3
 
 __attribute__((import_module("host"), import_name("stop"), noreturn))
 extern void host_stop(void);

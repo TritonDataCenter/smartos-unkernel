@@ -4,6 +4,7 @@
 #include <sys/pathname.h>
 #include <sys/errno.h>
 #include <sys/dirent.h>
+#include <sys/statvfs.h>
 #include <sys/systm.h>
 
 __attribute__((import_module("user"), import_name("load8")))
@@ -172,4 +173,23 @@ boot_entries(ino_t ino, size_t *pos, uint32_t addr, unsigned len, int wide)
 		*pos = cursor.loc;
 	}
 	return used;
+}
+
+int
+boot_statfs(uint32_t buf)
+{
+	struct fs *fs = &ufs_devp->un_fs.di_fs;
+	statvfs64_32_t st = {0};
+	st.f_bsize = fs->fs_bsize;
+	st.f_frsize = fs->fs_fsize;
+	st.f_blocks = fs->fs_dsize;
+	st.f_bfree = (uint64_t)fs->fs_cstotal.cs_nbfree * fs->fs_frag +
+	    fs->fs_cstotal.cs_nffree;
+	st.f_files = (uint64_t)fs->fs_ncg * fs->fs_ipg;
+	st.f_ffree = fs->fs_cstotal.cs_nifree;
+	st.f_fsid = 1;
+	bcopy("ufs", st.f_basetype, 4);
+	st.f_flag = ST_RDONLY;
+	st.f_namemax = MAXNAMLEN;
+	return -copyout(&st, (void *)(uintptr_t)buf, sizeof (st));
 }

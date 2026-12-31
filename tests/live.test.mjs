@@ -116,6 +116,8 @@ test('stock init enters main, queries its zone and opens the state file', pi, as
         pid: 3, name: '/sbin/soconfig', argv: ['/sbin/soconfig', '-d', '/etc/sock2path.d']
     });
     assert.ok(result.execs.some(e => e.pid === 4 && e.name === '/lib/svc/bin/svc.startd'));
+    assert.ok(result.opens.some(o => o.path === '/dev/null' && o.result === 0));
+    assert.doesNotMatch(result.output, /Can't daemonize/);
     assert.equal(result.socketRequests, 22);
     assert.ok(result.opens.some(o => o.path === '/etc/svc/volatile/init-next.state' && o.result >= 0));
     assert.ok(result.opens.some(o => o.path === '/etc/inittab' && o.result >= 0));
@@ -321,7 +323,14 @@ test('fork isolates descriptor flags, shares offsets and exposes one wait record
         assert.equal(sys.identity(20), (1n << 32n) | 2n);
         assert.equal(sys.fileCall(3, fd, 5120, 1), 1);
         assert.equal(sys.fileCall(62, fd, 2, 1), 0);
+        assert.equal(sys.fork32(0, 0), 3);
+        assert.equal(sys.identity(20), (2n << 32n) | 3n);
+        assert.equal(sys.fork32(0, 0), 4);
         assert.equal(sys.fork32(0, 0), -11);
+        sys.finishChild(42);
+        assert.equal(sys.wait32(0, 4, 4352, 1), 0);
+        sys.finishChild(7);
+        assert.equal(sys.wait32(0, 3, 4352, 1), 0);
         sys.finishChild(23);
         assert.equal(sys.identity(20), 1n);
         assert.equal(sys.fileCall(62, fd, 1), 0);
@@ -393,5 +402,34 @@ test('small directory reads retain all entries across the PI /lib block boundary
         }
         assert.equal(entries, 192);
         assert.ok(last > 4096);
+    }});
+});
+
+test('daemon setup can redirect descriptors and inspect the archive filesystem', pi, async () => {
+    const {vm} = guest(cpu);
+    const page = new Uint8Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
+    const data = new DataView(page.buffer, page.byteOffset, page.length);
+    const put = path => page.set(new TextEncoder().encode(path + '\0'));
+    await run({vm, enter(sys) {
+        const file = sys.fileCall;
+        assert.equal(sys.fileLimit(4352), 0);
+        assert.equal(data.getUint32(256, true), 32);
+        put('/');
+        assert.equal(file(12, 4096), 0);
+        put('/sbin/init');
+        assert.equal(file(12, 4096), -20);
+        const fd = file(5, 4096, 0);
+        assert.equal(file(219, fd, 4352), 0);
+        assert.equal(data.getUint32(256, true), 4096);
+        put('/dev/null');
+        const nul = file(5, 4096, 2);
+        assert.equal(file(62, nul, 9, 32), -9);
+        assert.equal(file(62, nul, 36, fd), fd);
+        assert.equal(file(62, fd, 1), 1);
+        assert.equal(file(62, nul, 9, 1), 1);
+        assert.equal(file(6, nul), 0);
+        assert.equal(file(3, fd, 4096, 5), 0);
+        assert.equal(file(4, 1, 4096, 5), 5);
+        assert.equal(sys.consoleSize(), 0);
     }});
 });

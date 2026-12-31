@@ -1,4 +1,4 @@
-/* Run a single fork child before resuming the parent. The worker owns one
+/* Run each fork child before resuming the parent. The worker owns one
  * active LWP at a time. Address spaces are separate kwemu instances. */
 #include <sys/param.h>
 #include <sys/systm.h>
@@ -11,21 +11,26 @@
 #include <sys/wait.h>
 #include <vm/as.h>
 
-extern void fork_files(void), restore_files(void);
+#include "host.h"
+extern void fork_files(unsigned), restore_files(unsigned);
 extern char canonical[MAXPATHLEN];
-static char saved_path[MAXPATHLEN];
 extern caddr32_t user_stack;
 extern uint32_t object_base;
-static struct pid id;
-static struct plock lock;
-static struct as space;
-static proc_t offspring;
-static klwp_t lwp;
-static klwp_t *saved_lwp;
-static k_sigset_t saved_mask;
-static uint8_t saved_unpark;
-static uint32_t saved_stack, saved_base;
-static int status, notify_parent;
+
+static struct child_slot {
+	struct pid id;
+	struct plock lock;
+	struct as space;
+	proc_t process;
+	klwp_t lwp;
+	klwp_t *saved_lwp;
+	k_sigset_t saved_mask;
+	uint8_t saved_unpark;
+	uint32_t saved_stack, saved_base;
+	char saved_path[MAXPATHLEN];
+	int notify_parent;
+} slots[BOOT_FORK_DEPTH];
+static unsigned depth;
 static pid_t last_pid = 1;
 
 static void
@@ -42,19 +47,20 @@ __attribute__((export_name("fork32")))
 int
 fork32(int op, unsigned flags)
 {
-	proc_t *parent = curproc, *p = &offspring;
+	proc_t *parent = curproc;
 	if (op != 0 && op != 1)
 		return -ENOTSUP;
 	if (flags & ~(FORK_NOSIGCHLD | FORK_WAITPID))
 		return -EINVAL;
-	if (parent == p || parent->p_child || last_pid >= 32767)
+	if (depth == BOOT_FORK_DEPTH || parent->p_child || last_pid >= 32767)
 		return -EAGAIN;
-	bzero(p, sizeof (*p));
-	bzero(&lwp, sizeof (lwp));
-	notify_parent = !(flags & FORK_NOSIGCHLD);
-	id.pid_id = ++last_pid;
-	id.pid_ref = 1;
-	p->p_pidp = &id;
+	struct child_slot *slot = &slots[depth];
+	bzero(slot, sizeof (*slot));
+	proc_t *p = &slot->process;
+	slot->notify_parent = !(flags & FORK_NOSIGCHLD);
+	slot->id.pid_id = ++last_pid;
+	slot->id.pid_ref = 1;
+	p->p_pidp = &slot->id;
 	p->p_parent = parent;
 	p->p_ppid = parent->p_pid;
 	p->p_sessp = parent->p_sessp;
@@ -62,9 +68,9 @@ fork32(int op, unsigned flags)
 	p->p_model = parent->p_model;
 	p->p_cred = parent->p_cred;
 	p->p_zone = parent->p_zone;
-	p->p_lockp = &lock;
+	p->p_lockp = &slot->lock;
 	p->p_stat = SRUN;
-	p->p_as = &space;
+	p->p_as = &slot->space;
 	p->p_brkbase = parent->p_brkbase;
 	p->p_brksize = parent->p_brksize;
 	p->p_user = parent->p_user;
@@ -72,19 +78,19 @@ fork32(int op, unsigned flags)
 	p->p_ignore = parent->p_ignore;
 	p->p_flag = parent->p_flag & (SJCTL | SNOWAIT | SUGID);
 	p->p_lwpcnt = p->p_lwprcnt = p->p_lwpid = 1;
-	lwp.lwp_thread = curthread;
-	lwp.lwp_procp = p;
-	saved_lwp = curthread->t_lwp;
-	saved_mask = curthread->t_hold;
-	saved_unpark = curthread->t_unpark;
+	slot->lwp.lwp_thread = curthread;
+	slot->lwp.lwp_procp = p;
+	slot->saved_lwp = curthread->t_lwp;
+	slot->saved_mask = curthread->t_hold;
+	slot->saved_unpark = curthread->t_unpark;
 	curthread->t_unpark = 0;
-	bcopy(canonical, saved_path, MAXPATHLEN);
-	saved_stack = user_stack;
-	saved_base = object_base;
+	bcopy(canonical, slot->saved_path, MAXPATHLEN);
+	slot->saved_stack = user_stack;
+	slot->saved_base = object_base;
 	parent->p_child = p;
 	parent->p_tlist = NULL;
-	fork_files();
-	activate(p, &lwp);
+	fork_files(depth++);
+	activate(p, &slot->lwp);
 	return p->p_pid;
 }
 
@@ -93,23 +99,27 @@ void
 finish_child(int code)
 {
 	proc_t *p = curproc;
-	if (p != &offspring || !saved_lwp)
+	if (!depth)
 		__builtin_trap();
-	restore_files();
-	bcopy(saved_path, canonical, MAXPATHLEN);
-	user_stack = saved_stack;
-	object_base = saved_base;
-	curthread->t_hold = saved_mask;
-	curthread->t_unpark = saved_unpark;
-	activate(p->p_parent, saved_lwp);
-	saved_lwp = NULL;
+	struct child_slot *slot = &slots[--depth];
+	if (p != &slot->process || !slot->saved_lwp)
+		__builtin_trap();
+	restore_files(depth);
+	bcopy(slot->saved_path, canonical, MAXPATHLEN);
+	user_stack = slot->saved_stack;
+	object_base = slot->saved_base;
+	curthread->t_hold = slot->saved_mask;
+	curthread->t_unpark = slot->saved_unpark;
+	activate(p->p_parent, slot->saved_lwp);
+	slot->saved_lwp = NULL;
 	p->p_tlist = NULL;
 	p->p_stat = SZOMB;
-	status = code & 255;
+	p->p_wdata = code & 255;
+	p->p_wcode = CLD_EXITED;
 	if (code < 0 || (curproc->p_flag & SNOWAIT) ||
 	    PTOU(curproc)->u_signal[SIGCLD - 1] == SIG_IGN)
 		curproc->p_child = NULL;
-	else if (notify_parent)
+	else if (slot->notify_parent)
 		sigaddset(&curproc->p_sig, SIGCLD);
 }
 
@@ -128,7 +138,7 @@ wait32(int type, int pid, uint32_t addr, int flags)
 	info.si_signo = SIGCLD;
 	info.si_code = CLD_EXITED;
 	info.si_pid = p->p_pid;
-	info.si_status = status;
+	info.si_status = p->p_wdata;
 	if (copyout(&info, (void *)(uintptr_t)addr, sizeof (info)))
 		return -EFAULT;
 	if (!(flags & WNOWAIT)) {
@@ -165,7 +175,7 @@ commit_exec(void)
 int
 group_call(int op, pid_t pid, pid_t pgid)
 {
-	static sess_t session;
+	static sess_t session[BOOT_FORK_DEPTH + 1];
 	proc_t *p = curproc;
 	if (op == -1) { /* kill(pid, 0) */
 		if (pid == 0 || pid == -1 || pid == p->p_pid || pid == -p->p_pgrp)
@@ -178,8 +188,8 @@ group_call(int op, pid_t pid, pid_t pgid)
 	if (op == PGRPSYS_SETPGRP || op == PGRPSYS_SETSID) {
 		if (p->p_pid == p->p_pgrp)
 			return op == PGRPSYS_SETSID ? -EPERM : p->p_sessp->s_sid;
-		session.s_sidp = p->p_pgidp = p->p_pidp;
-		p->p_sessp = &session;
+		session[depth].s_sidp = p->p_pgidp = p->p_pidp;
+		p->p_sessp = &session[depth];
 		return p->p_pid;
 	}
 	if (pid && pid != p->p_pid) {

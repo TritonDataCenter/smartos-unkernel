@@ -21,6 +21,7 @@ extern int console_output(uint32_t, uint32_t);
 extern int console_stat(const char *, struct stat64_32 *);
 extern int console_ioctl(unsigned, uint32_t);
 extern struct boot_fs_ops bufs_ops;
+extern int boot_statfs(uint32_t);
 extern int boot_entries(ino_t, size_t *, uint32_t, unsigned, int);
 extern int boot_walk(pathname_t *, pathname_t *, struct inode **, int);
 
@@ -30,13 +31,13 @@ static struct description {
 	size_t offset;
 	int access, refs;
 	struct stat64_32 st;
-} pool[BOOT_NFDS], *files[BOOT_NFDS];
+} pool[BOOT_NFDS * (BOOT_FORK_DEPTH + 1)], *files[BOOT_NFDS];
 static int fdflags[BOOT_NFDS];
 
 static struct description *
 allocate_file(void)
 {
-	for (int i = 0; i < BOOT_NFDS; i++)
+	for (int i = 0; i < BOOT_NFDS * (BOOT_FORK_DEPTH + 1); i++)
 		if (!pool[i].refs) {
 			bzero(&pool[i], sizeof (pool[i]));
 			return &pool[i];
@@ -134,7 +135,7 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c)
 	char name[MAXPATHLEN], dest[MAXPATHLEN];
 	struct stat64_32 st;
 	int error;
-	if (call == SYS_open || call == SYS_open64 || call == SYS_stat64 || call == SYS_stat ||
+	if (call == SYS_chdir || call == SYS_open || call == SYS_open64 || call == SYS_stat64 || call == SYS_stat ||
 	    call == SYS_lstat || call == SYS_lstat64 || call == SYS_access ||
 	    call == SYS_readlink || call == SYS_unlink || call == SYS_rename) {
 		error = copyinstr((char *)(uintptr_t)a, name, sizeof (name), NULL);
@@ -142,6 +143,12 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c)
 			return -error;
 	}
 	switch (call) {
+	case SYS_chdir:
+		if ((error = lookup(a, name, &st, 1)) != 0)
+			return -error;
+		if (!S_ISDIR(st.st_mode))
+			return -ENOTDIR;
+		return strcmp(name, "/") ? -ENOTSUP : 0;
 	case SYS_open:
 	case SYS_open64: {
 		int fd;
@@ -210,6 +217,18 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c)
 		if (!valid(a))
 			return -EBADF;
 		switch (b) {
+		case F_DUP2FD:
+		case F_DUP2FD_CLOEXEC:
+			if (c >= BOOT_NFDS)
+				return -EBADF;
+			if (a == c)
+				return c;
+			if (valid(c))
+				close_file(c);
+			files[c] = files[a];
+			files[c]->refs++;
+			fdflags[c] = b == F_DUP2FD ? 0 : FD_CLOEXEC;
+			return c;
 		case F_DUPFD:
 		case F_DUPFD_CLOEXEC:
 			if (c >= BOOT_NFDS)
@@ -227,6 +246,10 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c)
 		case F_SETFD: fdflags[a] = c & FD_CLOEXEC; return 0;
 		default: return -ENOTSUP;
 		}
+	case SYS_fstatvfs64:
+		if (!valid(a))
+			return -EBADF;
+		return files[a]->st.st_dev == 1 ? boot_statfs(b) : -ENOTSUP;
 	case SYS_getdents:
 	case SYS_getdents64:
 		if (!valid(a))
@@ -240,12 +263,15 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c)
 	case SYS_ioctl:
 		if (!valid(a))
 			return -EBADF;
-		return S_ISCHR(files[a]->st.st_mode) ? console_ioctl(b, c) : -ENOTTY;
+		return S_ISCHR(files[a]->st.st_mode) && files[a]->st.st_rdev == 1 ?
+		    console_ioctl(b, c) : -ENOTTY;
 	case SYS_write:
 	case SYS_read:
 		if (!valid(a) || (call == SYS_write && files[a]->access == O_RDONLY) ||
 		    (call == SYS_read && files[a]->access == O_WRONLY))
 			return -EBADF;
+		if (S_ISCHR(files[a]->st.st_mode) && files[a]->st.st_rdev == 2)
+			return call == SYS_read ? 0 : (c > INT32_MAX ? -EINVAL : (int)c);
 		if (S_ISCHR(files[a]->st.st_mode))
 			return call == SYS_write ? console_output(b, c) : console_input(b, c);
 		if (S_ISDIR(files[a]->st.st_mode))
@@ -352,28 +378,28 @@ seek(unsigned fd, int64_t delta, int whence)
 	return files[fd]->offset;
 }
 
-static struct description *parent_files[BOOT_NFDS];
-static int parent_flags[BOOT_NFDS];
+static struct description *parent_files[BOOT_FORK_DEPTH][BOOT_NFDS];
+static int parent_flags[BOOT_FORK_DEPTH][BOOT_NFDS];
 
 void
-fork_files(void)
+fork_files(unsigned depth)
 {
 	for (int i = 0; i < BOOT_NFDS; i++) {
-		parent_files[i] = files[i];
-		parent_flags[i] = fdflags[i];
+		parent_files[depth][i] = files[i];
+		parent_flags[depth][i] = fdflags[i];
 		if (valid(i))
 			files[i]->refs++;
 	}
 }
 
 void
-restore_files(void)
+restore_files(unsigned depth)
 {
 	for (int i = 0; i < BOOT_NFDS; i++) {
 		if (valid(i))
 			close_file(i);
-		files[i] = parent_files[i];
-		fdflags[i] = parent_flags[i];
+		files[i] = parent_files[depth][i];
+		fdflags[i] = parent_flags[depth][i];
 	}
 }
 
