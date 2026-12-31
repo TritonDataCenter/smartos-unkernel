@@ -75,6 +75,11 @@ archive on its own stack. On return, thread_stop
 leaves it stopped and swtch resumes the boot thread. The last line reads
 the CPU switch counter and queue depth. A worker error rejects the run.
 
+Guest clock_gettime reads wall, monotonic and thread user time. gettimeofday
+and wall-clock timestamps use browser milliseconds. nanosleep suspends the
+single worker through JSPI, so other guest threads wait as well. It does
+not deliver signals or bypass the shell timeout.
+
 The platform clock in boot/clock.c uses monotonic time for lbolt and
 deadlines, and wall time for thread creation. It supports one outstanding
 relative realtime callout at tick resolution. With no queued work the

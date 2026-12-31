@@ -1618,3 +1618,24 @@ test('curl loads its large PI shared libraries within the default heap', pi, asy
     assert.match(result.output, /^curl \d+\..*libcurl\//);
     assert.ok(result.objects.some(path => path?.includes('libcrypto')));
 });
+
+test('guest clock layouts and nanosleep suspend and resume through JSPI', pi, async () => {
+    const {vm} = guest(cpu);
+    const view = new DataView(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
+    await run({vm, async enter(sys) {
+        const clock = WebAssembly.promising(sys.clockCall);
+        assert.equal(await clock(191, 3, 4096, 12345n), 0);
+        assert.equal(view.getInt32(0, true), 12);
+        assert.equal(view.getInt32(4, true), 345000000);
+        assert.equal(await clock(156, 4096, 0, 12345n), 0);
+        assert.equal(view.getInt32(4, true), 345000);
+        assert.equal(await clock(191, 4, 8192, 0n), -14);
+        view.setInt32(0, 0, true);
+        view.setInt32(4, 1000000000, true);
+        assert.equal(await clock(199, 4096, 0, 0n), -22);
+        view.setInt32(4, 2000000, true);
+        const start = sys.monotonic();
+        assert.equal(await clock(199, 4096, 0, 0n), 0);
+        assert.ok(sys.monotonic() - start >= 2000000n);
+    }});
+});

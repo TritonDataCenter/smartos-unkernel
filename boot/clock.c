@@ -6,6 +6,10 @@
 #include <sys/cpuvar.h>
 #include <sys/disp.h>
 #include <sys/msacct.h>
+#include <sys/errno.h>
+#include <sys/syscall.h>
+#include <sys/systm.h>
+#include <sys/time.h>
 
 __attribute__((import_module("host"), import_name("now")))
 extern hrtime_t monotonic_ns(void);
@@ -80,3 +84,47 @@ idle_until_timeout(void)
 __attribute__((import_module("host"), import_name("seconds")))
 extern time_t wall_seconds(void);
 time_t gethrestime_sec(void) { return wall_seconds(); }
+
+
+/* Canonical two-word i386 timespec/timeval. JSPI suspends just this
+ * worker for the interval, as it does for the boot idle timer. */
+__attribute__((export_name("clockCall")))
+int
+clock_call(int op, uint32_t a, uint32_t b, int64_t wall_ms)
+{
+	int32_t pair[2];
+	if (op == SYS_nanosleep) {
+		if (copyin((void *)(uintptr_t)a, pair, sizeof (pair)))
+			return -EFAULT;
+		if (pair[0] < 0 || pair[1] < 0 || pair[1] >= NANOSEC)
+			return -EINVAL;
+		hrtime_t left = (hrtime_t)pair[0] * NANOSEC + pair[1];
+		hrtime_t deadline = gethrtime() + left;
+		while (left > 0) {
+			idle_ns(left > 60LL * NANOSEC ? 60LL * NANOSEC : left);
+			left = deadline - gethrtime();
+		}
+		return 0;
+	}
+	int us = op == SYS_gettimeofday;
+	if (us) {
+		b = a;
+		a = CLOCK_REALTIME;
+	}
+	hrtime_t ns;
+	switch (a) {
+	case __CLOCK_REALTIME0:
+	case CLOCK_REALTIME: ns = wall_ms * 1000000; break;
+	case CLOCK_MONOTONIC: ns = gethrtime(); break;
+	case CLOCK_VIRTUAL: ns = user_time(0); break;
+	default: return -EINVAL;
+	}
+	if (op == SYS_clock_getres) {
+		if (!b)
+			return 0;
+		ns = (a == CLOCK_REALTIME || !a) ? 1000000 : 1000;
+	}
+	pair[0] = ns / NANOSEC;
+	pair[1] = (ns % NANOSEC) / (us ? 1000 : 1);
+	return -copyout(pair, (void *)(uintptr_t)b, sizeof (pair));
+}

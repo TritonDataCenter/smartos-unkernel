@@ -80,6 +80,7 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
     const opens = [], children = [], execs = [], attachments = [];
     let socketRequests = 0;
     let event, args, exitCode, limit, clocks = 0, origin = 0n, instructions = 0n;
+    const clockCall = sys?.clockCall && WebAssembly.promising(sys.clockCall);
     const park = sys?.park && WebAssembly.promising(sys.park);
     const failures = [];
     function exitChild(code) {
@@ -321,6 +322,8 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
             }
             vm.result32(Math.min(0, to));
             if (to > 0) vm.switchLwp(from, to);
+        } else if (clockCall && event === 256 && [156n, 191n, 193n, 199n].includes(vm.ax())) {
+            vm.result32(await clockCall(Number(vm.ax()), args[0], args[1], BigInt(Date.now())));
         } else if (sys?.identity && event === 256 && processCall(vm, sys, args, TOP, STACK)) {
             continue;
         } else if (parent && event === 256 && (vm.ax() === 29n ||
