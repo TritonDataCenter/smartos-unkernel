@@ -105,15 +105,42 @@ copyinstr(const char *src, char *dst, size_t cap, size_t *used)
 
 void ovbcopy(const void *src, void *dst, size_t n) { bcopy(src, dst, n); }
 
-/* Resolve both absolute and relative paths from the read-only archive root. A symlink
- * rewrites the pending pathname, retaining its parent for relative links. */
+/* Directories in the UFS images cannot be renamed or removed. Retain
+ * the physical pathname across fork, exec and server activations. */
+char boot_cwd[MAXPATHLEN] = "/";
+
+int
+boot_absolute(char *path)
+{
+	if (*path == '/')
+		return 0;
+	if (!*path)
+		return ENOENT;
+	size_t prefix = strlen(boot_cwd), len = strlen(path);
+	int slash = prefix > 1;
+	if (prefix + slash + len >= MAXPATHLEN)
+		return ENAMETOOLONG;
+	ovbcopy(path, path + prefix + slash, len + 1);
+	bcopy(boot_cwd, path, prefix);
+	if (slash)
+		path[prefix] = '/';
+	return 0;
+}
+
+/* A symlink rewrites the pending pathname, retaining its parent for relative links. */
 int
 boot_walk(pathname_t *in, pathname_t *out, struct inode **node, int follow)
 {
 	if (!ufs_devp)
 		return ENODEV;
-	if (!in->pn_pathlen)
-		return ENOENT;
+	if (in->pn_path[0] != '/') {
+		if (in->pn_path != in->pn_buf || in->pn_bufsize < MAXPATHLEN)
+			return ENAMETOOLONG;
+		int err = boot_absolute(in->pn_path);
+		if (err)
+			return err;
+		in->pn_pathlen = strlen(in->pn_path);
+	}
 	fileid_t f = { .fi_devp = ufs_devp };
 	char component[MAXNAMELEN];
 	unsigned links = 0;

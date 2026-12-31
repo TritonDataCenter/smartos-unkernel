@@ -267,7 +267,7 @@ copy_path(uint32_t addr, char *path)
 		if (*src != '/' || dst == path || dst[-1] != '/')
 			*dst++ = *src;
 	*dst = 0;
-	return 0;
+	return boot_absolute(path);
 }
 
 __attribute__((export_name("fileCall")))
@@ -324,7 +324,8 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c)
 			return -error;
 		if (!S_ISDIR(st.st_mode))
 			return -ENOTDIR;
-		return strcmp(name, "/") ? -ENOTSUP : 0;
+		bcopy(name, boot_cwd, strlen(name) + 1);
+		return 0;
 	case SYS_open:
 	case SYS_open64: {
 		int fd;

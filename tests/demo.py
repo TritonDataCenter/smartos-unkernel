@@ -26,10 +26,13 @@ with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server, sync_playwright()
         assert page.locator('#command').is_visible(), page.locator('#download').inner_text()
         output = page.locator('#output')
         for line, check in [('uname -a', 'SunOS unkernel'), ('cat /etc/release', '20261207T202507Z'),
-                            ('print $((6*7))', '42')]:
+                            ('print $((6*7))', '42'), ('cd /etc', None), ('pwd', '\n/etc\n'),
+                            ('ls sock2path.d', 'driver%2Fnetwork%2Fbpf')]:
             page.locator('#command').fill(line)
             page.locator('#command').press('Enter')
-            expect(output).to_contain_text(check)
+            expect(page.locator('#command')).to_be_enabled()
+            if check:
+                expect(output).to_contain_text(check)
         external = [r for r in requests if not r.url.startswith(page.url)]
         assert external and all(r.method == 'GET' and r.url ==
             'https://us-central.manta.mnx.io/Joyent_Dev/public/SmartOS/20261207T202507Z/'

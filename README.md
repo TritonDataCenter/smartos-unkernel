@@ -378,14 +378,21 @@ memory, variables and descriptors. Try the following lines separately.
     print $(/sbin/zonename)
     uname -a
     cat /etc/release
-    ls /etc/sock2path.d
+    cd /etc
+    ls sock2path.d
     pwd
+    cd ../sbin
+    ./uname -s
     exit
 
 Restart discards this worker and begins the init path again. The shell
 accepts 4095 bytes per line with a 64 KiB transcript. It can run
 foreground commands using fork, exec and waitid. PID and process group
-queries are local to the guest. Small sequential pipelines can run if
+queries are local to the guest. Each process has a working directory on
+the immutable UFS volumes. Relative opens and executable paths follow
+that directory across fork and exec. The worker restores the parent's
+directory after a child or a door call. A volatile subdirectory cannot
+become the working directory. Small sequential pipelines can run if
 the producer finishes within a 4096-byte pipe. Background job scheduling,
 blocking pipelines and a full tty line discipline are unavailable. An unsupported call can
 end the session and show its trace.

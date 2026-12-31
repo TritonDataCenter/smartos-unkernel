@@ -1,4 +1,6 @@
 #pragma once
+extern char boot_cwd[];
+extern int boot_absolute(char *);
 #define ROOT_FS 1
 #define USR_FS 8
 #define IS_BOOT_FS(dev) ((dev) == ROOT_FS || (dev) == USR_FS)

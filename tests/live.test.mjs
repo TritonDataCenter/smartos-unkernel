@@ -1408,3 +1408,30 @@ test('futimens retains omitted times, validates both and rejects immutable files
         assert.equal(f(110, 0, f(5, 4096, 0), 0), -30);
     }});
 });
+
+test('working directories survive fork and resolve relative programs and files', pi, async () => {
+    const {vm} = guest(cpu);
+    const page = new Uint8Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
+    const put = path => page.set(new TextEncoder().encode(path + '\0'));
+    await run({vm, enter(sys) {
+        put('/etc');
+        assert.equal(sys.fileCall(12, 4096), 0);
+        assert.equal(sys.fork32(0, 0), 2);
+        put('../sbin');
+        assert.equal(sys.fileCall(12, 4096), 0);
+        put('init');
+        assert.equal(sys.fileCall(5, 4096, 0), 3);
+        sys.finishChild(0);
+        assert.equal(sys.processInfo(229, 4096, 4), -34);
+        assert.equal(sys.processInfo(229, 4096, 5), 0);
+        assert.equal(new TextDecoder().decode(page.slice(0, 5)), '/etc\0');
+        put('release');
+        assert.equal(sys.fileCall(5, 4096, 0), 3);
+        put('x'.repeat(1020));
+        assert.equal(sys.fileCall(5, 4096, 0), -78);
+    }});
+    const {result} = await run(guest(cpu, undefined, ['/sbin/sh', '-c',
+        'cd /etc; pwd; ls sock2path.d; cd ../sbin; ./uname -s']));
+    assert.equal(result.exitCode, 0);
+    assert.match(result.output, /^\/etc\n.*driver%2Fnetwork%2Fbpf.*\nSunOS\n$/s);
+});

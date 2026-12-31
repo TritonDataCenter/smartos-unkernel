@@ -8,6 +8,7 @@
 #include <sys/ulimit.h>
 #include <c2/audit.h>
 #include "host.h"
+#include "volume.h"
 #include <sys/cred_impl.h>
 #include <sys/syscall.h>
 #include <sys/tsol/tsyscall.h>
@@ -147,9 +148,9 @@ process_info(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t 
 	case SYS_kill:
 		return b ? -ENOTSUP : group_call(-1, a, 0);
 	case SYS_getcwd:
-		if (b < 2)
+		if (b <= strlen(boot_cwd))
 			return -ERANGE;
-		return -copyout("/", (void *)(uintptr_t)a, 2);
+		return -copyout(boot_cwd, (void *)(uintptr_t)a, strlen(boot_cwd) + 1);
 	case SYS_time:
 		return gtime();
 	case SYS_privsys:

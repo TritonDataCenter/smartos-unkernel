@@ -12,6 +12,7 @@
 #include <vm/as.h>
 
 #include "host.h"
+#include "volume.h"
 extern void boot_copy_cred(proc_t *, unsigned);
 #include "contracts.h"
 #include "doors.h"
@@ -38,7 +39,7 @@ static struct activation {
 	uint8_t unpark;
 	id_t tid;
 	uint32_t stack, base;
-	char path[MAXPATHLEN];
+	char path[MAXPATHLEN], cwd[MAXPATHLEN];
 } suspended[BOOT_CHILDREN + 1];
 unsigned boot_slot;
 static pid_t last_pid = 1;
@@ -66,6 +67,7 @@ save_current(void)
 	s->stack = user_stack;
 	s->base = object_base;
 	bcopy(canonical, s->path, MAXPATHLEN);
+	bcopy(boot_cwd, s->cwd, MAXPATHLEN);
 	save_files(boot_slot);
 	curproc->p_tlist = NULL;
 }
@@ -79,6 +81,7 @@ resume_process(unsigned index)
 	boot_slot = index;
 	restore_files(index);
 	bcopy(s->path, canonical, MAXPATHLEN);
+	bcopy(s->cwd, boot_cwd, MAXPATHLEN);
 	user_stack = s->stack;
 	object_base = s->base;
 	curthread->t_hold = s->mask;
