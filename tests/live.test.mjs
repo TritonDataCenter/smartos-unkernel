@@ -92,8 +92,9 @@ test('initial user stack limit and stack registration share the guest address sp
 });
 
 test('stock init launches configd and checkpoints the archive repository byte for byte', pi, async () => {
-    const calls = [], times = [], lwps = [];
+    const calls = [], times = [], lwps = [], ports = [];
     const runtime = guest(cpu, (_, call, args) => {
+        if (call === 182) ports.push(args[0]);
         if (call === 159 || call === 162) lwps.push([call, ...args.slice(0, 2)]);
         if (call === 13) times.push(args[3]);
         if (call === 227) calls.push(args.slice(0, 3));
@@ -148,6 +149,7 @@ test('stock init launches configd and checkpoints the archive repository byte fo
     assert.deepEqual(result.attachments[0], {pid: 7, path: '/etc/svc/volatile/repository_door'});
     assert.doesNotMatch(result.output, /Backend copy failed|unable to create checkpoint/);
     assert.ok(result.servers.includes(7));
+    assert.equal(ports[0], 0x100);
     assert.ok(result.children.some(child => child.pid === 6 && child.code === 0));
     assert.ok(!result.children.some(child => child.pid === 7));
     assert.ok(result.opens.some(o => o.path === '/system/contract/process/4/ctl' && o.result >= 0));
@@ -510,7 +512,8 @@ test('suspended LWPs resume with independent masks and park until woken', pi, as
         assert.equal(sys.userTime(0n), 19n);
         assert.equal(sys.lwpMask(3, 0, 0, 0, 0), 0n);
         assert.equal(sys.unpark(1, 0), 0);
-        assert.equal(sys.park(0), 0);
+        assert.equal(sys.park(0), 2);
+        assert.equal(sys.switchLwp(0), 1);
         assert.equal(sys.park(0), 2);
     }});
 });
@@ -736,5 +739,33 @@ test('process bundle delivers critical exit status and supports reset and ack', 
         assert.equal(file(54, ctl, 0x63746301, 5128), 0);
         assert.equal(file(54, bundle, 0x63746500), 0);
         assert.equal(read(), -11);
+    }});
+});
+
+test('event ports keep user events across fork and release them on final close', pi, async () => {
+    const {vm} = guest(cpu);
+    const data = new DataView(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
+    await run({vm, enter(sys) {
+        const port = sys.portCall;
+        const fd = port(0x100);
+        assert.equal(fd, 3);
+        assert.equal(port(5, fd, 4096, 0, 0, 4200), -62);
+        assert.equal(port(5, fd, 4096, 0, 1000000000, 4200), -22);
+        assert.equal(sys.fork32(0, 0), 2);
+        for (let i = 0; i < 32; i++) assert.equal(port(3, fd, i, 0xcafe), 0);
+        assert.equal(port(3, fd, 32, 0), -11);
+        sys.finishChild(0);
+        assert.equal(port(5, fd, 8192), -14);
+        for (let i = 0; i < 32; i++) {
+            assert.equal(port(5, fd, 4096), 0);
+            assert.equal(data.getUint32(0, true), i);
+            assert.equal(data.getUint16(4, true), 3);
+            assert.equal(data.getUint32(12, true), 0xcafe);
+        }
+        assert.equal(port(3, fd, 42, 0), 0);
+        assert.equal(sys.fileCall(6, fd), 0);
+        assert.equal(port(5, fd, 4096), -9);
+        assert.equal(port(0x100), fd);
+        assert.equal(port(5, fd, 4096), -11);
     }});
 });

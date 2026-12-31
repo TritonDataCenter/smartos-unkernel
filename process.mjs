@@ -7,6 +7,13 @@ export function processCall(vm, sys, args, top, size) {
         case 13: case 37: case 39: case 60: case 63: case 82: case 227: case 229:
             vm.result32(sys.processInfo(call, ...args));
             break;
+        case 182: {
+            const rc = sys.portCall(...args);
+            if (a === 5 && rc === -11) return false;
+            if (rc < 0) vm.result32(rc);
+            else vm.pair32(BigInt(rc));
+            break;
+        }
         case 201: {
             const op = args[5];
             if ([0, 1, 2, 11, 12].includes(op)) {

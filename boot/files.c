@@ -18,6 +18,7 @@
 #include "contracts.h"
 #include "pipe.h"
 #include "doors.h"
+#include "ports.h"
 
 extern const char *boot_executable(void);
 extern int console_input(uint32_t, unsigned);
@@ -37,6 +38,7 @@ static struct description {
 	struct endpoint *endpoint;
 	struct pipe_end *pipe;
 	struct boot_door *door;
+	struct event_queue *port;
 	size_t offset;
 	int access, refs, append;
 	struct stat64_32 st;
@@ -65,6 +67,8 @@ close_file(unsigned fd)
 		boot_ct_close(f->endpoint);
 		if (f->door)
 			boot_door_close(f->door);
+		if (f->port)
+			close_port(f->port);
 		if (f->pipe)
 			pipe_close(f->pipe);
 	}
@@ -134,8 +138,14 @@ fd_door(unsigned fd)
 	return valid(fd) ? files[fd]->door : NULL;
 }
 
-int
-new_door_fd(struct boot_door *door)
+struct event_queue *
+fd_port(unsigned fd)
+{
+	return valid(fd) ? files[fd]->port : NULL;
+}
+
+static int
+new_special_fd(void)
 {
 	unsigned fd = 0;
 	while (valid(fd))
@@ -145,12 +155,38 @@ new_door_fd(struct boot_door *door)
 	struct description *f = allocate_file();
 	if (!f)
 		return -ENFILE;
-	f->door = door;
-	f->access = O_RDWR;
 	f->refs = 1;
-	door_stat(door, &f->st);
 	files[fd] = f;
-	fdflags[fd] = FD_CLOEXEC;
+	return fd;
+}
+
+int
+new_port_fd(struct event_queue *q, unsigned id)
+{
+	int fd = new_special_fd();
+	if (fd >= 0) {
+		struct description *f = files[fd];
+		f->port = q;
+		f->st.st_mode = S_IFPORT | 0600;
+		f->st.st_dev = 7;
+		f->st.st_ino = id;
+		f->st.st_nlink = 1;
+		bcopy("portfs", f->st.st_fstype, 7);
+	}
+	return fd;
+}
+
+int
+new_door_fd(struct boot_door *door)
+{
+	int fd = new_special_fd();
+	if (fd >= 0) {
+		struct description *f = files[fd];
+		f->door = door;
+		f->access = O_RDWR;
+		door_stat(door, &f->st);
+		fdflags[fd] = FD_CLOEXEC;
+	}
 	return fd;
 }
 
@@ -386,7 +422,7 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c)
 		    console_ioctl(b, c) : -ENOTTY;
 	case SYS_write:
 	case SYS_read:
-		if (!valid(a) || (call == SYS_write && files[a]->access == O_RDONLY) ||
+		if (!valid(a) || files[a]->port || (call == SYS_write && files[a]->access == O_RDONLY) ||
 		    (call == SYS_read && files[a]->access == O_WRONLY))
 			return -EBADF;
 		if (files[a]->pipe)

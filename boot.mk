@@ -3,7 +3,7 @@
 BOOT_FLAGS = $(CORE_FLAGS) -DSMARTOS_BOOT -I$(UTS)/../common
 BOOT_LOCAL = boot/entry.c boot/platform.c boot/heap.c boot/cache.c \
     boot/threads.c boot/switch.c boot/sched_support.c boot/clock.c boot/ufs.c \
-    boot/support.c boot/signals.c boot/fork.c boot/lwp.c boot/process.c boot/config.c boot/context32.c boot/console.c boot/contracts.c boot/events.c boot/doors.c boot/pipe.c boot/locks.c boot/files.c boot/ramfile.c boot/object.c boot/paths.c kernel.c arena.c early.c
+    boot/support.c boot/signals.c boot/fork.c boot/lwp.c boot/process.c boot/config.c boot/context32.c boot/console.c boot/contracts.c boot/events.c boot/ports.c boot/doors.c boot/pipe.c boot/locks.c boot/files.c boot/ramfile.c boot/object.c boot/paths.c kernel.c arena.c early.c
 build/priv_impl_info.c: $(PRIV)/privs.awk $(PRIV)/priv_defs
 	mkdir -p $(@D)
 	awk -v cfile=$@ -f $< < $(PRIV)/priv_defs

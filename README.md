@@ -435,3 +435,12 @@ the extra thread stacks. The isolated loader probe retains 4 MiB.
 Only regular public door metadata, attachment, lookup and revocation are
 implemented. Cross-process calls, unref notifications, signal wakeups
 and private server pools remain unavailable.
+
+### Startup event ports
+
+After consuming the launcher exit, svc.startd creates a port for its
+wait thread. Up to eight ports accept 32 FIFO user events each. Inherited
+descriptors share the queue. GET supports immediate delivery and zero
+timeout polls. Empty blocking reads stop the trace. FD associations and
+other event sources remain unavailable. Consuming a pending park permit
+also yields to a runnable peer so libc retry loops cannot starve it.

@@ -201,7 +201,9 @@ boot_park(unsigned wake)
 		(void) unpark(wake, 0);
 	if (curthread->t_unpark) {
 		curthread->t_unpark = 0;
-		return 0;
+		/* The permit prevents sleeping. Still let another runnable
+		 * LWP make progress when libc repeatedly self-unparks. */
+		return switch_lwp(0);
 	}
 	int next = switch_lwp(1);
 	return next ? next : -EAGAIN;
