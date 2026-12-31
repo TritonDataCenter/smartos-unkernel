@@ -252,8 +252,15 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
             const result = sys.query(...args.slice(0, 3));
             queries.push({cmd: args[0], result});
             vm.result32(result);
-        } else if (sys && event === 256 && vm.ax() === 115n) {
+        } else if (sys && event === 256 && (vm.ax() === 115n ||
+            (vm.ax() === 214n && sys.mapFile))) {
             if (args.includes(-1)) break;
+            // i386 mmap64 passes the high offset word after the low
+            // word. All boot volumes are smaller than 4 GiB.
+            if (vm.ax() === 214n && vm.arg32(6) !== 0n) {
+                vm.result32(-22);
+                continue;
+            }
             const file = sys.mapFile && args[4] !== 0xffffffff;
             const base = file ? sys.mapFile(...args) : sys.reserve(...args);
             if (base < 0) {

@@ -192,11 +192,14 @@ resident kwemu pages and a maximum of 16 segments per object. It rejects
 padding requests, writes and unsupported layouts. This path does not
 provide demand paging or general-purpose mmapobj.
 
-After /usr is mounted, libc can use read-only MAP_PRIVATE mappings of
+After /usr is mounted, libc can use read-only MAP_PRIVATE or MAP_SHARED mappings of
 immutable regular files for locale tables. Mapping snapshots the file
 without moving the open descriptor offset. The mapping must fit within
-the file and the adapter reads at most 8 MiB per file. Shared, writable,
-fixed-address and beyond-EOF file mappings are unsupported. On the test
+the file and the adapter reads at most 8 MiB per file. Only immutable UFS files qualify, so all shared readers see identical
+content. The i386 mmap64 path checks the seventh argument and rejects
+offsets outside the 32-bit volume range. bootadm uses it to read the 8 KiB
+multiboot header from the PI's amd64 unix. Writable, fixed-address and
+beyond-EOF file mappings are unsupported. On the test
 PI this lets the UTF-8 boot run fs-root to exit 0. SMF then invokes
 svc-dlmgmtd, net-ipmgmt and boot-archive.
 

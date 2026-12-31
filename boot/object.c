@@ -103,7 +103,8 @@ map_file(uint32_t hint, uint32_t len, int prot, int flags, int fd, uint32_t off)
 {
 	if (hint || !len || (off & PAGEOFFSET))
 		return -EINVAL;
-	if (prot != PROT_READ || (flags & ~_MAP_NEW) != MAP_PRIVATE)
+	flags &= ~_MAP_NEW;
+	if (prot != PROT_READ || (flags != MAP_PRIVATE && flags != MAP_SHARED))
 		return -ENOTSUP;
 	void *data;
 	size_t size;

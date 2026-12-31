@@ -1247,6 +1247,8 @@ test('private file mappings preserve offsets and restrict permissions and bounds
         const map = (len, off, prot = 1) => sys.mapFile(0, len, prot, 2, fd, off);
         assert.equal(map(64, 1), -22);
         assert.equal(map(64, 0, 3), -48);
+        assert.equal(sys.mapFile(0, 64, 3, 1, fd, 0), -48);
+        assert.equal(sys.mapFile(0, 64, 1, 3, fd, 0), -48);
         assert.equal(map(63049, 0), -22);
         assert.equal(sys.seek(fd, 4096n, 0), 4096);
         const base = map(63048 - 4096, 4096);
@@ -1356,4 +1358,23 @@ test('close_range bounds, holes and flags are local to the process', pi, async (
         for (let fd = 3; fd <= 6; fd++) assert.equal(f(62, fd, 1), -9);
         assert.equal(f(41, -1, -1, 0), 0);
     }});
+});
+
+test('bootadm reads the kernel header through a shared read-only mmap64', pi, async () => {
+    let mapped = false, unmapped = false;
+    const {result} = await run(guest(cpu, (_, call, args, vm) => {
+        if (call === 214) {
+            assert.deepEqual(args.slice(0, 4), [0, 8192, 1, 1]);
+            assert.equal(vm.arg32(6), 0n);
+            mapped = true;
+        }
+        if (mapped && call === 117 && args[1] === 8192) {
+            assert.equal(vm.load8(args[0]), 0x7f);
+            assert.equal(vm.load8(args[0] + 4), 2); // ELFCLASS64
+            unmapped = true;
+        }
+    }, ['/sbin/bootadm', 'update-archive', '-vnC']));
+    assert.ok(mapped && unmapped);
+    assert.equal(result.exitCode, 1);
+    assert.match(result.output, /create_ramdisk/);
 });
