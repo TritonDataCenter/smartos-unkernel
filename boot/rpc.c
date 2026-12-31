@@ -1,4 +1,4 @@
-/* Single in-flight i386 door call. Each side copies its own addresses
+/* Cooperative i386 door calls. Each side copies its own addresses
  * while its process and kwemu instance are active. */
 #include <sys/param.h>
 #include <sys/systm.h>
@@ -13,13 +13,34 @@
 
 extern int file_call(int, uint32_t, uint32_t, uint32_t);
 
-static struct {
+static struct invocation {
+	id_t client_tid, server_tid;
+	pid_t server_pid;
+	int replied;
 	struct boot_door *target, *returned;
 	proc_t *client;
 	door_arg32_t arg;
 	uint32_t address, size;
 	uint8_t bytes[65536];
-} rpc;
+} rpc, pending;
+
+/* A server can sleep inside a request, for example when waiting for
+ * repository notifications. Retain the call and use an idle server
+ * thread for later requests from the same client process. */
+__attribute__((export_name("deferCall")))
+int
+defer_call(void)
+{
+	if (!rpc.client || pending.client || curproc == rpc.client)
+		return 0;
+	int next = reserve_server();
+	if (!next)
+		return 0;
+	pending = rpc;
+	rpc.client = NULL;
+	leave_server();
+	return next;
+}
 
 __attribute__((export_name("beginCall")))
 int
@@ -43,9 +64,13 @@ begin_call(unsigned fd, uint32_t address)
 	if (arg.data_size && copyin((void *)(uintptr_t)arg.data_ptr, rpc.bytes, arg.data_size))
 		return -EFAULT;
 	proc_t *client = curproc;
+	id_t tid = curthread->t_tid;
 	int err = enter_server(d->owner);
 	if (err)
 		return err;
+	rpc.client_tid = tid;
+	rpc.server_pid = d->owner;
+	rpc.server_tid = curthread->t_tid;
 	rpc.target = d;
 	rpc.client = client;
 	rpc.arg = arg;
@@ -107,23 +132,22 @@ door_cred(uint32_t addr)
 
 /* A successful reply may carry a single session door. Hold a reference
  * across DOOR_RELEASE until the client has installed its own descriptor. */
-__attribute__((export_name("replyCall")))
-int
-reply_call(uint32_t data, uint32_t n, uint32_t desc)
+static int
+save_reply(struct invocation *call, uint32_t data, uint32_t n, uint32_t desc)
 {
-	if (!rpc.client || curproc == rpc.client)
+	if (!call->client || curproc == call->client)
 		return -EINVAL;
 	door_return_desc32_t list = {0};
 	if (desc && copyin((void *)(uintptr_t)desc, &list, sizeof (list)))
 		return -EFAULT;
 	if (list.desc_num > 1)
 		return -ENOTSUP;
-	if (n > sizeof (rpc.bytes))
+	if (n > sizeof (call->bytes))
 		return -E2BIG;
 	uint32_t need = list.desc_num ? ((n + 3) & ~3u) + sizeof (door_desc_t) : n;
-	if (need > rpc.arg.rsize || need > UINT32_MAX - rpc.arg.rbuf)
+	if (need > call->arg.rsize || need > UINT32_MAX - call->arg.rbuf)
 		return -EOVERFLOW;
-	if (n && copyin((void *)(uintptr_t)data, rpc.bytes, n))
+	if (n && copyin((void *)(uintptr_t)data, call->bytes, n))
 		return -EFAULT;
 	if (list.desc_num) {
 		door_desc_t item;
@@ -135,12 +159,35 @@ reply_call(uint32_t data, uint32_t n, uint32_t desc)
 		struct boot_door *d = fd_door(fd);
 		if (!d)
 			return -ENOTSUP;
-		rpc.returned = d;
+		call->returned = d;
 		d->refs++;
 		if (item.d_attributes & DOOR_RELEASE)
 			(void) file_call(SYS_close, fd, 0, 0);
 	}
-	rpc.size = n;
+	call->size = n;
+	return 0;
+}
+
+__attribute__((export_name("replyCall")))
+int
+reply_call(uint32_t data, uint32_t n, uint32_t desc)
+{
+	if (!rpc.client || curproc->p_pid != rpc.server_pid)
+		return -EINVAL;
+	if (curthread->t_tid != rpc.server_tid) {
+		if (!pending.client || pending.replied ||
+		    pending.server_pid != curproc->p_pid ||
+		    pending.server_tid != curthread->t_tid)
+			return -EINVAL;
+		int err = save_reply(&pending, data, n, desc);
+		if (err)
+			return err;
+		pending.replied = 1;
+		return 1;
+	}
+	int err = save_reply(&rpc, data, n, desc);
+	if (err)
+		return err;
 	leave_server();
 	return 0;
 }
@@ -157,27 +204,26 @@ abort_call(void)
 	rpc.client = NULL;
 }
 
-__attribute__((export_name("endCall")))
-int
-end_call(void)
+static int
+deliver_reply(struct invocation *call)
 {
-	if (!rpc.client || curproc != rpc.client)
+	if (!call->client || curproc != call->client)
 		return -EINVAL;
-	door_arg32_t *arg = &rpc.arg;
-	arg->data_size = rpc.size;
-	arg->data_ptr = rpc.size ? arg->rbuf : 0;
+	door_arg32_t *arg = &call->arg;
+	arg->data_size = call->size;
+	arg->data_ptr = call->size ? arg->rbuf : 0;
 	arg->desc_ptr = 0;
 	int fd = -1, err = 0;
-	if (rpc.size && copyout(rpc.bytes, (void *)(uintptr_t)arg->rbuf, rpc.size))
+	if (call->size && copyout(call->bytes, (void *)(uintptr_t)arg->rbuf, call->size))
 		err = -EFAULT;
-	struct boot_door *d = rpc.returned;
+	struct boot_door *d = call->returned;
 	if (!err && d) {
 		fd = open_door(d, 0);
 		if (fd < 0)
 			err = fd;
 		else {
 			arg->desc_num = 1;
-			arg->desc_ptr = arg->rbuf + ((rpc.size + 3) & ~3u);
+			arg->desc_ptr = arg->rbuf + ((call->size + 3) & ~3u);
 			door_desc_t item = {0};
 			item.d_attributes = DOOR_DESCRIPTOR | d->flags;
 			item.d_data.d_desc.d_descriptor = fd;
@@ -186,10 +232,26 @@ end_call(void)
 				err = -EFAULT;
 		}
 	}
-	if (!err && rpc.address && copyout(arg, (void *)(uintptr_t)rpc.address, sizeof (*arg)))
+	if (!err && call->address && copyout(arg, (void *)(uintptr_t)call->address, sizeof (*arg)))
 		err = -EFAULT;
 	if (err && fd >= 0)
 		(void) file_call(SYS_close, fd, 0, 0);
-	abort_call();
+	if (call->returned)
+		boot_door_close(call->returned);
+	call->returned = NULL;
+	call->client = NULL;
+	call->replied = 0;
 	return err;
+}
+
+__attribute__((export_name("endCall")))
+int
+end_call(void)
+{
+	int result = deliver_reply(&rpc);
+	if (pending.replied && pending.client == curproc) {
+		id_t tid = pending.client_tid;
+		wake_client(tid, deliver_reply(&pending));
+	}
+	return result;
 }

@@ -151,7 +151,9 @@ test('stock init launches configd and checkpoints the archive repository byte fo
     assert.ok(result.opens.some(o => o.path === '/etc/svc/volatile/repository_door' && o.result >= 0));
     assert.ok(result.servers.includes(7));
     assert.ok(result.opens.some(o => o.path === '/etc/svc/volatile/startd.ready' && o.result >= 0));
-    assert.ok(result.doorCalls >= 30000, 'restarter uses the repository session door');
+    assert.doesNotMatch(result.output, /Fatal error:|Could not create thread/);
+    assert.ok(result.deferred >= 1);
+    assert.ok(result.doorCalls > 40000, 'restarter uses the repository session door');
     assert.equal(ports[0], 0x100);
     assert.ok(result.children.some(child => child.pid === 6 && child.code === 0));
     assert.ok(!result.children.some(child => child.pid === 7));
@@ -247,6 +249,8 @@ test('brk grows from the ELF tail, without replacing its final page', pi, async 
         assert.equal(vm.load8(4500), 42);
         assert.equal(vm.load8(8192), 0);
         assert.equal(sys.brk32(4512, 4096), -12);
+        assert.equal(sys.brk32(4512, 4512 + 5 * 1024 * 1024), 0);
+        assert.equal(sys.brk32(4512, 4513 + 12 * 1024 * 1024), -12);
         assert.equal(sys.brk32(4512, 0x40000001), -12);
     };
     await run(runtime);
@@ -876,17 +880,17 @@ test('a blocked port reader yields to a sender and wakes on data or close', pi, 
         assert.equal(sys.waitPort(port, 5120), 0);
         assert.equal(sys.context32(0, 4096, 0xdfff0000, 0xe0000000), 0);
         data.setUint32(36, 56 * 8 + 3, true);
-        for (let id = 2; id <= 32; id++)
-            assert.equal(sys.createLwp(4096, id === 32 ? 0 : 128, 0), id);
+        for (let id = 2; id <= 256; id++)
+            assert.equal(sys.createLwp(4096, id === 256 ? 0 : 128, 0), id);
         assert.equal(sys.createLwp(4096, 0, 0), -11);
-        assert.equal(sys.waitPort(port, 5120), 32);
+        assert.equal(sys.waitPort(port, 5120), 256);
         assert.equal(sys.switchLwp(0), 0);
         assert.equal(sys.portCall(3, port, 42, 91), 0);
         assert.equal(sys.switchLwp(0), 1);
         assert.equal(sys.parkError(), 0);
         assert.equal(data.getUint32(1024, true), 42);
         assert.equal(data.getUint32(1036, true), 91);
-        assert.equal(sys.waitPort(port, 5120), 32);
+        assert.equal(sys.waitPort(port, 5120), 256);
         assert.equal(sys.fileCall(6, port), 0);
         assert.equal(sys.switchLwp(0), 1);
         assert.equal(sys.parkError(), -9);
@@ -915,5 +919,53 @@ test('schedctl slots track the running LWP and libc park flag', pi, async () => 
         assert.equal(sys.schedPage(6144), first);
         assert.equal(vm.load8(first), 4);
         assert.equal(vm.load8(second), 2);
+    }});
+});
+
+test('a sleeping door call can reply while another LWP is using the server', pi, async () => {
+    const {vm} = guest(cpu);
+    const page = new Uint8Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
+    const data = new DataView(page.buffer, page.byteOffset, page.length);
+    const put = (addr, value) => data.setUint32(addr - 4096, value, true);
+    page.set(new TextEncoder().encode('/etc/svc/volatile/notifications\0'));
+    page.set(new TextEncoder().encode('namefs\0'), 128);
+    await run({vm, enter(sys) {
+        const file = sys.fileCall;
+        function peer() {
+            assert.equal(sys.context32(0, 6144, 0xdfff0000, 0xe0000000), 0);
+            put(6180, 56 * 8 + 3);
+            assert.equal(sys.createLwp(6144, 0, 0), 2);
+        }
+        assert.equal(sys.fork32(0, 0), 2);
+        put(4352, sys.doorControl(0, 42, 7, 0xc1));
+        assert.equal(file(6, file(5, 4096, 0x502, 0o644)), 0);
+        assert.equal(sys.attachDoor(0, 4096, 0x804, 4224, 4352, 4), 0);
+        peer();
+        assert.equal(sys.switchLwp(2), 2);
+        assert.equal(sys.parkServer(), 0);
+        peer();
+        const fd = file(5, 4096, 0);
+        put(4624, 5000);
+        put(4628, 4);
+        put(4724, 5100);
+        put(4728, 4);
+        assert.equal(sys.beginCall(fd, 4608), 2);
+        assert.equal(sys.park(0, 0, 1), -11);
+        assert.equal(sys.deferCall(), 1);
+        assert.equal(sys.identity(20), 1n);
+        assert.equal(sys.switchLwp(7), 2);
+        assert.equal(sys.beginCall(fd, 4708), 2);
+        assert.equal(sys.identity(164), 1n);
+        assert.equal(sys.unpark(2, 0), 0);
+        assert.equal(sys.switchLwp(0), 2);
+        put(5200, 77);
+        assert.equal(sys.replyCall(5200, 4, 0), 1);
+        assert.equal(sys.switchLwp(2), 1);
+        put(5200, 99);
+        assert.equal(sys.replyCall(5200, 4, 0), 0);
+        assert.equal(sys.endCall(), 0);
+        assert.equal(data.getUint32(5100 - 4096, true), 99);
+        assert.equal(sys.switchLwp(0), 1);
+        assert.equal(data.getUint32(5000 - 4096, true), 77);
     }});
 });

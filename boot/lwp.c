@@ -14,7 +14,7 @@
 #include "ports.h"
 extern caddr32_t user_stack;
 
-enum state { EMPTY, SUSPENDED, READY, PARKED, PARKED_STOPPED, DOOR_SERVER, DOOR_UNREF_WAIT, SIGNAL_WAIT, EVENT_WAIT, PORT_WAIT };
+enum state { EMPTY, SUSPENDED, READY, PARKED, PARKED_STOPPED, DOOR_SERVER, DOOR_UNREF_WAIT, SIGNAL_WAIT, EVENT_WAIT, PORT_WAIT, DOOR_CLIENT };
 struct context {
 	klwp_t *lwp;
 	k_sigset_t mask;
@@ -211,6 +211,37 @@ sched_page(uint32_t base)
 	return addr;
 }
 
+static int
+switch_to(unsigned to, int park)
+{
+	struct context *slots = groups[boot_slot].slots;
+	unsigned from = curthread->t_tid - 1;
+	struct context *old = slots + from, *next = slots + to;
+	old->mask = curthread->t_hold;
+	old->stack = user_stack;
+	old->unpark = curthread->t_unpark;
+	if (park) {
+		switch (park) {
+		case 2: old->state = DOOR_SERVER; break;
+		case 3: old->state = DOOR_UNREF_WAIT; break;
+		case 4: old->state = SIGNAL_WAIT; break;
+		case 5: old->state = EVENT_WAIT; break;
+		case 6: old->state = PORT_WAIT; break;
+		case 7: old->state = DOOR_CLIENT; break;
+		default: old->state = PARKED; break;
+		}
+		curproc->p_lwprcnt--;
+	}
+	sched_state(old, park ? SC_SLEEP : SC_RUN);
+	sched_state(next, SC_ONPROC);
+	curthread->t_tid = to + 1;
+	curthread->t_hold = next->mask;
+	curthread->t_unpark = next->unpark;
+	CPU->cpu_lwp = curthread->t_lwp = next->lwp;
+	user_stack = next->stack;
+	return to + 1;
+}
+
 /* Switch at explicit scheduling points. A zero result means there is
  * no other runnable LWP. Keep the current context intact in that case. */
 __attribute__((export_name("switchLwp")))
@@ -225,29 +256,7 @@ switch_lwp(int park)
 		if (to == from)
 			return 0;
 	} while (slots[to].state != READY);
-	struct context *old = slots + from, *next = slots + to;
-	old->mask = curthread->t_hold;
-	old->stack = user_stack;
-	old->unpark = curthread->t_unpark;
-	if (park) {
-		switch (park) {
-		case 2: old->state = DOOR_SERVER; break;
-		case 3: old->state = DOOR_UNREF_WAIT; break;
-		case 4: old->state = SIGNAL_WAIT; break;
-		case 5: old->state = EVENT_WAIT; break;
-		case 6: old->state = PORT_WAIT; break;
-		default: old->state = PARKED; break;
-		}
-		curproc->p_lwprcnt--;
-	}
-	sched_state(old, park ? SC_SLEEP : SC_RUN);
-	sched_state(next, SC_ONPROC);
-	curthread->t_tid = to + 1;
-	curthread->t_hold = next->mask;
-	curthread->t_unpark = next->unpark;
-	CPU->cpu_lwp = curthread->t_lwp = next->lwp;
-	user_stack = next->stack;
-	return to + 1;
+	return switch_to(to, park);
 }
 
 /* syslwp_park's permit operations. A wake before park is consumed once. */
@@ -321,7 +330,9 @@ boot_park(unsigned wake, uint32_t addr, int defer)
 			return next;
 		if (addr)
 			first = MIN(first, self->deadline);
-		if (defer || first == INT64_MAX) {
+		if (defer)
+			return -EAGAIN;
+		if (first == INT64_MAX) {
 			self->timeout = 0;
 			return -EAGAIN;
 		}
@@ -373,4 +384,32 @@ wake_port(struct event_queue *q, int closed)
 		if (!c->error)
 			break;
 	}
+}
+
+/* Transfer an idle server process to another LWP parked in door_return.
+ * Called only after a park found no runnable peer. */
+int
+reserve_server(void)
+{
+	struct context *slots = groups[boot_slot].slots;
+	for (unsigned i = 0; i < NLWP_BOOT; i++) {
+		if (slots[i].state != DOOR_SERVER)
+			continue;
+		slots[i].state = READY;
+		curproc->p_lwprcnt++;
+		return switch_to(i, 1);
+	}
+	return 0;
+}
+
+void
+wake_client(unsigned id, int error)
+{
+	struct context *c = &groups[boot_slot].slots[id - 1];
+	if (c->state != DOOR_CLIENT)
+		__builtin_trap();
+	c->state = READY;
+	c->error = error;
+	sched_state(c, SC_RUN);
+	curproc->p_lwprcnt++;
 }

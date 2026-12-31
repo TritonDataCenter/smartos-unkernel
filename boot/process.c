@@ -180,7 +180,7 @@ brk32(uint32_t base, uint32_t requested)
 	if (!requested)
 		return old;
 	if (requested < old || requested >= 0x40000000 ||
-	    requested - base > 4 * 1024 * 1024)
+	    requested - base > 12 * 1024 * 1024)
 		return -ENOMEM;
 	uint32_t from = (old + 4095) & ~4095;
 	if (requested > from)

@@ -44,7 +44,13 @@ export function processCall(vm, sys, args, top, size) {
             break;
         case 96: {
             const frame = sys.deliverChild(a, top - size, top);
-            if (!frame) return false;
+            if (!frame) {
+                const from = Number(sys.identity(164));
+                const to = sys.switchLwp(4);
+                if (!to) return false;
+                vm.switchLwp(from, to);
+                break;
+            }
             vm.signal32(Number(frame & 0xffffffffn), Number(frame >> 32n));
             break;
         }

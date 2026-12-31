@@ -43,7 +43,7 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
     let {app, linker} = initialize(vm, executable, interpreter, argv[0], argv);
     if (sys && !sys.initArenas()) throw Error('vmem_init failed');
     const queries = [], paths = [], objects = [];
-    let mappings = [], caller, doorCalls = 0;
+    let mappings = [], caller, doorCalls = 0, deferred = 0;
     // fork copies pages, but their virtual ranges remain reserved until
     // the last inheriting process releases them, even after reparenting.
     const references = new Map();
@@ -109,8 +109,17 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
                 vm.result32(sys.doorCred(args[0]));
                 continue;
             }
-            if (op === 10 && caller && caller.tid === sys.identity(164)) {
+            if (op === 10 && caller &&
+                (caller.tid === sys.identity(164) || args[0] || args[1] || args[2])) {
                 const rc = sys.replyCall(...args);
+                if (rc === 1) {
+                    const from = Number(sys.identity(164));
+                    const to = sys.switchLwp(2);
+                    if (!to) break;
+                    vm.switchLwp(from, to);
+                    doorCalls++;
+                    continue;
+                }
                 if (rc) {
                     vm.result32(rc);
                     continue;
@@ -141,7 +150,12 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
             mappings = mappings.slice();
             for (const m of mappings) references.set(m, (references.get(m) ?? 1) + 1);
             const clone = runtime.create();
-            new Uint8Array(clone.memory.buffer).set(new Uint8Array(vm.memory.buffer));
+            const src = new Uint8Array(vm.memory.buffer);
+            const dst = new Uint8Array(clone.memory.buffer);
+            // Preserve CPU state on both sides of the untouched frame pool.
+            const end = Number(vm.unusedEnd());
+            dst.set(src.subarray(0, Number(vm.unusedStart())));
+            dst.set(src.subarray(end), end);
             runtime.vm = vm = clone;
             fds = new Map(fds);
             vm.pair32(1n << 32n | BigInt(parentId));
@@ -222,7 +236,24 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
         } else if (park && event === 256 && vm.ax() === 77n && !args[0]) {
             const from = Number(sys.identity(164));
             const to = await park(args[2], args[1], Boolean(caller));
-            if (to === -11) break;
+            if (to === -11) {
+                if (!caller) break;
+                const serverTid = sys.deferCall();
+                if (!serverTid) break;
+                vm.result32(0);
+                vm.switchLwp(from, serverTid);
+                caller.server.args = Array.from({length: 6}, (_, i) => Number(vm.arg32(i)));
+                ({vm, app, linker, fds, mappings} = caller);
+                runtime.vm = vm;
+                caller = undefined;
+                deferred++;
+                const clientTid = Number(sys.identity(164));
+                const next = sys.switchLwp(7);
+                if (!next) break;
+                vm.result32(0);
+                vm.switchLwp(clientTid, next);
+                continue;
+            }
             vm.result32(Math.min(0, to));
             if (to > 0) vm.switchLwp(from, to);
         } else if (sys?.identity && event === 256 && processCall(vm, sys, args, TOP, STACK)) {
@@ -312,7 +343,7 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
         runtime.vm = saved.vm;
     }
     const output = consoleText(sys);
-    return {program: argv[0], limit, doorCalls, pid: caller?.pid ?? parent?.pid ?? 1, children, execs, attachments, servers: [...servers.keys()], socketRequests, exitCode, output, path, paths, opens, objects, args, queries, mappings, interpreter: app.interp, entry: linker.entry, clocks, event,
+    return {program: argv[0], limit, doorCalls, deferred, pid: caller?.pid ?? parent?.pid ?? 1, children, execs, attachments, servers: [...servers.keys()], socketRequests, exitCode, output, path, paths, opens, objects, args, queries, mappings, interpreter: app.interp, entry: linker.entry, clocks, event,
         pc: Number(vm.pc()), eax: Number(vm.ax()), fault: event === 2 ? Number(vm.fault()) : undefined,
         instructions: Number(instructions)};
 }
@@ -336,6 +367,7 @@ export function describe(result) {
         ...result.attachments.map(d => 'PID ' + d.pid + ' attached door ' + d.path),
         ...result.servers.map(pid => 'PID ' + pid + ' registered as a door server'),
         ...(result.doorCalls ? ['Completed door calls · ' + result.doorCalls] : []),
+        ...(result.deferred ? ['Deferred door calls · ' + result.deferred] : []),
         ...(result.socketRequests ? ['sockconfig · ' + result.socketRequests + ' requests returned ENOTSUP'] : []),
         ...result.children.map(child => 'PID ' + child.pid + ' exited with status ' + child.code),
         ...(result.output ? ['Console', result.output] : []),

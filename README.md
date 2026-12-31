@@ -103,7 +103,7 @@ The PI test compares every byte to the independent JS archive reader.
 ## Independent user-mode test
 
 The freestanding wasm64 module runs one x86 address space per instance
-with 40 MiB of simulated physical RAM. It builds the Sv48-format tables
+with up to 288 MiB of simulated physical RAM. It builds the Sv48-format tables
 kwemu expects, starts in 32- or 64-bit mode and returns to the caller
 on traps. The adapter recognizes the illumos i386 syscall vector 0x91
 and fast trap 0xd2 at the faulting PC. See illumos
@@ -170,7 +170,7 @@ supports 16 private files of up to 8 MiB each, with 64 KiB chunks allocated
 on demand from the kernel heap. Sparse regions read as zero. Unlinked
 files keep their data until the last open description closes.
 They disappear on restart. This is a flat in-memory directory with no
-vnode or tmpfs mount. The process heap can grow by up to 4 MiB from
+vnode or tmpfs mount. The process heap can grow by up to 12 MiB from
 the last ELF load segment. Shrinking it currently returns ENOMEM.
 
 The command-line `make probe` still uses the independent JS UFS reader.
@@ -262,7 +262,7 @@ adapter installs a kwemu TLS descriptor and exposes the illumos selector.
 libc can allocate aligned private pages with MAP_ALIGN, read the fixed
 64 KiB stack limit, query its initial context and register a stack pointer.
 This covers general registers, stack and the current signal mask.
-The worker supports up to 32 i386 LWP IDs per image. libc builds a
+The worker supports up to 256 i386 LWP IDs per image. libc builds a
 new stack via uucopy and supplies its TLS base in ESP and stack in UESP.
 The worker switches kwemu registers, signal masks and stack pointers at
 continue, yield and park. The LWPs share memory and descriptors.
@@ -324,7 +324,10 @@ On the reference PI, init opens the process event bundle and /etc/inittab.
 
 The bootstrap fork adapter supports one foreground child per parent and four
 child slots per worker, including waiting servers. At forksys, the
-worker copies the stopped kwemu instance into a second instance. It runs
+worker copies the stopped kwemu instance into a second instance. Like
+Unkernel's snapshot handling of free pages, it skips untouched RAM.
+The frame allocator grows monotonically, so the unused region is one
+interval. The copy includes the CPU data on both sides. It runs
 the child first with its own proc_t, LWP, memory and descriptor table.
 Open file descriptions, including offsets, are shared. A successful exec
 replaces the guest CPU and image, resets caught signals and closes marked
@@ -436,8 +439,9 @@ libc size its user credential buffers. Privilege enforcement is incomplete.
 The reference daemon creates its public door, sets the request size
 limits and attaches it to /etc/svc/volatile/repository_door via namefs.
 It writes the ready byte and waits for signals. The door server reaches
-door_return. A 64 MiB anonymous arena in the live worker accommodates
-the extra thread stacks. The isolated loader probe retains 4 MiB.
+door_return. A 512 MiB anonymous arena in the live worker accommodates
+the extra thread stacks for per-instance SMF event queues. The worker permits up
+to 256 door objects. The isolated loader probe retains 4 MiB.
 A synchronous call transfers the worker between the client and the
 resident server. The server resumes at the i386 libc door trampoline
 with the actual request and caller credentials. The guest returns a
@@ -446,7 +450,12 @@ The trace counts completed transports, including protocol error replies.
 Anonymous reservations survive the launcher until the last inheriting
 VM releases them. The worker reports kernel auditing disabled.
 
-One call may be in flight. Requests have no descriptors. Replies can
+One additional call may sleep while a peer uses another server LWP.
+The worker preserves both request contexts and delivers each response
+to its own client buffer. The pending reply is delivered on return to
+that client process. On the reference PI the restarter registers for
+repository changes, leaves the listener blocked and continues startup.
+Requests have no descriptors. Replies can
 transfer one door and must fit in the client's buffer. Payloads are
 limited to 64 KiB. Unref notifications, nested calls, private pools
 and signal wakeups remain unavailable.

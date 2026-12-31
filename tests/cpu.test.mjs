@@ -111,3 +111,16 @@ test('fresh x87 stack accepts the first integer conversion', () => {
     assert.equal(vm.run(10), 256);
     assert.equal(data.getFloat64(8, true), 3);
 });
+
+test('the fork copy skips only frames the allocator has never touched', () => {
+    const vm = cpu();
+    const first = vm.unusedStart(), end = vm.unusedEnd();
+    assert.ok(end - first >= 256n * 1024n * 1024n);
+    assert.ok(end <= BigInt(vm.memory.buffer.byteLength));
+    const pointer = vm.map(4096n, 6);
+    assert.ok(pointer >= first);
+    assert.equal(pointer + 4096n, vm.unusedStart());
+    assert.equal(vm.unusedEnd(), end);
+    vm.store(4096, 42);
+    assert.equal(vm.load8(4096), 42);
+});

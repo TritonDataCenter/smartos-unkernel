@@ -11,7 +11,7 @@
 
 extern int file_call(int, uint32_t, uint32_t, uint32_t);
 
-#define DOOR_COUNT 32
+#define DOOR_COUNT 256
 static struct boot_door doors[DOOR_COUNT];
 static unsigned serial;
 

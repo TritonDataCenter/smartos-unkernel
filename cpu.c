@@ -5,7 +5,7 @@
 _Static_assert(KW_ABI_VERSION == 10, "check kwemu event and register layout");
 #define EXPORT(name) __attribute__((export_name(#name)))
 #define PAGE 4096
-#define NPAGES 10240
+#define NPAGES (288 * 256)
 #define PTE_PA(pte) (((pte) >> 10) << 12)
 #define PTE(ppn) (((uint64_t)(ppn) << 10) | 1)
 
@@ -14,6 +14,11 @@ static struct kw_cpu *const cpu = (struct kw_cpu *)storage;
 static struct kw_x64_regs regs;
 static _Alignas(PAGE) uint64_t ram[NPAGES][PAGE / 8];
 static unsigned next = 2; /* Reserve frame zero and the root table. */
+
+/* Frames are allocated in increasing order and never recycled. The
+ * fresh fork destination already contains zeros in the unused range. */
+EXPORT(unusedStart) uintptr_t unused_start(void) { return (uintptr_t)(ram + next); }
+EXPORT(unusedEnd) uintptr_t unused_end(void) { return (uintptr_t)(ram + NPAGES); }
 
 /* Sv48 layout used by kwemu on both ISAs. Return zero on failure.
  * Tables are never user-mapped. Leaf permissions are ELF PF_R/W/X. */

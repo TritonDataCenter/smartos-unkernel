@@ -1,3 +1,3 @@
 #pragma once
 
-#define NLWP_BOOT 32
+#define NLWP_BOOT 256
