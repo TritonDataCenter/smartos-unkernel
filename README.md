@@ -23,7 +23,7 @@ kwemu expects, starts in 32- or 64-bit mode and returns to the caller
 on traps. The adapter recognizes the illumos i386 syscall vector 0x91
 and fast trap 0xd2 at the faulting PC. See illumos
 `usr/src/uts/intel/sys/trap.h` and the i386 and amd64 libc `inc/SYS.h`.
-This tests trap entry only. It lacks a booted kernel and devices.
+The CPU test checks trap entry. It lacks a booted kernel and devices.
 For local experiments only. Review kwemu's GPL terms and the CDDL before
 distributing a combined build.
 
@@ -59,8 +59,9 @@ layout, direct and single-indirect blocks and ordinary files. It maps
 the i386 executable and interpreter, builds a minimal initial stack,
 then enters the interpreter. One T_GETHRESTIME request is served with
 millisecond resolution. The CPU-only test stops at SYS_systeminfo (139).
-The default probe continues through the machine name query to SYS_mmap
-(115), before control reaches init. Newer images may use different call sequences.
+The default probe serves the machine name query, three anonymous mappings
+and a resident memory hint. It stops at resolvepath("/lib/ld.so.1") before
+control reaches init. Newer images may use different call sequences.
 The clock response is test scaffolding. No kernel image is loaded here.
 
 ## Future full-system emulation
@@ -84,3 +85,21 @@ the CPU's user mappings and converts errno to the i386 carry convention.
 This exercises real code in isolation. No scheduler, VFS, boot loader or
 general syscall dispatch is present. Keep the two modules and image local
 pending review of redistribution terms.
+
+## Early memory allocation
+
+arena.c calls vmem_init from the unchanged illumos common/os/vmem.c.
+The kernel starts with a 1 MiB linear heap for metadata and creates a
+separate 4 MiB virtual address arena starting at 0x40000000. The loader
+test uses that arena for private anonymous mappings only. Each request
+gets fresh, resident 4 KiB frames in the CPU module. A mapping failure
+aborts the entire instance. The test exercises vmem_free separately.
+The guest cannot unmap pages yet. This is a narrow adapter for the loader,
+not the full smmap32, as_map and segvn path. The next filesystem request
+needs kernel pathname lookup and VFS support.
+
+early.c assumes one non-preemptible boot thread. Mutexes check ownership.
+No caches, clock ticks, waiters, background reclamation or kstats exist.
+Unsupported waits and cache allocations trap. Replace this support before
+adding other threads. Tests cover arena exhaustion, reuse, coalescing and
+access across a page boundary.

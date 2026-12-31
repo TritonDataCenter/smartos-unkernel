@@ -25,7 +25,7 @@ audit:
 	test "$$(git -C "$(KW)" rev-parse HEAD)" = "$(REV)"
 	git -C "$(KW)" diff --exit-code HEAD -- src include build.zig build.zig.zon
 	$(CLANG) $(CFLAGS) --analyze -Xanalyzer -analyzer-output=text cpu.c
-	$(CLANG) $(KFLAGS) --analyze -Xanalyzer -analyzer-output=text kernel.c
+	$(CLANG) $(KFLAGS) --analyze -Xanalyzer -analyzer-output=text kernel.c arena.c early.c
 
 .PHONY: site serve probe
 site: all
@@ -39,14 +39,22 @@ probe: all
 	node probe.mjs "$(PI)"
 
 UTS ?= ../../illumos-joyent/usr/src/uts
-KFLAGS = --target=wasm64-unknown-unknown -nostdinc -ffreestanding -std=gnu11 -O2 \
+KFLAGS = --target=wasm64-unknown-unknown -mbulk-memory -nostdinc -ffreestanding -std=gnu11 -O2 \
     -D_KERNEL -D__sun -D__SVR4 -D__amd64 -D__x86_64 -D__amd64__ -D__x86_64__ \
     -D_SYSCALL32 -D_SYSCALL32_IMPL -I$(UTS)/intel -I$(UTS)/i86pc -I$(UTS)/common \
     -I$(UTS)/common/inet -I$(UTS)/common/io
 
-build/kernel.wasm: kernel.c Makefile $(UTS)/common/syscall/systeminfo.c
-	mkdir -p build
-	$(CLANG) $(KFLAGS) -MMD -MF build/kernel.d -MT $@ -c kernel.c -o build/kernel.o
-	$(LDWASM) -mwasm64 --no-entry --export-memory build/kernel.o -o $@
+KOBJS = build/kernel.o build/arena.o build/early.o build/vmem.o
+build/kernel.wasm: $(KOBJS)
+	$(LDWASM) -mwasm64 --fatal-warnings --no-entry --export-memory $(KOBJS) -o $@
 
--include build/kernel.d
+build/%.o: %.c Makefile
+	mkdir -p build
+	$(CLANG) $(KFLAGS) -MMD -c $< -o $@
+
+# panic.h uses a Sun Studio alignment pragma.
+build/vmem.o: $(UTS)/common/os/vmem.c Makefile
+	mkdir -p build
+	$(CLANG) $(KFLAGS) -Wno-ignored-pragmas -MMD -c $< -o $@
+
+-include $(KOBJS:.o=.d)

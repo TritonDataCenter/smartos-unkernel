@@ -66,6 +66,16 @@ function stack(vm, app, linker) {
     return sp;
 }
 
+function readPath(vm, ptr) {
+    const bytes = [];
+    for (let i = 0; i < 1024 && ptr + i < 2 ** 32; i++) {
+        const byte = vm.load8(ptr + i);
+        if (byte < 0) return;
+        if (byte === 0) return new TextDecoder().decode(new Uint8Array(bytes));
+        bytes.push(byte);
+    }
+}
+
 export async function probe(module, archive, kernel) {
     const read = await openArchive(archive);
     const vm = new WebAssembly.Instance(module).exports;
@@ -75,35 +85,51 @@ export async function probe(module, archive, kernel) {
     const linker = load(vm, await read(app.interp), BASE);
     if (!linker.data || !vm.start(BigInt(linker.entry), BigInt(stack(vm, app, linker)), 32))
         throw Error('Cannot initialize i386');
-    let event = vm.run(1_000_000);
-    let clocks = 0;
-    while (event === 257 && vm.ax() === 5n && clocks < 16) {
-        const ms = Date.now();
-        vm.realtime(Math.floor(ms / 1000), (ms % 1000) * 1_000_000);
-        clocks++;
+    const sys = kernel && new WebAssembly.Instance(kernel, {user: {store: vm.store}}).exports;
+    if (sys && !sys.initArenas()) throw Error('vmem_init failed');
+    const queries = [], mappings = [];
+    let event, args, clocks = 0;
+    for (let step = 0; step <= 32; step++) {
         event = vm.run(1_000_000);
-    }
-    const queries = [];
-    if (kernel) {
-        const sys = new WebAssembly.Instance(kernel, {user: {store: vm.store}}).exports;
-        while (event === 256 && vm.ax() === 139n && queries.length < 8) {
-            const args = [0, 1, 2].map(i => Number(vm.arg32(i)));
-            if (args.includes(-1) || ![5, 513].includes(args[0])) break;
-            const result = sys.query(...args);
+        args = event === 256 ? Array.from({length: 6}, (_, i) => Number(vm.arg32(i))) : [];
+        if (step === 32) break;
+        if (event === 257 && vm.ax() === 5n) {
+            const ms = Date.now();
+            vm.realtime(Math.floor(ms / 1000), (ms % 1000) * 1_000_000);
+            clocks++;
+        } else if (sys && event === 256 && vm.ax() === 139n) {
+            if (args.slice(0, 3).includes(-1) || ![5, 513].includes(args[0])) break;
+            const result = sys.query(...args.slice(0, 3));
             queries.push({cmd: args[0], result});
             vm.result32(result);
-            event = vm.run(1_000_000);
+        } else if (sys && event === 256 && vm.ax() === 115n) {
+            if (args.includes(-1)) break;
+            const base = sys.reserve(...args);
+            if (base < 0) break;
+            const length = args[1], prot = args[2];
+            const flags = 4 | (prot & 2) | ((prot & 4) >> 2);
+            for (let off = 0; off < length; off += PAGE)
+                page(vm, base + off, flags);
+            mappings.push({base, length, prot});
+            vm.result32(base);
+        } else if (sys && event === 256 && vm.ax() === 131n) {
+            // memcntl(MC_ADVISE, MADV_WILLNEED) for the loader itself.
+            if (args[2] !== 4 || args[3] !== 3 || args[4] || args[5] ||
+                !vm.resident(args[0], args[1])) break;
+            vm.result32(0);
+        } else {
+            break;
         }
     }
-    const args = event === 256 ? Array.from({length: 6}, (_, i) => Number(vm.arg32(i))) : [];
-    return {args, queries, interpreter: app.interp, entry: linker.entry, clocks, event,
+    const path = event === 256 && vm.ax() === 209n ? readPath(vm, args[0]) : undefined;
+    return {path, args, queries, mappings, interpreter: app.interp, entry: linker.entry, clocks, event,
         pc: Number(vm.pc()), eax: Number(vm.ax()), fault: event === 2 ? Number(vm.fault()) : undefined,
         instructions: Number(vm.count())};
 }
 
 export function describe(result) {
     const hex = n => '0x' + n.toString(16);
-    const names = {115: 'mmap', 139: 'systeminfo'};
+    const names = {115: 'mmap', 131: 'memcntl', 139: 'systeminfo', 209: 'resolvepath'};
     const stop = result.event === 256
         ? 'System call ' + result.eax + (names[result.eax] ? ' (' + names[result.eax] + ')' : '')
         : 'kwemu event ' + result.event + (result.fault == null ? '' : ' at ' + hex(result.fault));
@@ -112,7 +138,9 @@ export function describe(result) {
         'Entered i386 runtime linker at ' + hex(result.entry),
         'Clock requests served · ' + result.clocks,
         ...result.queries.map(q => 'illumos systeminfo(' + q.cmd + ') returned ' + q.result),
+        ...result.mappings.map(m => 'vmem reserved ' + m.length + ' bytes (rounded to pages) at ' + hex(m.base)),
         'Instructions retired by kwemu · ' + result.instructions,
-        stop + ' · stopped at PC ' + hex(result.pc)
+        stop + ' · stopped at PC ' + hex(result.pc),
+        ...(result.path ? ['Requested path · ' + result.path] : [])
     ].join('\n');
 }

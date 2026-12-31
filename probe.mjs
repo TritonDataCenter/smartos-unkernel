@@ -7,4 +7,4 @@ const result = await probe(module, await openAsBlob(process.argv[2]), kernel);
 console.log(describe(result));
 if (result.event === 256)
     console.log('Stack words', result.args.map(n => '0x' + n.toString(16)).join(' '));
-if (result.event !== 256 || result.eax !== 115) process.exitCode = 1;
+if (result.event !== 256 || result.eax !== 209) process.exitCode = 1;

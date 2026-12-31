@@ -134,6 +134,15 @@ store(uint32_t va, uint32_t value)
 	return 0;
 }
 
+EXPORT(load8) int
+load8(uint32_t va)
+{
+	uint64_t *pte = walk(va, 0);
+	if (!pte || !(*pte & 2))
+		return -1;
+	return ((uint8_t *)ram)[PTE_PA(*pte) + (va & (PAGE - 1))];
+}
+
 /* i386 stack arguments begin after the return address. */
 EXPORT(arg32) int64_t
 arg32(unsigned index)
@@ -145,10 +154,9 @@ arg32(unsigned index)
 		return -1;
 	uint32_t word = 0;
 	for (unsigned i = 0; i < 4; i++, addr++) {
-		uint64_t *pte = walk(addr, 0);
-		if (!pte || !(*pte & 2))
+		int byte = load8((uint32_t)addr);
+		if (byte < 0)
 			return -1;
-		uint8_t byte = ((uint8_t *)ram)[PTE_PA(*pte) + (addr & (PAGE - 1))];
 		word |= (uint32_t)byte << (i * 8);
 	}
 	return word;
@@ -160,4 +168,17 @@ result32(int32_t value)
 {
 	regs.gpr[0] = value < 0 ? -(uint32_t)value : (uint32_t)value;
 	regs.rflags = (regs.rflags & ~1ULL) | (value < 0);
+}
+
+/* All mapped pages are resident. No page-in is needed for MADV_WILLNEED. */
+EXPORT(resident) int
+resident(uint32_t va, uint32_t len)
+{
+	uint64_t end = (uint64_t)va + len;
+	if ((va & (PAGE - 1)) || !len || end > (1ULL << 32))
+		return 0;
+	for (uint64_t p = va; p < end; p += PAGE)
+		if (!walk(p, 0))
+			return 0;
+	return 1;
 }
