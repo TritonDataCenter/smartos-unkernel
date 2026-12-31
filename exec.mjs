@@ -325,7 +325,7 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
             const pos = sys.seek(args[0], offset, args[wide ? 3 : 2]);
             if (wide && pos >= 0) vm.pair32(BigInt(pos));
             else vm.result32(pos);
-        } else if (sys?.fileCall && event === 256 && [3, 4, 5, 6, 10, 12, 15, 16, 18, 28, 33, 42, 54, 58, 62, 68, 69, 80, 81, 88, 90, 134, 183, 213, 215, 216, 217, 218, 219, 225, 237, 255].includes(Number(vm.ax()))) {
+        } else if (sys?.fileCall && event === 256 && [3, 4, 5, 6, 10, 12, 15, 16, 18, 28, 33, 41, 42, 54, 58, 62, 68, 69, 80, 81, 88, 90, 134, 183, 213, 215, 216, 217, 218, 219, 225, 237, 255].includes(Number(vm.ax()))) {
             const call = Number(vm.ax());
             if (call === 183 && (args[1] !== 1 || args[2] || args[3])) break;
             const at = call === 68 || call === 69;
@@ -360,6 +360,10 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
                     if (path === '/etc/svc/repository.db')
                         runtime?.progress?.(events, 'svc.configd opened ' + path);
                 }
+            }
+            if (!result && call === 41 && !args[2]) {
+                for (const fd of fds.keys())
+                    if (fd >= args[0] && fd <= args[1]) fds.delete(fd);
             }
             if (result === 0 && vm.ax() === 6n) fds.delete(args[0]);
             vm.result32(result);

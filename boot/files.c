@@ -8,6 +8,7 @@
 #include <sys/pathname.h>
 #include <sys/stat.h>
 #include <sys/fcntl.h>
+#include <sys/unistd.h>
 #include <sys/fdsync.h>
 #include <sys/syscall.h>
 #include <sys/errno.h>
@@ -285,6 +286,21 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c)
 			return -error;
 	}
 	switch (call) {
+	case SYS_close_range: {
+		if (a > b || (c & ~(CLOSE_RANGE_CLOEXEC | CLOSE_RANGE_CLOFORK)))
+			return -EINVAL;
+		int flags = ((c & CLOSE_RANGE_CLOEXEC) ? FD_CLOEXEC : 0) |
+		    ((c & CLOSE_RANGE_CLOFORK) ? FD_CLOFORK : 0);
+		for (unsigned fd = a; fd < BOOT_NFDS && fd <= b; fd++) {
+			if (!valid(fd))
+				continue;
+			if (flags)
+				fdflags[fd] |= flags;
+			else
+				close_file(fd);
+		}
+		return 0;
+	}
 	case SYS_umount2:
 		return detach_door(name, b);
 	case SYS_chown:

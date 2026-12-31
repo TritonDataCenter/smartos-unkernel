@@ -189,6 +189,11 @@ fixed-address and beyond-EOF file mappings are unsupported. On the test
 PI this lets the UTF-8 boot run fs-root to exit 0. SMF then invokes
 svc-dlmgmtd, net-ipmgmt and boot-archive.
 
+Newer i386 libc builds use close_range when daemonizing. The worker
+closes an inclusive descriptor range, skipping gaps and clamping at its
+descriptor limit. CLOSE_RANGE_CLOEXEC and CLOSE_RANGE_CLOFORK set
+per-descriptor flags instead. This is used by SmartOS 20261207T202507Z.
+
 Ordinary UFS reads use the descriptor offset with an 8 KiB transfer limit.
 Only /etc/svc/volatile and one level of subdirectories hold writable files. boot/ramfile.c
 supports 256 private files so SMF logs can coexist with SQLite journals

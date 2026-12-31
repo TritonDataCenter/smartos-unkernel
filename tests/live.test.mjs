@@ -1332,3 +1332,28 @@ test('global zone, datalink control and volatile service directory bounds', pi, 
         assert.equal(sys.identity(24), 0n);
     }});
 });
+
+test('close_range bounds, holes and flags are local to the process', pi, async () => {
+    const {vm} = guest(cpu);
+    const page = new Uint8Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
+    page.set(new TextEncoder().encode('/dev/null\0'));
+    await run({vm, enter(sys) {
+        const f = sys.fileCall;
+        for (let fd = 3; fd <= 6; fd++) assert.equal(f(5, 4096, 0), fd);
+        assert.equal(f(41, 4, 3, 0), -22);
+        assert.equal(f(41, 3, -1, 4), -22);
+        assert.equal(f(41, 3, 4, 1), 0);
+        assert.equal(f(41, 4, 4, 2), 0);
+        assert.equal(f(62, 4, 1), 3);
+        assert.equal(sys.fork32(0, 0), 2);
+        assert.equal(f(62, 4, 1), -9);
+        assert.equal(f(62, 3, 1), 1);
+        sys.finishChild(0);
+        assert.equal(f(62, 4, 1), 3);
+        assert.equal(f(6, 5), 0);
+        assert.equal(f(41, 3, -1, 0), 0);
+        assert.equal(f(62, 2, 1), 0);
+        for (let fd = 3; fd <= 6; fd++) assert.equal(f(62, fd, 1), -9);
+        assert.equal(f(41, -1, -1, 0), 0);
+    }});
+});
