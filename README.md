@@ -318,7 +318,7 @@ unavailable and opens /etc/inittab.
 
 ### First child
 
-The bootstrap fork adapter supports one child per parent, up to three
+The bootstrap fork adapter supports one child per parent, up to four
 levels deep. At forksys, the
 worker copies the stopped kwemu instance into a second instance. It runs
 the child first with its own proc_t, LWP, memory and descriptor table.
@@ -380,3 +380,11 @@ indicate a working repository or managed services.
 Directory reads resume from the start of the containing UFS block and
 skip records already returned. The PI test reads all 192 entries in
 /lib with 192-byte buffers, crossing the 4096-byte block boundary.
+
+The repository daemon forks PID 7 with a readiness pipe. Each of eight
+pipe pairs can buffer 4096 bytes per direction. Both ends allow reads and
+writes, share state across dup and fork, and return EOF after the last
+peer closes and the queue drains. Operations that would block return
+EAGAIN. A waiting parent cannot run concurrently with a live child yet.
+The request to raise RLIMIT_NOFILE to 262144 fails at the worker limit.
+PID 7 opens /etc/svc/repository.db from the archive read-only.

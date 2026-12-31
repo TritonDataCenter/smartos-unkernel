@@ -122,6 +122,7 @@ test('stock init enters main, queries its zone and opens the state file', pi, as
     assert.equal(lwps[0][0], 159);
     assert.equal(lwps[0][2], 0x80);
     assert.deepEqual(lwps[1].slice(0, 2), [162, 2]);
+    assert.ok(result.opens.some(o => o.path === '/etc/svc/repository.db' && o.result >= 0));
     assert.equal(result.socketRequests, 22);
     assert.ok(result.opens.some(o => o.path === '/etc/svc/volatile/init-next.state' && o.result >= 0));
     assert.ok(result.opens.some(o => o.path === '/etc/inittab' && o.result >= 0));
@@ -331,7 +332,10 @@ test('fork isolates descriptor flags, shares offsets and exposes one wait record
         assert.equal(sys.fork32(0, 0), 3);
         assert.equal(sys.identity(20), (2n << 32n) | 3n);
         assert.equal(sys.fork32(0, 0), 4);
+        assert.equal(sys.fork32(0, 0), 5);
         assert.equal(sys.fork32(0, 0), -11);
+        sys.finishChild(0);
+        assert.equal(sys.wait32(0, 5, 4352, 1), 0);
         sys.finishChild(42);
         assert.equal(sys.wait32(0, 4, 4352, 1), 0);
         sys.finishChild(7);
@@ -419,6 +423,10 @@ test('daemon setup can redirect descriptors and inspect the archive filesystem',
         const file = sys.fileCall;
         assert.equal(sys.fileLimit(4352), 0);
         assert.equal(data.getUint32(256, true), 256);
+        assert.equal(sys.setFileLimit(4352), 0);
+        data.setUint32(260, 262144, true);
+        assert.equal(sys.setFileLimit(4352), -1);
+        assert.equal(sys.setFileLimit(8192), -14);
         put('/');
         assert.equal(file(12, 4096), 0);
         put('/sbin/init');
@@ -502,5 +510,36 @@ test('process contract activation survives close and latest snapshots the fork t
         assert.equal(data.getUint32(1024, true), 1);
         assert.equal(data.getUint32(1036, true), 1);
         assert.equal(data.getBigUint64(1080, true), cookie);
+    }});
+});
+
+test('daemon pipe transfers a byte across fork and reports EOF on final close', pi, async () => {
+    const {vm} = guest(cpu);
+    const page = new Uint8Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
+    const data = new DataView(page.buffer, page.byteOffset, page.length);
+    await run({vm, enter(sys) {
+        const file = sys.fileCall;
+        assert.equal(file(42, 8190, 0), -14);
+        assert.equal(file(42, 4096, 1), -22);
+        assert.equal(file(42, 4096, 0x800000), 0);
+        const a = data.getInt32(0, true), b = data.getInt32(4, true);
+        assert.deepEqual([a, b], [3, 4]);
+        assert.equal(file(62, a, 1), 1);
+        assert.equal(sys.consoleFd(a), 0);
+        assert.equal(file(3, a, 4352, 1), -11);
+        assert.equal(file(4, a, 4096, 2), 2);
+        assert.equal(file(3, b, 4352, 1), 1);
+        assert.equal(page[256], a);
+        assert.equal(sys.fork32(0, 0), 2);
+        assert.equal(file(6, a), 0);
+        assert.equal(file(4, b, 4100, 1), 1);
+        sys.finishChild(0);
+        assert.equal(file(6, b), 0);
+        assert.equal(file(3, a, 8192, 1), -14);
+        assert.equal(file(3, a, 4352, 1), 1);
+        assert.equal(page[256], b);
+        assert.equal(file(3, a, 4352, 1), 0);
+        assert.equal(file(4, a, 4096, 1), -32);
+        assert.equal(sys.seek(a, 0n, 0), -29);
     }});
 });

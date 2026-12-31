@@ -15,6 +15,7 @@
 #include "ramfile.h"
 #include "host.h"
 #include "contracts.h"
+#include "pipe.h"
 
 extern const char *boot_executable(void);
 extern int console_input(uint32_t, unsigned);
@@ -30,6 +31,7 @@ static struct description {
 	char path[MAXPATHLEN];
 	ramfile_t *ram;
 	struct endpoint *endpoint;
+	struct pipe_end *pipe;
 	size_t offset;
 	int access, refs;
 	struct stat64_32 st;
@@ -55,6 +57,8 @@ close_file(unsigned fd)
 		if (f->ram)
 			ram_close(f->ram);
 		boot_ct_close(f->endpoint);
+		if (f->pipe)
+			pipe_close(f->pipe);
 	}
 	files[fd] = NULL;
 	fdflags[fd] = 0;
@@ -109,6 +113,49 @@ valid(unsigned fd)
 	return fd < BOOT_NFDS && files[fd] != NULL;
 }
 
+__attribute__((export_name("consoleFd")))
+int
+console_fd(unsigned fd)
+{
+	return valid(fd) && S_ISCHR(files[fd]->st.st_mode) && files[fd]->st.st_rdev == 1;
+}
+
+static int
+make_pair(uint32_t addr, unsigned flags)
+{
+	if (flags & ~(O_NONBLOCK | O_CLOEXEC | O_CLOFORK))
+		return -EINVAL;
+	int pair[2], count = 0;
+	for (int i = 0; i < BOOT_NFDS && count < 2; i++)
+		if (!valid(i))
+			pair[count++] = i;
+	if (count < 2)
+		return -EMFILE;
+	struct pipe_end *end = pipe_pair();
+	if (!end)
+		return -ENFILE;
+	for (unsigned i = 0; i < 2; i++) {
+		int fd = pair[i];
+		struct description *f = files[fd] = allocate_file();
+		f->refs = 1;
+		f->pipe = end;
+		end = pipe_peer(end);
+		f->access = O_RDWR | (flags & O_NONBLOCK);
+		f->st.st_mode = S_IFIFO | 0600;
+		f->st.st_dev = 5;
+		f->st.st_nlink = 1;
+		f->st.st_blksize = 4096;
+		fdflags[fd] = (flags & O_CLOEXEC ? FD_CLOEXEC : 0) |
+		    (flags & O_CLOFORK ? FD_CLOFORK : 0);
+	}
+	if (copyout(pair, (void *)(uintptr_t)addr, sizeof (pair))) {
+		close_file(pair[0]);
+		close_file(pair[1]);
+		return -EFAULT;
+	}
+	return 0;
+}
+
 /* Reopening avoids keeping pointers into boot_ufs's shared inode cache. */
 static int
 read_ufs(unsigned fd, uint32_t buf, size_t count)
@@ -148,6 +195,8 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c)
 			return -error;
 	}
 	switch (call) {
+	case SYS_pipe:
+		return make_pair(a, b);
 	case SYS_statvfs64:
 		if ((error = lookup(a, name, &st, 1)) != 0)
 			return -error;
@@ -255,7 +304,7 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c)
 			return c;
 		case F_GETFL: return files[a]->access;
 		case F_GETFD: return fdflags[a];
-		case F_SETFD: fdflags[a] = c & FD_CLOEXEC; return 0;
+		case F_SETFD: fdflags[a] = c & (FD_CLOEXEC | FD_CLOFORK); return 0;
 		default: return -ENOTSUP;
 		}
 	case SYS_fstatvfs64:
@@ -284,6 +333,8 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c)
 		if (!valid(a) || (call == SYS_write && files[a]->access == O_RDONLY) ||
 		    (call == SYS_read && files[a]->access == O_WRONLY))
 			return -EBADF;
+		if (files[a]->pipe)
+			return pipe_io(files[a]->pipe, call == SYS_write, b, c);
 		if (files[a]->endpoint)
 			return -EINVAL;
 		if (S_ISCHR(files[a]->st.st_mode) && files[a]->st.st_rdev == 2)
@@ -377,7 +428,7 @@ seek(unsigned fd, int64_t delta, int whence)
 		(void) ram_stat(NULL, files[fd]->ram, &st);
 	else
 		st = files[fd]->st;
-	if (S_ISCHR(st.st_mode))
+	if (S_ISCHR(st.st_mode) || S_ISFIFO(st.st_mode))
 		return -ESPIPE;
 	int64_t base;
 	switch (whence) {
@@ -403,8 +454,12 @@ fork_files(unsigned depth)
 	for (int i = 0; i < BOOT_NFDS; i++) {
 		parent_files[depth][i] = files[i];
 		parent_flags[depth][i] = fdflags[i];
-		if (valid(i))
+		if (fdflags[i] & FD_CLOFORK) {
+			files[i] = NULL;
+			fdflags[i] = 0;
+		} else if (valid(i)) {
 			files[i]->refs++;
+		}
 	}
 }
 

@@ -84,6 +84,10 @@ export function processCall(vm, sys, args, top, size) {
         case 126:
             vm.result32(random(vm, a, b, c));
             break;
+        case 128:
+            if (a !== 5) return false;
+            vm.result32(sys.setFileLimit(b));
+            break;
         case 129:
             if (a === 5) {
                 vm.result32(sys.fileLimit(b));

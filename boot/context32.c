@@ -31,6 +31,21 @@ file_limit(uint32_t addr)
 	return stack_limit(addr, BOOT_NFDS);
 }
 
+/* The bootstrap worker has a fixed-size descriptor table. */
+__attribute__((export_name("setFileLimit")))
+int
+set_file_limit(uint32_t addr)
+{
+	struct rlimit32 rl;
+	if (copyin((void *)(uintptr_t)addr, &rl, sizeof (rl)))
+		return -EFAULT;
+	if (rl.rlim_cur > rl.rlim_max)
+		return -EINVAL;
+	if (rl.rlim_max > BOOT_NFDS)
+		return -EPERM;
+	return rl.rlim_cur == BOOT_NFDS ? 0 : -ENOTSUP;
+}
+
 static void
 snapshot(ucontext32_t *uc, uint32_t bottom, uint32_t top)
 {
