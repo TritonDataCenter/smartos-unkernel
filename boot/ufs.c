@@ -80,6 +80,14 @@ read_elf(char *path, unsigned stage, char *line)
 			}
 			return ENOEXEC;
 		}
+		/* ENOEXEC tells ksh to retry as shell text. A recognized
+		 * 64-bit binary cannot run under this execution ABI. */
+		if (n >= EI_NIDENT && line[EI_MAG0] == ELFMAG0 &&
+		    line[EI_MAG1] == ELFMAG1 && line[EI_MAG2] == ELFMAG2 &&
+		    line[EI_MAG3] == ELFMAG3 && line[EI_CLASS] == ELFCLASS64) {
+			bufs_ops.fsw_close(fd);
+			return ENOTSUP;
+		}
 		line[0] = 0;
 		if (bufs_ops.fsw_lseek(fd, 0, 0)) {
 			bufs_ops.fsw_close(fd);

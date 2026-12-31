@@ -126,7 +126,27 @@ The PI's `imgadm --version` runs through the guest interpreter. The
 legacy utssys uname call supplies five short fields. The loader rejects
 the PI's optional Node 0.10 DTrace provider with ENOTSUP because this
 kernel has no DTrace helper device. This selects the JavaScript fallback
-shipped with Node. Image import still needs networking and writable ZFS.
+shipped with Node. A recognized ELF64 executable returns ENOTSUP
+instead of inviting ksh to interpret the binary as a script.
+
+### Native-zone prerequisites
+
+The following commands exercise the real guest administration tools.
+They are diagnostic probes on the standalone Wasm guest only. The
+base-64-lts 24.4.1 UUID comes from smartos-live's build instructions.
+
+    imgadm --version
+    imgadm import 2f1dc911-6401-4fa4-8e9d-67ea2e39c271
+    vmadm list
+    print '{"brand":"joyent","alias":"browser-test","image_uuid":"2f1dc911-6401-4fa4-8e9d-67ea2e39c271","autoboot":false,"ram":256}' | vmadm create
+
+Import first inventories the host with zoneadm and zfs. This PI's
+zoneadm cannot initialize libzfs, and /usr/sbin/zfs is amd64. There is
+no ZFS device, writable pool, or external image transport. A downloaded
+stream alone does not register a guest image. VM commands require
+vminfod on 127.0.0.1 port 9090, TCP and a working zone lifecycle. This
+kernel exposes only the global zone. None of these probes can currently
+import a dataset or create a zone in the browser.
 
 No process has been started by main.
 The PI test compares every byte to the independent JS archive reader.

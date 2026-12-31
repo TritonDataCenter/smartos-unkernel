@@ -1617,6 +1617,17 @@ test('guest random devices support nonblocking reads, dup and poll', pi, async (
     }});
 });
 
+test('unsupported ELF64 programs do not fall back to the shell parser', pi, async () => {
+    const shell = guest(cpu, undefined, ['/sbin/sh', '-c',
+        '/usr/sbin/zfs list -H -p -o name zones/test; print status=$?; uname -s']);
+    shell.mountUsr = true;
+    const {result} = await run(shell, 128);
+    assert.deepEqual(result.failures, []);
+    assert.match(result.output, /zfs: cannot execute .*Operation not supported/);
+    assert.match(result.output, /status=126\nSunOS\n/);
+    assert.equal(result.exitCode, 0);
+});
+
 test('guest exec can run both standard shell paths with -c and arguments', pi, async () => {
     const shell = guest(cpu, undefined, ['/sbin/sh', '-c',
         `/bin/sh -c 'print "$0 $1"' first 42 && /usr/bin/sh -c 'print "$0 $1"' second 73`]);
