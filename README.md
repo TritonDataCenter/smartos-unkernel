@@ -183,7 +183,8 @@ provide demand paging or general-purpose mmapobj.
 
 Ordinary UFS reads use the descriptor offset with an 8 KiB transfer limit.
 Only direct children of /etc/svc/volatile are writable. boot/ramfile.c
-supports 16 private files of up to 8 MiB each, with 64 KiB chunks allocated
+supports 256 private files so SMF logs can coexist with SQLite journals
+and temporary files. Each file has an 8 MiB limit, with 16 KiB chunks allocated
 on demand from the kernel heap. Sparse regions read as zero. Unlinked
 files keep their data until the last open description closes.
 They disappear on restart. This is a flat in-memory directory with no

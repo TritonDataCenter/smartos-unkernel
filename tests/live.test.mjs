@@ -1013,3 +1013,28 @@ test('detached LWP exit releases its slot, clock and scheduler state', pi, async
         assert.equal(sys.switchLwp(0), 0);
     }});
 });
+
+test('SMF logs leave room for SQLite temporary files and release slots on unlink', pi, async () => {
+    const {vm} = guest(cpu);
+    const bytes = new Uint8Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
+    const name = leaf => bytes.set(new TextEncoder().encode('/etc/svc/volatile/' + leaf + '\0'));
+    await run({vm, enter(sys) {
+        const file = sys.fileCall;
+        for (let i = 0; i < 256; i++) {
+            name('/service-' + i + ':default.log');
+            const fd = file(225, 4096, 0x109, 0o644);
+            assert.equal(fd, 3);
+            assert.equal(file(4, fd, 4096, 16), 16);
+            assert.equal(file(6, fd), 0);
+        }
+        name('sqlite_tmp');
+        assert.equal(file(225, 4096, 0x502, 0o600), -28);
+        name('service-100:default.log');
+        assert.equal(file(10, 4096), 0);
+        name('sqlite_tmp');
+        const fd = file(225, 4096, 0x502, 0o600);
+        assert.equal(fd, 3);
+        assert.equal(file(3, fd, 4096, 16), 0);
+        assert.equal(file(6, fd), 0);
+    }});
+});

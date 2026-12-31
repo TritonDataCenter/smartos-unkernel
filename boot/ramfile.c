@@ -10,9 +10,9 @@
 #include <vm/seg_kmem.h>
 #include "ramfile.h"
 
-#define CHUNK_SIZE (64 * 1024)
+#define CHUNK_SIZE (16 * 1024)
 #define FILE_LIMIT (8 * 1024 * 1024)
-#define NODE_COUNT 16
+#define NODE_COUNT 256
 
 __attribute__((import_module("user"), import_name("load8")))
 extern int load8(uint32_t);
