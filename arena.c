@@ -7,7 +7,7 @@
  * anonymous arena, in contrast, names addresses in the i386 page table. */
 static vmem_t *anon;
 #ifdef SMARTOS_BOOT
-#define ANON_SIZE (16 * 1024 * 1024)
+#define ANON_SIZE (64 * 1024 * 1024)
 #else
 #define ANON_SIZE (4 * 1024 * 1024)
 #endif

@@ -1,10 +1,11 @@
 /* Single address-space harness. One fresh wasm instance per exec. */
 #include <kw_emu.h>
+#include "boot/limits.h"
 
 _Static_assert(KW_ABI_VERSION == 10, "check kwemu event and register layout");
 #define EXPORT(name) __attribute__((export_name(#name)))
 #define PAGE 4096
-#define NPAGES 4096
+#define NPAGES 10240
 #define PTE_PA(pte) (((pte) >> 10) << 12)
 #define PTE(ppn) (((uint64_t)(ppn) << 10) | 1)
 
@@ -326,13 +327,13 @@ resume32(uint32_t pc, uint32_t sp, uint32_t flags, uint32_t di, uint32_t si,
 	set_gprs(pc, sp, flags, di, si, bp, bx, dx, cx, ax);
 }
 
-static struct kw_x64_regs saved[8], frames[8];
+static struct kw_x64_regs saved[NLWP_BOOT], frames[NLWP_BOOT];
 
 EXPORT(initLwp) void
 init_lwp(unsigned id, uint32_t tls, uint32_t pc, uint32_t sp, uint32_t flags,
     uint32_t di, uint32_t si, uint32_t bp, uint32_t bx, uint32_t dx, uint32_t cx, uint32_t ax)
 {
-	if (!id || id > 8)
+	if (!id || id > NLWP_BOOT)
 		__builtin_trap();
 	struct kw_x64_regs old = regs;
 	set_gprs(pc, sp, flags, di, si, bp, bx, dx, cx, ax);
@@ -345,7 +346,7 @@ init_lwp(unsigned id, uint32_t tls, uint32_t pc, uint32_t sp, uint32_t flags,
 EXPORT(switchLwp) void
 switch_lwp(unsigned from, unsigned to)
 {
-	if (!from || from > 8 || !to || to > 8)
+	if (!from || from > NLWP_BOOT || !to || to > NLWP_BOOT)
 		__builtin_trap();
 	saved[from - 1] = regs;
 	frames[from - 1] = interrupted;

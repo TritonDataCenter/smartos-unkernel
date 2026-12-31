@@ -64,7 +64,7 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
     let socketRequests = 0;
     let event, args, exitCode, limit, clocks = 0, origin = 0n, instructions = 0n;
     const park = sys?.park && WebAssembly.promising(sys.park);
-    const dispatchLimit = 262144;
+    const dispatchLimit = 2_097_152;
     for (let step = 0; step <= dispatchLimit; step++) {
         const error = sys?.parkError?.();
         if (error) vm.result32(error);
@@ -74,7 +74,7 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
         if (sys?.userTime) sys.userTime(sys.monotonic() - start);
         instructions += vm.count() - before;
         args = event === 256 ? Array.from({length: 6}, (_, i) => Number(vm.arg32(i))) : [];
-        if (step === dispatchLimit || instructions - origin >= 2_000_000_000n) {
+        if (step === dispatchLimit || instructions - origin >= 10_000_000_000n) {
             limit = step === dispatchLimit ? 'dispatch' : 'instruction';
             break;
         }
@@ -120,7 +120,10 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
                 runtime.vm = vm;
                 caller = undefined;
                 const result = sys.endCall();
-                if (!result) doorCalls++;
+                if (!result && ++doorCalls % 4096 === 0) {
+                    runtime.progress?.(events, 'Completed door calls · ' + doorCalls +
+                        '\nInstructions retired by kwemu · ' + instructions);
+                }
                 vm.result32(result);
                 continue;
             }
@@ -218,7 +221,7 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
             vm.result32(rc);
         } else if (park && event === 256 && vm.ax() === 77n && !args[0]) {
             const from = Number(sys.identity(164));
-            const to = await park(args[2], args[1]);
+            const to = await park(args[2], args[1], Boolean(caller));
             if (to === -11) break;
             vm.result32(Math.min(0, to));
             if (to > 0) vm.switchLwp(from, to);

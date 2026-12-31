@@ -61,6 +61,13 @@ function run(interactive = false) {
         logs[data.target].textContent = data.text;
         if (data.done) return finish();
         current = 'trace';
+        if (!interactive && file && data.target === 'trace') {
+            // The boot can spend minutes in the repository. Allow a fresh
+            // shell immediately and time out only if progress stops.
+            shell.disabled = false;
+            clearTimeout(timer);
+            arm();
+        }
         if (data.waiting) {
             clearTimeout(timer);
             logs.trace.textContent = 'Korn shell is waiting for input.';

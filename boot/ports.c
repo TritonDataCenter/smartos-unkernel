@@ -17,6 +17,7 @@ static struct event_queue {
 void
 close_port(struct event_queue *q)
 {
+	wake_port(q, 1);
 	bzero(q, sizeof (*q));
 }
 
@@ -48,6 +49,7 @@ port_call(unsigned op, unsigned fd, uint32_t arg, uint32_t user, uint32_t ns, ui
 			.portev_events = arg, .portev_source = PORT_SOURCE_USER,
 			.portev_user = user
 		};
+		wake_port(q, 0);
 		return 0;
 	}
 	if (op != PORT_GET)
@@ -56,6 +58,12 @@ port_call(unsigned op, unsigned fd, uint32_t arg, uint32_t user, uint32_t ns, ui
 		return -EINVAL;
 	if (!q->count)
 		return timeout && !user && !ns ? -ETIME : -EAGAIN;
+	return receive_port(q, arg);
+}
+
+int
+receive_port(struct event_queue *q, uint32_t arg)
+{
 	if (copyout(&q->events[q->head], (void *)(uintptr_t)arg, sizeof (port_event32_t)))
 		return -EFAULT;
 	q->head = (q->head + 1) % QUEUE_SIZE;

@@ -9,7 +9,15 @@ export function processCall(vm, sys, args, top, size) {
             break;
         case 182: {
             const rc = sys.portCall(...args);
-            if (a === 5 && rc === -11) return false;
+            if (a === 5 && rc === -11) {
+                if (args[5]) return false;
+                const from = Number(sys.identity(164));
+                const to = sys.waitPort(b, c);
+                if (to <= 0) return false;
+                vm.pair32(0n);
+                vm.switchLwp(from, to);
+                break;
+            }
             if (rc < 0) vm.result32(rc);
             else vm.pair32(BigInt(rc));
             break;
@@ -125,12 +133,17 @@ export function processCall(vm, sys, args, top, size) {
         case 254:
             vm.result32(vm.uucopy(a, b, c));
             break;
+        case 112: // no user scheduling classes yet
         case 151: // corectl has no crash dump backend
         case 247: // sockconfig requires sockfs and socket modules
-        case 206:
-            // schedctl has no shared mapping. libc falls back to lwp_sigmask.
             vm.result32(-48);
             break;
+        case 206: {
+            const base = 0x50000000;
+            if (!vm.resident(base, 4096) && !vm.map(BigInt(base), 6)) vm.result32(-12);
+            else vm.result32(sys.schedPage(base));
+            break;
+        }
         case 172:
             vm.result32(sys.broadcast(a));
             break;

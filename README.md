@@ -103,7 +103,7 @@ The PI test compares every byte to the independent JS archive reader.
 ## Independent user-mode test
 
 The freestanding wasm64 module runs one x86 address space per instance
-with 16 MiB of simulated physical RAM. It builds the Sv48-format tables
+with 40 MiB of simulated physical RAM. It builds the Sv48-format tables
 kwemu expects, starts in 32- or 64-bit mode and returns to the caller
 on traps. The adapter recognizes the illumos i386 syscall vector 0x91
 and fast trap 0xd2 at the faulting PC. See illumos
@@ -262,19 +262,22 @@ adapter installs a kwemu TLS descriptor and exposes the illumos selector.
 libc can allocate aligned private pages with MAP_ALIGN, read the fixed
 64 KiB stack limit, query its initial context and register a stack pointer.
 This covers general registers, stack and the current signal mask.
-The worker supports up to eight i386 LWP IDs per image. libc builds a
+The worker supports up to 32 i386 LWP IDs per image. libc builds a
 new stack via uucopy and supplies its TLS base in ESP and stack in UESP.
 The worker switches kwemu registers, signal masks and stack pointers at
-continue, yield and untimed park. The LWPs share memory and descriptors.
-There is no preemption, timed park, general join or thread reaping yet.
+continue, yield and park. The LWPs share memory and descriptors.
+There is no preemption, general join or thread reaping yet.
 In svc.startd the second LWP enters the configd launch path. During
 fork1 libc suspends the main LWP while it waits for the repository.
 
 ### Signal setup
 
 The startup process uses illumos sigaction32, setsigact, sigpending,
-sigprocmask and lwp_sigmask. Masks are reflected in GETCONTEXT. libc
-uses its syscall fallback because the shared schedctl page is unavailable.
+sigprocmask and lwp_sigmask. Masks are reflected in GETCONTEXT. The
+guest maps one schedctl page at 0x50000000 per VM. Per-LWP slots
+expose cooperative dispatch state and the libc park flag. This avoids
+libc's fallback self-wakeup loop. Scheduling class controls return
+ENOTSUP. Cancellation and shared signal-block updates remain incomplete.
 The worker delivers a pending SIGCLD on sigsuspend using an i386 signal
 frame. libc invokes init's handler, which reaps its child with waitid,
 and returns via SETCONTEXT. Only this child-exit case is supported.
@@ -414,7 +417,10 @@ with O_NOFOLLOW in the flat volatile directory and append diagnostics.
 Writes go directly to memory. fdsync does not provide persistence.
 The browser caches up to 512 immutable archive chunks of 64 KiB for
 random I/O. The trace distinguishes unhandled calls from the execution
-limits of 262144 dispatches and two billion instructions between inputs.
+limits of 2,097,152 dispatches and ten billion instructions between inputs.
+The browser reports progress every 4096 completed door calls and stops
+the boot worker after 60 seconds without progress. Start shell can
+interrupt a long service graph traversal and launches a fresh worker.
 
 The gethrvtime fast trap returns per-LWP elapsed nanoseconds inside kwemu.
 It excludes kernel work and parked intervals but can include time the host
@@ -430,7 +436,7 @@ libc size its user credential buffers. Privilege enforcement is incomplete.
 The reference daemon creates its public door, sets the request size
 limits and attaches it to /etc/svc/volatile/repository_door via namefs.
 It writes the ready byte and waits for signals. The door server reaches
-door_return. A 16 MiB anonymous arena in the live worker accommodates
+door_return. A 64 MiB anonymous arena in the live worker accommodates
 the extra thread stacks. The isolated loader probe retains 4 MiB.
 A synchronous call transfers the worker between the client and the
 resident server. The server resumes at the i386 libc door trampoline
@@ -450,8 +456,14 @@ and signal wakeups remain unavailable.
 After consuming the launcher exit, svc.startd creates a port for its
 wait thread. Up to eight ports accept 32 FIFO user events each. Inherited
 descriptors share the queue. GET supports immediate delivery and zero
-timeout polls. Empty blocking reads stop the trace. FD associations and
-other event sources remain unavailable. Consuming a pending park permit
+timeout polls. An empty blocking read can yield to a peer LWP. A send
+from the same process wakes one reader, and final close wakes local
+waiters with EBADF. Cross-process wakeups, positive timeouts, FD
+associations and other event sources remain unavailable. With the wait
+thread asleep, svc.startd can traverse the service graph. The graph
+includes delegated restarters that require /dev/sysevent. The guest
+creates /etc/svc/volatile/startd.ready after registering its repository
+notification filter. Service readiness still requires independent verification. Consuming a pending park permit
 also yields to a runnable peer so libc retry loops cannot starve it.
 
 Timed LWP park uses the guest's relative i386 timespec and a monotonic

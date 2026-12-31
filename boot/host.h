@@ -1,7 +1,7 @@
 #pragma once
 
+#include "limits.h"
 #define BOOT_NFDS 256
-#define NLWP_BOOT 8
 #define BOOT_CHILDREN 4
 
 extern unsigned boot_slot;

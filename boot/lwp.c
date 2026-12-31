@@ -6,13 +6,15 @@
 #include <sys/cpuvar.h>
 #include <sys/errno.h>
 #include <sys/lwp.h>
+#include <sys/schedctl.h>
 #include <sys/ucontext.h>
 #include "host.h"
 
 #include "contracts.h"
+#include "ports.h"
 extern caddr32_t user_stack;
 
-enum state { EMPTY, SUSPENDED, READY, PARKED, PARKED_STOPPED, DOOR_SERVER, DOOR_UNREF_WAIT, SIGNAL_WAIT, EVENT_WAIT };
+enum state { EMPTY, SUSPENDED, READY, PARKED, PARKED_STOPPED, DOOR_SERVER, DOOR_UNREF_WAIT, SIGNAL_WAIT, EVENT_WAIT, PORT_WAIT };
 struct context {
 	klwp_t *lwp;
 	k_sigset_t mask;
@@ -20,7 +22,10 @@ struct context {
 	uint8_t unpark;
 	hrtime_t deadline;
 	uint32_t timeout;
+	uint32_t sched;
 	int error;
+	struct event_queue *queue;
+	uint32_t event_addr;
 	enum state state;
 	unsigned flags;
 	greg32_t regs[_NGREG32];
@@ -182,6 +187,30 @@ park_error(void)
 	return error;
 }
 
+static void
+sched_state(struct context *c, ushort_t state)
+{
+	if (c->sched)
+		(void) copyout(&state, (void *)(uintptr_t)c->sched, sizeof (state));
+}
+
+__attribute__((export_name("schedPage")))
+int
+sched_page(uint32_t base)
+{
+	_Static_assert(NLWP_BOOT * sizeof (sc_shared_t) <= 4096, "schedctl page");
+	unsigned id = curthread->t_tid - 1;
+	struct context *c = &groups[boot_slot].slots[id];
+	if (c->sched)
+		return c->sched;
+	uint32_t addr = base + id * sizeof (sc_shared_t);
+	sc_shared_t sc = { .sc_state = SC_ONPROC };
+	if (copyout(&sc, (void *)(uintptr_t)addr, sizeof (sc)))
+		return -EFAULT;
+	c->sched = addr;
+	return addr;
+}
+
 /* Switch at explicit scheduling points. A zero result means there is
  * no other runnable LWP. Keep the current context intact in that case. */
 __attribute__((export_name("switchLwp")))
@@ -206,10 +235,13 @@ switch_lwp(int park)
 		case 3: old->state = DOOR_UNREF_WAIT; break;
 		case 4: old->state = SIGNAL_WAIT; break;
 		case 5: old->state = EVENT_WAIT; break;
+		case 6: old->state = PORT_WAIT; break;
 		default: old->state = PARKED; break;
 		}
 		curproc->p_lwprcnt--;
 	}
+	sched_state(old, park ? SC_SLEEP : SC_RUN);
+	sched_state(next, SC_ONPROC);
 	curthread->t_tid = to + 1;
 	curthread->t_hold = next->mask;
 	curthread->t_unpark = next->unpark;
@@ -236,6 +268,7 @@ unpark(unsigned id, int cancel)
 			c->state = SUSPENDED;
 		else {
 			c->state = READY;
+			sched_state(c, SC_RUN);
 			curproc->p_lwprcnt++;
 		}
 	} else {
@@ -249,12 +282,21 @@ extern void idle_ns(hrtime_t);
 
 __attribute__((export_name("park")))
 int
-boot_park(unsigned wake, uint32_t addr)
+boot_park(unsigned wake, uint32_t addr, int defer)
 {
 	if (wake)
 		(void) unpark(wake, 0);
 	struct context *slots = groups[boot_slot].slots;
 	struct context *self = slots + curthread->t_tid - 1;
+	if (self->sched) {
+		sc_shared_t sc;
+		if (copyin((void *)(uintptr_t)self->sched, &sc, sizeof (sc)))
+			return -EFAULT;
+		if (!(sc.sc_flgs & SC_PARK_FLG)) {
+			curthread->t_unpark = 0;
+			return -EINTR;
+		}
+	}
 	if (addr) {
 		timespec32_t ts;
 		if (copyin((void *)(uintptr_t)addr, &ts, sizeof (ts)))
@@ -279,8 +321,10 @@ boot_park(unsigned wake, uint32_t addr)
 			return next;
 		if (addr)
 			first = MIN(first, self->deadline);
-		if (first == INT64_MAX)
+		if (defer || first == INT64_MAX) {
+			self->timeout = 0;
 			return -EAGAIN;
+		}
 		hrtime_t left = first - gethrtime();
 		if (left > 0)
 			idle_ns(left);
@@ -295,4 +339,38 @@ door_waiters(void)
 		if (groups[boot_slot].slots[i].state == DOOR_SERVER)
 			waiting++;
 	return waiting;
+}
+
+/* Save the destination in the sleeping LWP. Only the active address
+ * space can receive events, since user pointers belong to its VM. */
+__attribute__((export_name("waitPort")))
+int
+wait_port(unsigned fd, uint32_t addr)
+{
+	struct context *c = &groups[boot_slot].slots[curthread->t_tid - 1];
+	struct event_queue *q = fd_port(fd);
+	if (!q)
+		return -EBADF;
+	int to = switch_lwp(6);
+	if (to) {
+		c->queue = q;
+		c->event_addr = addr;
+	}
+	return to;
+}
+
+void
+wake_port(struct event_queue *q, int closed)
+{
+	for (unsigned i = 0; i < NLWP_BOOT; i++) {
+		struct context *c = &groups[boot_slot].slots[i];
+		if (c->state != PORT_WAIT || c->queue != q)
+			continue;
+		c->error = closed ? -EBADF : receive_port(q, c->event_addr);
+		c->queue = NULL;
+		c->state = READY;
+		curproc->p_lwprcnt++;
+		if (!c->error)
+			break;
+	}
 }

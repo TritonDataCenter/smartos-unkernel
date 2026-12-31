@@ -14,7 +14,7 @@ deps:
 	test "$$(git -C "$(KW)" rev-parse HEAD)" = "$(REV)"
 	cd "$(KW)" && zig build -Dkwemu-x86=true
 
-build/cpu.wasm: cpu.c $(LIB) $(KW)/include/kw_emu.h Makefile
+build/cpu.wasm: cpu.c boot/limits.h $(LIB) $(KW)/include/kw_emu.h Makefile
 	mkdir -p build
 	$(CLANG) $(CFLAGS) -c cpu.c -o build/cpu.o
 	$(LDWASM) -mwasm64 --no-entry --export-memory -z stack-size=1048576 build/cpu.o $(LIB) -o $@

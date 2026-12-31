@@ -150,7 +150,8 @@ test('stock init launches configd and checkpoints the archive repository byte fo
     assert.doesNotMatch(result.output, /Backend copy failed|unable to create checkpoint/);
     assert.ok(result.opens.some(o => o.path === '/etc/svc/volatile/repository_door' && o.result >= 0));
     assert.ok(result.servers.includes(7));
-    assert.ok(result.doorCalls >= 100, 'restarter uses the repository session door');
+    assert.ok(result.opens.some(o => o.path === '/etc/svc/volatile/startd.ready' && o.result >= 0));
+    assert.ok(result.doorCalls >= 30000, 'restarter uses the repository session door');
     assert.equal(ports[0], 0x100);
     assert.ok(result.children.some(child => child.pid === 6 && child.code === 0));
     assert.ok(!result.children.some(child => child.pid === 7));
@@ -864,5 +865,55 @@ test('door RPC switches processes and transfers the session descriptor on reply'
         assert.equal(sys.beginCall(received, 4608), 2);
         assert.equal(ctl(2, session, 6400), -9);
         sys.abortCall();
+    }});
+});
+
+test('a blocked port reader yields to a sender and wakes on data or close', pi, async () => {
+    const {vm} = guest(cpu);
+    const data = new DataView(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
+    await run({vm, enter(sys) {
+        const port = sys.portCall(0x100);
+        assert.equal(sys.waitPort(port, 5120), 0);
+        assert.equal(sys.context32(0, 4096, 0xdfff0000, 0xe0000000), 0);
+        data.setUint32(36, 56 * 8 + 3, true);
+        for (let id = 2; id <= 32; id++)
+            assert.equal(sys.createLwp(4096, id === 32 ? 0 : 128, 0), id);
+        assert.equal(sys.createLwp(4096, 0, 0), -11);
+        assert.equal(sys.waitPort(port, 5120), 32);
+        assert.equal(sys.switchLwp(0), 0);
+        assert.equal(sys.portCall(3, port, 42, 91), 0);
+        assert.equal(sys.switchLwp(0), 1);
+        assert.equal(sys.parkError(), 0);
+        assert.equal(data.getUint32(1024, true), 42);
+        assert.equal(data.getUint32(1036, true), 91);
+        assert.equal(sys.waitPort(port, 5120), 32);
+        assert.equal(sys.fileCall(6, port), 0);
+        assert.equal(sys.switchLwp(0), 1);
+        assert.equal(sys.parkError(), -9);
+    }});
+});
+
+test('schedctl slots track the running LWP and libc park flag', pi, async () => {
+    const {vm} = guest(cpu);
+    const data = new DataView(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
+    await run({vm, enter(sys) {
+        assert.equal(sys.context32(0, 4096, 0xdfff0000, 0xe0000000), 0);
+        data.setUint32(36, 56 * 8 + 3, true);
+        assert.equal(sys.createLwp(4096, 0, 0), 2);
+        const first = sys.schedPage(6144);
+        assert.equal(first, 6144);
+        assert.equal(vm.load8(first), 4);
+        assert.equal(sys.park(0), -4);
+        vm.store(first + 3, 1);
+        assert.equal(sys.park(0), 2);
+        const second = sys.schedPage(6144);
+        assert.equal(second, first + 16);
+        assert.equal(vm.load8(first), 1);
+        assert.equal(vm.load8(second), 4);
+        assert.equal(sys.unpark(1, 0), 0);
+        assert.equal(sys.switchLwp(0), 1);
+        assert.equal(sys.schedPage(6144), first);
+        assert.equal(vm.load8(first), 4);
+        assert.equal(vm.load8(second), 2);
     }});
 });
