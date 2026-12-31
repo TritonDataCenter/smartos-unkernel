@@ -18,16 +18,6 @@ async function run(runtime) {
     }
 }
 
-test('linker resolves both loaded objects during the kernel worker lifetime', pi, async () => {
-    const {result, events} = await run(guest(cpu));
-    assert.deepEqual(result.paths.slice(0, 2), [
-        {path: '/lib/ld.so.1', result: 12}, {path: '/sbin/init', result: 10}
-    ]);
-    assert.ok(result.objects.includes('/lib/libc.so.1'));
-    assert.ok(result.instructions > 23640);
-    assert.deepEqual(events.at(-1), [9, 6, 0]);
-});
-
 test('resolvepath uses UFS inodes, follows links and respects guest buffers', pi, async () => {
     const {vm} = guest(cpu);
     const page = new Uint8Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
@@ -103,11 +93,17 @@ test('initial user stack limit and stack registration share the guest address sp
 
 test('stock init enters main, queries its zone and opens the state file', pi, async () => {
     const calls = [], times = [], lwps = [];
-    const {result} = await run(guest(cpu, (_, call, args) => {
+    const {result, events} = await run(guest(cpu, (_, call, args) => {
         if (call === 159 || call === 162) lwps.push([call, ...args.slice(0, 2)]);
         if (call === 13) times.push(args[3]);
         if (call === 227) calls.push(args.slice(0, 3));
     }));
+    assert.deepEqual(result.paths.slice(0, 2), [
+        {path: '/lib/ld.so.1', result: 12}, {path: '/sbin/init', result: 10}
+    ]);
+    assert.ok(result.objects.includes('/lib/libc.so.1'));
+    assert.ok(result.instructions > 23640);
+    assert.deepEqual(events.at(-1), [9, 6, 0]);
     assert.ok(result.opens.some(o => o.path === '/system/contract/process/template'));
     assert.deepEqual(result.execs.slice(0, 2), [
         {pid: 2, name: '/sbin/sh', argv: ['INITSH', '-c', 'exec /sbin/autopush -f /etc/iu.ap']},
@@ -123,6 +119,9 @@ test('stock init enters main, queries its zone and opens the state file', pi, as
     assert.equal(lwps[0][2], 0x80);
     assert.deepEqual(lwps[1].slice(0, 2), [162, 2]);
     assert.ok(result.opens.some(o => o.path === '/etc/svc/repository.db' && o.result >= 0));
+    assert.ok(result.opens.some(o => o.path === '/etc/svc/volatile/svc_nonpersist.db' && o.result >= 0));
+    assert.ok(!result.opens.some(o => o.path === '/etc/svc/volatile/db_errors'));
+    assert.equal(result.limit, undefined);
     assert.equal(result.socketRequests, 22);
     assert.ok(result.opens.some(o => o.path === '/etc/svc/volatile/init-next.state' && o.result >= 0));
     assert.ok(result.opens.some(o => o.path === '/etc/inittab' && o.result >= 0));
@@ -541,5 +540,38 @@ test('daemon pipe transfers a byte across fork and reports EOF on final close', 
         assert.equal(file(3, a, 4352, 1), 0);
         assert.equal(file(4, a, 4096, 1), -32);
         assert.equal(sys.seek(a, 0n, 0), -29);
+    }});
+});
+
+test('whole-file locks are process-owned and close releases the lock', pi, async () => {
+    const {vm} = guest(cpu);
+    const page = new Uint8Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
+    const data = new DataView(page.buffer, page.byteOffset, page.length);
+    page.set(new TextEncoder().encode('/etc/svc/volatile/tmp\0'));
+    await run({vm, enter(sys) {
+        const file = sys.fileCall;
+        const fd = file(225, 4096, 0x22502, 0o600);
+        assert.equal(fd, 3);
+        assert.equal(file(58, fd, 2), 0);
+        assert.equal(file(58, fd, 9), -22);
+        assert.equal(file(58, 99, 2), -9);
+        data.setUint16(256, 1, true);
+        assert.equal(file(62, fd, 34, 4352), 0);
+        assert.equal(sys.fork32(0, 0), 2);
+        data.setUint16(256, 2, true);
+        assert.equal(file(62, fd, 34, 4352), -11);
+        assert.equal(file(62, fd, 33, 4352), 0);
+        assert.equal(data.getUint16(256, true), 1);
+        assert.equal(data.getUint32(280, true), 1);
+        sys.finishChild(0);
+        assert.equal(file(6, fd), 0);
+        const newfd = file(225, 4096, 0x109, 0o600);
+        assert.equal(file(4, newfd, 4096, 1), 1);
+        assert.equal(sys.seek(newfd, 0n, 0), 0);
+        assert.equal(file(4, newfd, 4096, 1), 1);
+        assert.equal(sys.seek(newfd, 0n, 2), 2);
+        data.setUint16(256, 2, true);
+        assert.equal(file(62, newfd, 33, 4352), 0);
+        assert.equal(data.getUint16(256, true), 3);
     }});
 });

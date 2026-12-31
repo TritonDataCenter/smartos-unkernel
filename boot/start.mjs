@@ -82,3 +82,31 @@ export function formatBoot(events, program = '/sbin/init') {
         }
     }).join('\n');
 }
+
+// FileReaderSync is expensive for SQLite's repeated 1 KiB reads.
+// Each worker owns at most 32 MiB of immutable, aligned archive chunks.
+export function cachedDisk(readChunk, capacity = 512) {
+    const cache = new Map();
+    const chunk = 65536;
+    return (offset, dst) => {
+        let n = 0;
+        while (n < dst.length) {
+            const start = offset - offset % chunk;
+            let bytes = cache.get(start);
+            if (bytes) {
+                cache.delete(start);
+            } else {
+                bytes = readChunk(start, chunk);
+                if (cache.size >= capacity) cache.delete(cache.keys().next().value);
+            }
+            cache.set(start, bytes);
+            const available = bytes.length - (offset - start);
+            if (available <= 0) break;
+            const size = Math.min(dst.length - n, available);
+            dst.set(bytes.subarray(offset - start, offset - start + size), n);
+            n += size;
+            offset += size;
+        }
+        return n;
+    };
+}

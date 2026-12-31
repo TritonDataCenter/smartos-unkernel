@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {closeSync, openAsBlob, openSync, readSync, readFileSync} from 'node:fs';
-import {start, formatBoot} from '../boot/start.mjs';
+import {start, formatBoot, cachedDisk} from '../boot/start.mjs';
 import {openArchive} from '../archive.mjs';
 
 const module = new WebAssembly.Module(readFileSync('build/boot.wasm'));
@@ -114,4 +114,21 @@ test('boot_ufs reads both PI executables byte for byte', {skip: !process.env.PI}
     } finally {
         closeSync(fd);
     }
+});
+
+test('worker archive cache preserves chunk boundaries, eviction and short reads', () => {
+    const calls = [];
+    const data = new Uint8Array(131073);
+    data.set([1, 2, 3, 4], 65534);
+    const read = cachedDisk((offset, size) => {
+        calls.push(offset);
+        return data.slice(offset, offset + size);
+    }, 2);
+    const out = new Uint8Array(4);
+    assert.equal(read(65534, out), 4);
+    assert.deepEqual([...out], [1, 2, 3, 4]);
+    assert.equal(read(65534, out), 4);
+    assert.equal(read(131072, out), 1);
+    assert.equal(read(0, out), 4);
+    assert.deepEqual(calls, [0, 65536, 131072, 0]);
 });

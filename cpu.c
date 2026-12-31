@@ -64,6 +64,7 @@ start(uint64_t entry, uint64_t sp, unsigned bits)
 	regs.rflags = 0x202;
 	regs.mxcsr = 0x1f80;
 	regs.fpu_cw = 0x37f;
+	regs.fpu_tw = 0xffff; /* All eight x87 registers start empty. */
 	regs.xcr0 = 3;
 	/* kwemu's flat user descriptors, indexed ES, CS, SS, DS. */
 	for (unsigned i = 0; i < 4; i++) {

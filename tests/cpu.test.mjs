@@ -96,3 +96,18 @@ test('LWP register sets have independent stacks and TLS on shared pages', () => 
     assert.equal(vm.run(10), 256);
     assert.equal(vm.ax(), 17n);
 });
+
+test('fresh x87 stack accepts the first integer conversion', () => {
+    const vm = cpu();
+    const addr = Number(vm.map(4096n, 5));
+    const data = new DataView(vm.memory.buffer, Number(vm.map(8192n, 6)), 4096);
+    data.setInt32(0, 3, true);
+    new Uint8Array(vm.memory.buffer, addr, 14).set([
+        0xdb, 0x05, 0, 0x20, 0, 0, // fildl 0x2000
+        0xdd, 0x1d, 8, 0x20, 0, 0, // fstpl 0x2008
+        0xcd, 0x91
+    ]);
+    vm.start(4096n, 10000n, 32);
+    assert.equal(vm.run(10), 256);
+    assert.equal(data.getFloat64(8, true), 3);
+});

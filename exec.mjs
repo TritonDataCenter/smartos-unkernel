@@ -29,7 +29,7 @@ export function guest(cpu, trace, argv = ['/sbin/init'], readLine) {
         segment: (...args) => segment(runtime.vm, ...args),
         enter: (sys, files, events) => execute(runtime.vm, sys, files.get(program),
             files.get('/lib/ld.so.1'), trace, argv,
-            readLine && (output => readLine(output, events)), runtime)
+            readLine && (output => readLine(output, events)), runtime, events)
     };
     return runtime;
 }
@@ -39,20 +39,24 @@ function consoleText(sys) {
         sys.memory.buffer, Number(sys.consoleBytes()), sys.consoleSize())) : '';
 }
 
-async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/init'], readLine, runtime) {
+async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/init'], readLine, runtime, events) {
     let {app, linker} = initialize(vm, executable, interpreter, argv[0], argv);
     if (sys && !sys.initArenas()) throw Error('vmem_init failed');
     const queries = [], mappings = [], paths = [], objects = [];
     let fds = new Map(), parent;
     const opens = [], children = [], execs = [];
     let socketRequests = 0;
-    let event, args, exitCode, clocks = 0, origin = 0n, instructions = 0n;
-    for (let step = 0; step <= 8192; step++) {
+    let event, args, exitCode, limit, clocks = 0, origin = 0n, instructions = 0n;
+    const dispatchLimit = 262144;
+    for (let step = 0; step <= dispatchLimit; step++) {
         const before = vm.count();
         event = vm.run(1_000_000);
         instructions += vm.count() - before;
         args = event === 256 ? Array.from({length: 6}, (_, i) => Number(vm.arg32(i))) : [];
-        if (step === 8192 || instructions - origin >= 40_000_000n) break;
+        if (step === dispatchLimit || instructions - origin >= 2_000_000_000n) {
+            limit = step === dispatchLimit ? 'dispatch' : 'instruction';
+            break;
+        }
         if (event === 0) continue;
         trace?.(event, Number(vm.ax()), args, vm);
         if (event === 256 && vm.ax() === 247n) socketRequests++;
@@ -95,7 +99,9 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
             for (const m of mappings.splice(parent?.firstMap ?? 0)) sys.release(m.base, m.length);
             sys.commitExec();
             runtime.vm = vm = next;
-            execs.push({pid: parent?.pid ?? 1, name, argv: vector});
+            const pid = parent?.pid ?? 1;
+            execs.push({pid, name, argv: vector});
+            runtime.progress?.(events, 'PID ' + pid + ' exec ' + name);
             continue;
         }
         if (event === 256 && vm.ax() === 1n) {
@@ -150,7 +156,7 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
             const pos = sys.seek(args[0], offset, args[wide ? 3 : 2]);
             if (wide && pos >= 0) vm.pair32(BigInt(pos));
             else vm.result32(pos);
-        } else if (sys?.fileCall && event === 256 && [3, 4, 5, 6, 10, 12, 18, 28, 33, 42, 54, 62, 68, 69, 81, 88, 90, 134, 183, 213, 215, 216, 217, 218, 219, 225, 237].includes(Number(vm.ax()))) {
+        } else if (sys?.fileCall && event === 256 && [3, 4, 5, 6, 10, 12, 18, 28, 33, 42, 54, 58, 62, 68, 69, 81, 88, 90, 134, 183, 213, 215, 216, 217, 218, 219, 225, 237].includes(Number(vm.ax()))) {
             const call = Number(vm.ax());
             if (call === 183 && (args[1] !== 1 || args[2] || args[3])) break;
             const at = call === 68 || call === 69;
@@ -173,7 +179,11 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
             if (fdCall === 5 || fdCall === 225) {
                 const path = readPath(vm, params[0]);
                 opens.push({path, result});
-                if (result >= 0) fds.set(result, path);
+                if (result >= 0) {
+                    fds.set(result, path);
+                    if (path === '/etc/svc/repository.db')
+                        runtime?.progress?.(events, 'svc.configd opened ' + path);
+                }
             }
             if (result === 0 && vm.ax() === 6n) fds.delete(args[0]);
             vm.result32(result);
@@ -203,7 +213,7 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
         runtime.vm = saved.vm;
     }
     const output = consoleText(sys);
-    return {program: argv[0], pid: parent?.pid ?? 1, children, execs, socketRequests, exitCode, output, path, paths, opens, objects, args, queries, mappings, interpreter: app.interp, entry: linker.entry, clocks, event,
+    return {program: argv[0], limit, pid: parent?.pid ?? 1, children, execs, socketRequests, exitCode, output, path, paths, opens, objects, args, queries, mappings, interpreter: app.interp, entry: linker.entry, clocks, event,
         pc: Number(vm.pc()), eax: Number(vm.ax()), fault: event === 2 ? Number(vm.fault()) : undefined,
         instructions: Number(instructions)};
 }
@@ -211,7 +221,7 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
 export function describe(result) {
     const hex = n => '0x' + n.toString(16);
     const names = {142: 'forksys', 115: 'mmap', 131: 'memcntl', 137: 'sysconfig', 139: 'systeminfo', 209: 'resolvepath'};
-    const stop = result.event === 256
+    const stop = result.limit ? 'Reached ' + result.limit + ' limit' : result.event === 256
         ? 'System call ' + result.eax + (names[result.eax] ? ' (' + names[result.eax] + ')' : '')
         : 'kwemu event ' + result.event + (result.fault == null ? '' : ' at ' + hex(result.fault));
     return [

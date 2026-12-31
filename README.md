@@ -156,7 +156,7 @@ creates /etc/svc/volatile/init.state and reads /etc/ioctl.syscon. These calls ca
 traced with the guest callback in exec.mjs.
 
 The worker answers page-size and tick-frequency requests with the common
-sysconfig code. boot/files.c supplies up to 29 file descriptors
+sysconfig code. boot/files.c supplies up to 256 file descriptors
 and i386 stat64 metadata. boot/object.c maps ordinary i386 ET_DYN library
 segments from the same archive, returning mmapobj_result32 records. The
 loader adapter uses a reserved address range starting at 0x60000000,
@@ -388,3 +388,21 @@ peer closes and the queue drains. Operations that would block return
 EAGAIN. A waiting parent cannot run concurrently with a live child yet.
 The request to raise RLIMIT_NOFILE to 262144 fails at the worker limit.
 PID 7 opens /etc/svc/repository.db from the archive read-only.
+
+### Repository integrity check
+
+The stock SQLite 2 library checks the 4,212,736-byte repository in the
+reference PI. A fresh x87 stack must have tag word 0xffff. With a zero
+tag word, the first integer load produced NaN and SQLite reported a
+missing index entry for instance_tbl row 5. The CPU test covers the
+first conversion, and the live PI test checks that configd advances
+to opening svc_nonpersist.db without creating db_errors.
+
+The bootstrap implements process-owned whole-file locks with the i386
+flock64 layout. Conflicting requests return EAGAIN, including blocking
+requests. Range locks are unsupported. SQLite can create temporary files
+with O_NOFOLLOW in the flat volatile directory and append diagnostics.
+Writes go directly to memory. fdsync does not provide persistence.
+The browser caches up to 512 immutable archive chunks of 64 KiB for
+random I/O. The trace distinguishes unhandled calls from the execution
+limits of 262144 dispatches and two billion instructions between inputs.

@@ -8,6 +8,7 @@
 #include <sys/pathname.h>
 #include <sys/stat.h>
 #include <sys/fcntl.h>
+#include <sys/fdsync.h>
 #include <sys/syscall.h>
 #include <sys/errno.h>
 #include <sys/vmem.h>
@@ -23,6 +24,8 @@ extern int console_output(uint32_t, uint32_t);
 extern int console_stat(const char *, struct stat64_32 *);
 extern int console_ioctl(unsigned, uint32_t);
 extern struct boot_fs_ops bufs_ops;
+extern void unlock_file(const struct stat64_32 *);
+extern int lock_file(const struct stat64_32 *, int, int, uint32_t);
 extern int boot_statfs(uint32_t);
 extern int boot_entries(ino_t, size_t *, uint32_t, unsigned, int);
 extern int boot_walk(pathname_t *, pathname_t *, struct inode **, int);
@@ -33,7 +36,7 @@ static struct description {
 	struct endpoint *endpoint;
 	struct pipe_end *pipe;
 	size_t offset;
-	int access, refs;
+	int access, refs, append;
 	struct stat64_32 st;
 } pool[BOOT_NFDS * (BOOT_FORK_DEPTH + 1)], *files[BOOT_NFDS];
 static int fdflags[BOOT_NFDS];
@@ -53,6 +56,7 @@ static void
 close_file(unsigned fd)
 {
 	struct description *f = files[fd];
+	unlock_file(&f->st);
 	if (--f->refs == 0) {
 		if (f->ram)
 			ram_close(f->ram);
@@ -226,6 +230,7 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c)
 		} else if (ram_path(name)) {
 			if ((error = ram_open(name, b, c, &f->ram)) != 0)
 				return -error;
+			(void) ram_stat(NULL, f->ram, &f->st);
 		} else {
 			if (b & ~(O_LARGEFILE | O_CLOEXEC | O_NDELAY | O_NONBLOCK | O_DIRECTORY))
 				return -EROFS;
@@ -239,6 +244,7 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c)
 		files[fd] = f;
 		f->refs = 1;
 		f->access = b & O_ACCMODE;
+		f->append = b & O_APPEND;
 		fdflags[fd] = b & O_CLOEXEC ? FD_CLOEXEC : 0;
 		files[fd]->offset = 0;
 		bcopy(name, files[fd]->path, strlen(name) + 1);
@@ -255,6 +261,9 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c)
 			error = lookup(a, name, &st, 1);
 		if (error)
 			return -error;
+		if (S_ISDIR(st.st_mode) && (!strcmp(name, "/etc/svc/volatile") ||
+		    !strcmp(name, "/etc/svc/volatile/")))
+			return 0;
 		if ((b & 2) && st.st_dev == 1)
 			return -EROFS;
 		if ((b & 1) && !S_ISDIR(st.st_mode) && !(st.st_mode & 0111))
@@ -278,6 +287,10 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c)
 		if (!valid(a))
 			return -EBADF;
 		switch (b) {
+		case F_SETLK64:
+		case F_GETLK64:
+		case F_SETLKW64:
+			return lock_file(&files[a]->st, files[a]->access, b, c);
 		case F_DUP2FD:
 		case F_DUP2FD_CLOEXEC:
 			if (c >= BOOT_NFDS)
@@ -302,11 +315,18 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c)
 			files[c]->refs++;
 			fdflags[c] = b == F_DUPFD ? 0 : FD_CLOEXEC;
 			return c;
-		case F_GETFL: return files[a]->access;
+		case F_GETFL: return files[a]->access | files[a]->append;
 		case F_GETFD: return fdflags[a];
 		case F_SETFD: fdflags[a] = c & (FD_CLOEXEC | FD_CLOFORK); return 0;
 		default: return -ENOTSUP;
 		}
+	case SYS_fdsync:
+		if (!valid(a))
+			return -EBADF;
+		if (b != FDSYNC_FILE && b != FDSYNC_DATA && b != FDSYNC_FS)
+			return -EINVAL;
+		/* Volatile writes are synchronous and UFS has no dirty buffers. */
+		return files[a]->ram || files[a]->st.st_dev == 1 ? 0 : -EINVAL;
 	case SYS_fstatvfs64:
 		if (!valid(a))
 			return -EBADF;
@@ -345,6 +365,10 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c)
 			return -EISDIR;
 		if (!files[a]->ram)
 			return read_ufs(a, b, c);
+		if (call == SYS_write && files[a]->append) {
+			(void) ram_stat(NULL, files[a]->ram, &st);
+			files[a]->offset = st.st_size;
+		}
 		return ram_io(files[a]->ram, call == SYS_write, &files[a]->offset, b, c);
 	case SYS_close:
 		if (!valid(a))

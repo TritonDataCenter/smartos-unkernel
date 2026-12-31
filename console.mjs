@@ -21,7 +21,7 @@ function run(interactive = false) {
     const worker = new Worker('./boot/worker.mjs', {type: 'module'});
     let current = 'boot', timer;
     function arm() {
-        timer = setTimeout(() => fail('Guest timed out'), 30000);
+        timer = setTimeout(() => fail('Guest timed out'), interactive ? 30000 : 60000);
     }
     function finish() {
         clearTimeout(timer);

@@ -1,15 +1,12 @@
-import {start, formatBoot} from './start.mjs';
+import {start, formatBoot, cachedDisk} from './start.mjs';
 import {guest, describe} from '../exec.mjs';
 
 const compile = name => WebAssembly.compileStreaming(fetch('../' + name + '.wasm'));
 
 function disk(file) {
     const reader = new FileReaderSync();
-    return (offset, dst) => {
-        const bytes = reader.readAsArrayBuffer(file.slice(offset, offset + dst.length));
-        dst.set(new Uint8Array(bytes));
-        return bytes.byteLength;
-    };
+    return cachedDisk((offset, length) =>
+        new Uint8Array(reader.readAsArrayBuffer(file.slice(offset, offset + length))));
 }
 
 let pending;
@@ -30,6 +27,12 @@ self.onmessage = async ({data: {file, shell, line}}) => {
         const module = await compile('boot');
         const runtime = file && guest(await compile('cpu'), undefined,
             shell ? ['/sbin/sh', '-i', '-p'] : undefined, shell ? readLine : undefined);
+        if (runtime && !shell) {
+            runtime.progress = (events, text) => {
+                postMessage({target: 'boot', text: formatBoot(events, runtime.program)});
+                postMessage({target: 'trace', text});
+            };
+        }
         const {events, result} = await start(module, 16, file && disk(file), {guest: runtime});
         postMessage({target, text: formatBoot(events, runtime?.program), done: !file});
         if (!file) return;
