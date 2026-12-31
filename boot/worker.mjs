@@ -1,5 +1,5 @@
 import {start, formatBoot} from './start.mjs';
-import {probeFiles, describe} from '../exec.mjs';
+import {guest, describe} from '../exec.mjs';
 
 const compile = name => WebAssembly.compileStreaming(fetch('../' + name + '.wasm'));
 
@@ -16,12 +16,11 @@ self.onmessage = async ({data: file}) => {
     let target = 'boot';
     try {
         const module = await compile('boot');
-        const {events, files} = await start(module, 16, file && disk(file));
+        const runtime = file && guest(await compile('cpu'));
+        const {events, result} = await start(module, 16, file && disk(file), {guest: runtime});
         postMessage({target, text: formatBoot(events), done: !file});
         if (!file) return;
         target = 'trace';
-        const [cpu, kernel] = await Promise.all([compile('cpu'), compile('kernel')]);
-        const result = await probeFiles(cpu, path => files.get(path), kernel);
         postMessage({target, text: describe(result), done: true});
     } catch (error) {
         const message = file && target === 'boot' && error instanceof WebAssembly.RuntimeError

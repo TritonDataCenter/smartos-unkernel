@@ -6,12 +6,13 @@ import {openArchive} from '../archive.mjs';
 
 const module = new WebAssembly.Module(readFileSync('build/boot.wasm'));
 
-const rawClock = {now: () => 0n, seconds: () => 0n, idle() { assert.fail('unexpected idle'); }};
+const noUser = {load8: () => -1, store: () => -1};
+const rawClock = {enter() { assert.fail('unexpected guest'); }, now: () => 0n, seconds: () => 0n, idle() { assert.fail('unexpected idle'); }};
 
-test('early startup imports only clock, disk, suspension, reporting and halt', () => {
+test('early startup imports only the expected host and user interfaces', () => {
     const imports = WebAssembly.Module.imports(module).map(x => x.module + '.' + x.name);
-    assert.deepEqual(imports.sort(), ['host.idle', 'host.now', 'host.park', 'host.read',
-        'host.report', 'host.seconds', 'host.stop']);
+    assert.deepEqual(imports.sort(), ['host.enter', 'host.idle', 'host.now', 'host.park', 'host.read',
+        'host.report', 'host.seconds', 'host.stop', 'user.load8', 'user.store']);
 });
 
 test('fresh instances run main and initialize independent kernel heaps', async () => {
@@ -48,7 +49,7 @@ test('signal cancels the first deadline and early timer delivery retries the rem
             ms += waits.length === 1 ? 4 : 6;
         }
     };
-    const {events} = await start(module, 4, undefined, clock);
+    const {events} = await start(module, 4, undefined, {clock});
     assert.deepEqual(waits, [10000000n, 6000000n]);
     assert.deepEqual(events.filter(([stage]) => stage >= 10), [[10, 1, 6000], [11, 1, 10]]);
     assert.deepEqual(events.at(-1), [9, 6, 0]);
@@ -62,7 +63,7 @@ test('worker exceptions reach the suspended boot thread', async () => {
 
 test('returning immediately on the outgoing stack fails the resume checks', () => {
     const calls = [];
-    const {exports: kernel} = new WebAssembly.Instance(module, {host: {
+    const {exports: kernel} = new WebAssembly.Instance(module, {user: noUser, host: {
         ...rawClock,
         park(...args) { calls.push(args); },
         read() { assert.fail('unexpected disk read'); },
@@ -75,7 +76,7 @@ test('returning immediately on the outgoing stack fails the resume checks', () =
 
 test('a bad heap request cannot report a successful halt', async () => {
     for (const size of [0, 3, 129, 4.5]) await assert.rejects(start(module, size), RangeError);
-    const {exports: kernel} = new WebAssembly.Instance(module, {host: {
+    const {exports: kernel} = new WebAssembly.Instance(module, {user: noUser, host: {
         ...rawClock,
         park() { assert.fail('unexpected context switch'); },
         read() { assert.fail('unexpected disk read'); },

@@ -82,15 +82,25 @@ export async function probe(module, archive, kernel) {
 
 export async function probeFiles(module, read, kernel) {
     const vm = new WebAssembly.Instance(module).exports;
-    const app = load(vm, await read('/sbin/init'), 0);
+    const sys = kernel && new WebAssembly.Instance(kernel, {user: {store: vm.store}}).exports;
+    return execute(vm, sys, await read('/sbin/init'), await read('/lib/ld.so.1'));
+}
+
+export function guest(cpu) {
+    const vm = new WebAssembly.Instance(cpu).exports;
+    return {vm, enter: (sys, files) =>
+        execute(vm, sys, files.get('/sbin/init'), files.get('/lib/ld.so.1'))};
+}
+
+function execute(vm, sys, executable, interpreter) {
+    const app = load(vm, executable, 0);
     if (!app.phdr || app.interp !== '/lib/ld.so.1')
         throw Error('Unsupported init interpreter or missing PT_PHDR');
-    const linker = load(vm, await read(app.interp), BASE);
+    const linker = load(vm, interpreter, BASE);
     if (!linker.data || !vm.start(BigInt(linker.entry), BigInt(stack(vm, app, linker)), 32))
         throw Error('Cannot initialize i386');
-    const sys = kernel && new WebAssembly.Instance(kernel, {user: {store: vm.store}}).exports;
     if (sys && !sys.initArenas()) throw Error('vmem_init failed');
-    const queries = [], mappings = [];
+    const queries = [], mappings = [], paths = [];
     let event, args, clocks = 0;
     for (let step = 0; step <= 32; step++) {
         event = vm.run(1_000_000);
@@ -115,6 +125,11 @@ export async function probeFiles(module, read, kernel) {
                 page(vm, base + off, flags);
             mappings.push({base, length, prot});
             vm.result32(base);
+        } else if (sys?.resolve && event === 256 && vm.ax() === 209n) {
+            const path = readPath(vm, args[0]);
+            const result = sys.resolve(...args.slice(0, 3));
+            paths.push({path, result});
+            vm.result32(result);
         } else if (sys && event === 256 && vm.ax() === 131n) {
             // memcntl(MC_ADVISE, MADV_WILLNEED) for the loader itself.
             if (args[2] !== 4 || args[3] !== 3 || args[4] || args[5] ||
@@ -125,14 +140,14 @@ export async function probeFiles(module, read, kernel) {
         }
     }
     const path = event === 256 && vm.ax() === 209n ? readPath(vm, args[0]) : undefined;
-    return {path, args, queries, mappings, interpreter: app.interp, entry: linker.entry, clocks, event,
+    return {path, paths, args, queries, mappings, interpreter: app.interp, entry: linker.entry, clocks, event,
         pc: Number(vm.pc()), eax: Number(vm.ax()), fault: event === 2 ? Number(vm.fault()) : undefined,
         instructions: Number(vm.count())};
 }
 
 export function describe(result) {
     const hex = n => '0x' + n.toString(16);
-    const names = {115: 'mmap', 131: 'memcntl', 139: 'systeminfo', 209: 'resolvepath'};
+    const names = {115: 'mmap', 131: 'memcntl', 137: 'sysconfig', 139: 'systeminfo', 209: 'resolvepath'};
     const stop = result.event === 256
         ? 'System call ' + result.eax + (names[result.eax] ? ' (' + names[result.eax] + ')' : '')
         : 'kwemu event ' + result.event + (result.fault == null ? '' : ' at ' + hex(result.fault));
@@ -142,6 +157,7 @@ export function describe(result) {
         'Clock requests served · ' + result.clocks,
         ...result.queries.map(q => 'illumos systeminfo(' + q.cmd + ') returned ' + q.result),
         ...result.mappings.map(m => 'vmem reserved ' + m.length + ' bytes (rounded to pages) at ' + hex(m.base)),
+        ...result.paths.map(p => 'resolvepath(' + p.path + ') returned ' + p.result),
         'Instructions retired by kwemu · ' + result.instructions,
         stop + ' · stopped at PC ' + hex(result.pc),
         ...(result.path ? ['Requested path · ' + result.path] : [])

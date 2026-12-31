@@ -1,19 +1,22 @@
 # Link only services reachable from the early boot entry. Missing services
 # referenced before our explicit halt are fatal link errors.
+BOOT_FLAGS = $(CORE_FLAGS) -DSMARTOS_BOOT -I$(UTS)/../common
 BOOT_LOCAL = boot/entry.c boot/platform.c boot/heap.c boot/cache.c \
-    boot/threads.c boot/switch.c boot/sched_support.c boot/clock.c boot/ufs.c boot/support.c early.c
+    boot/threads.c boot/switch.c boot/sched_support.c boot/clock.c boot/ufs.c \
+    boot/support.c boot/paths.c kernel.c arena.c early.c
 BOOT_SRC = $(BOOT_LOCAL) \
     $(addprefix $(UTS)/common/os/,cpu.c lgrp_topo.c vmem.c strext.c bitmap.c project.c) \
     $(UTS)/common/os/condvar.c $(UTS)/common/os/sleepq.c \
-    $(UTS)/common/syscall/lgrpsys.c \
+    $(UTS)/common/syscall/lgrpsys.c $(UTS)/common/syscall/resolvepath.c \
+    $(UTS)/common/fs/pathname.c \
     $(UTS)/common/disp/disp.c $(UTS)/common/disp/disp_lock.c $(UTS)/common/disp/sysclass.c \
     $(UTS)/../common/avl/avl.c \
-    $(UTS)/../common/list/list.c $(UTS)/../common/util/string.c $(UTS)/../common/fs/ufsops.c
+    $(UTS)/../common/list/list.c $(UTS)/../common/util/string.c
 BOOT_OBJS = $(addprefix build/boot/,$(notdir $(BOOT_SRC:.c=.o)))
 define boot_object
 build/boot/$(notdir $(1:.c=.o)): $(1) $(HEADERS) Makefile core.mk boot.mk
 	mkdir -p $$(@D)
-	$$(CLANG) $$(CORE_FLAGS) -flto -MMD -c $$< -o $$@
+	$$(CLANG) $$(BOOT_FLAGS) -flto -MMD -c $$< -o $$@
 endef
 $(foreach source,$(BOOT_SRC),$(eval $(call boot_object,$(source))))
 
@@ -25,7 +28,7 @@ build/boot.wasm: $(BOOT_OBJS) build/boot/context.o
 	$(LDWASM) -mwasm64 --fatal-warnings --no-entry --export-memory -z stack-size=1048576 $^ -o $@
 
 .PHONY: boot
-boot: build/boot.wasm
+boot: build/boot.wasm $(if $(PI),build/cpu.wasm)
 	node $(JSPI_FLAGS) boot/run.mjs
 
 -include $(BOOT_OBJS:.o=.d)

@@ -22,7 +22,7 @@ source. There is no npm dependency tree.
 
 Run `make boot` for a fresh single-CPU kernel instance. This requires
 awk and rpcgen in addition to the tools above. The standalone boot
-target needs the illumos sources only. Leave PI unset to run without
+target needs only illumos sources without PI. Running with PI also needs kwemu. Leave PI unset to run without
 a disk. Set PI to the unpacked boot_archive to test boot_ufs as well.
 
 The boot entry establishes CPU 0, process 0, LWP 1 and thread 0. It
@@ -48,7 +48,7 @@ startup as noreturn drops the unreachable remainder of main, and inlining
 the two lgroup stages drops the unused NUMA and later boot paths.
 There are no unresolved kernel imports in this module. The only host
 callbacks are reporting, halt, synchronous block reads, clocks, timer
-suspension and stack suspension. The partial object link below is still incomplete.
+suspension, stack suspension, user entry and byte access to user mappings. The partial object link below is still incomplete.
 
 ### Two kernel threads
 
@@ -94,7 +94,7 @@ thread_init, including credentials, zones and resource controls.
 With PI set, the resumed worker calls the real bufs_ops in illumos usr/src/common/fs/ufsops.c. The adapter in boot/ufs.c
 provides diskread, kernel heap storage for boot metadata and temporary
 vmem buffers for the files. It checks two uncompressed i386 ELFs, copies
-them to the host and unmounts boot_ufs. Use a trusted local PI only.
+them to the host and unmounts boot_ufs after the linker run. Use a trusted local PI only.
 The boot reader assumes valid filesystem metadata. It is a standalone
 reader, separate from the kernel VFS and its pathname lookup. The two
 files are limited to 1 MiB each. No process has been started by main.
@@ -139,10 +139,15 @@ the run with the current selection. The worker uses FileReaderSync for
 each requested block and is terminated after 30 seconds if stalled.
 No upload is required. The server exposes only build/site.
 
-The upper log comes from boot.wasm. After its intentional stop, the
-worker passes copies of the two ELF files to the separate kwemu test
-(cpu.wasm and kernel.wasm) and prints its trace in the lower log.
-This handoff happens in JavaScript. It does not run the kernel exec path.
+The browser and `make boot` with PI enter kwemu from the running kernel
+worker before unmount. JavaScript builds the i386 stack and routes traps.
+Platform queries, anonymous reservations and resolvepath run in the same
+boot.wasm instance. The illumos syscall and pathname routines use a small
+read-only lookuppn adapter in boot/paths.c. It walks absolute paths with
+the boot reader, including dot components and short UFS symlinks. It
+does not implement vnode operations or credential checks. The guest has
+its own page tables. This is still a loader test without a PID 1 process.
+
 The command-line `make probe` still uses the independent JS UFS reader.
 
 For automated verification with Python Playwright and Chromium installed,
@@ -154,7 +159,7 @@ layout, direct and single-indirect blocks and ordinary files. It maps
 the i386 executable and interpreter, builds a minimal initial stack,
 then enters the interpreter. One T_GETHRESTIME request is served with
 millisecond resolution. The CPU-only test stops at SYS_systeminfo (139).
-The default probe serves the machine name query, three anonymous mappings
+The isolated `make probe` serves the machine name query, three anonymous mappings
 and a resident memory hint. It stops at resolvepath("/lib/ld.so.1") before
 control reaches init. Newer images may use different call sequences.
 The clock response is test scaffolding. No kernel image is loaded here.

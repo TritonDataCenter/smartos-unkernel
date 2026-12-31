@@ -5,7 +5,6 @@
 
 /* Kernel metadata is directly addressable in wasm linear memory. The
  * anonymous arena, in contrast, names addresses in the i386 page table. */
-static _Alignas(4096) char heap[1024 * 1024];
 static vmem_t *anon;
 #define ANON_SIZE (4 * 1024 * 1024)
 
@@ -15,8 +14,11 @@ init_arenas(void)
 {
 	if (anon != NULL)
 		return 0;
+#ifndef SMARTOS_BOOT
+	static _Alignas(4096) char heap[1024 * 1024];
 	if (!vmem_init("heap", heap, sizeof (heap), 4096, vmem_alloc, vmem_free))
 		return 0;
+#endif
 	anon = vmem_create("anon", (void *)0x40000000, ANON_SIZE, 4096,
 	    NULL, NULL, NULL, 0, VM_NOSLEEP);
 	return anon != NULL;

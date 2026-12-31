@@ -48,3 +48,16 @@ query(int cmd, uint32_t dest, int32_t count)
 	    systeminfo(SI_PLATFORM, buf, count);
 	return error_code ? -(int)error_code : (int)result;
 }
+
+#ifdef SMARTOS_BOOT
+extern int resolvepath(char *, char *, size_t);
+
+__attribute__((export_name("resolve")))
+int
+resolve(uint32_t path, uint32_t dest, uint32_t len)
+{
+	error_code = 0;
+	int n = resolvepath((char *)(uintptr_t)path, (char *)(uintptr_t)dest, len);
+	return error_code ? -(int)error_code : n;
+}
+#endif

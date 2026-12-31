@@ -27,7 +27,7 @@ audit: $(HEADERS)
 	git -C "$(KW)" diff --exit-code HEAD -- src include build.zig build.zig.zon
 	$(CLANG) $(CFLAGS) --analyze -Xanalyzer -analyzer-output=text cpu.c
 	$(CLANG) $(KFLAGS) --analyze -Xanalyzer -analyzer-output=text kernel.c arena.c early.c probe_support.c
-	$(CLANG) $(CORE_FLAGS) --analyze -Xanalyzer -analyzer-output=text $(BOOT_LOCAL)
+	$(CLANG) $(BOOT_FLAGS) --analyze -Xanalyzer -analyzer-output=text $(BOOT_LOCAL)
 
 .PHONY: site serve probe
 site: all

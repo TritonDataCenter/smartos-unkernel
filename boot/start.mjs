@@ -9,7 +9,7 @@ const realtime = {
 
 // A completed early boot deliberately exits inside startup. Propagate traps
 // and unexpected returns separately so they cannot look like success.
-export async function start(module, mib = 16, read, clock = realtime) {
+export async function start(module, mib = 16, read, {clock = realtime, guest} = {}) {
     if (!Number.isInteger(mib) || mib < 4 || mib > 128)
         throw new RangeError('Choose 4 to 128 MiB of heap');
     const threads = stacks();
@@ -17,7 +17,10 @@ export async function start(module, mib = 16, read, clock = realtime) {
     const halt = Symbol('early boot halt');
     const events = [];
     const files = new Map();
-    const {exports: kernel} = new WebAssembly.Instance(module, {host: {
+    let result;
+    const user = guest?.vm ?? {load8: () => -1, store: () => -1};
+    const {exports: kernel} = new WebAssembly.Instance(module, {user, host: {
+        enter() { result = guest?.enter(kernel, files); },
         park: threads.park,
         now: () => BigInt(Math.trunc((clock.now() - origin) * 1e6)),
         seconds: () => BigInt(Math.floor(Date.now() / 1000)),
@@ -39,7 +42,7 @@ export async function start(module, mib = 16, read, clock = realtime) {
         await threads.run(kernel, mib, Number(Boolean(read)));
     } catch (error) {
         if (error !== halt) throw error;
-        return {events, files};
+        return {events, files, result};
     }
     throw Error('Kernel returned from main');
 }
