@@ -1435,3 +1435,39 @@ test('working directories survive fork and resolve relative programs and files',
     assert.equal(result.exitCode, 0);
     assert.match(result.output, /^\/etc\n.*driver%2Fnetwork%2Fbpf.*\nSunOS\n$/s);
 });
+
+test('pathconf and read-only ACLs expose mode bits for long listings', pi, async () => {
+    const {vm} = guest(cpu);
+    const page = new Uint8Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
+    const put = path => page.set(new TextEncoder().encode(path + '\0'));
+    await run({vm, enter({fileCall: f}) {
+        put('/missing');
+        assert.equal(f(113, 4096, 20), -2);
+        put('/etc/release');
+        assert.equal(f(113, 4096, 20), 1);
+        assert.equal(f(113, 4096, 9999), -22);
+        assert.equal(f(118, 99, 20), -9);
+        assert.equal(f(185, 4096, 3), 4);
+        assert.equal(f(185, 4096, 1, 2, 5120), -22);
+        assert.equal(f(185, 4096, 1, 3, 5120), -28);
+        assert.equal(f(185, 4096, 1, 4, 8192), -14);
+        assert.equal(f(185, 4096, 1, 4, 5120), 4);
+        const entries = new DataView(page.buffer, page.byteOffset + 1024, 48);
+        assert.deepEqual([0, 12, 24, 36].map(i =>
+            [entries.getInt32(i, true), entries.getUint16(i+8, true)]),
+            [[1, 6], [4, 4], [16, 7], [32, 4]]);
+        const fd = f(5, 4096, 0);
+        assert.equal(f(118, fd, 20), 1);
+        assert.equal(f(200, fd, 3), 4);
+        assert.equal(f(90, 4096, 5120, 3), -22);
+        put('/bin');
+        page[1027] = 255;
+        assert.equal(f(90, 4096, 5120, 3), 3);
+        assert.deepEqual([...page.slice(1024, 1028)], [117, 115, 114, 255]);
+    }});
+    const {result} = await run(guest(cpu, undefined, ['/sbin/sh', '-c',
+        'ls -l && uname -s']));
+    assert.equal(result.exitCode, 0);
+    assert.match(result.output, /^lrwxrwxrwx\s+1\s+root\s+root\s+7 .* bin -> usr\/bin$/m);
+    assert.match(result.output, /\nSunOS\n$/);
+});

@@ -128,11 +128,12 @@ with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server, sync_playwright()
         shell.click()
         expect(command).to_be_focused(timeout=30000)
         expect(output).to_have_text("smartos#")
-        for line in ["x=21", "uname -a", "ls /etc/sock2path.d", "cat /etc/release",
+        for line in ["x=21", "ls -l", "uname -a", "ls /etc/sock2path.d", "cat /etc/release",
                      "print $((x*2))", "print $KSH_VERSION"]:
             command.fill(line)
             command.press("Enter")
             expect(output).to_contain_text(line)
+        expect(output).to_contain_text("bin -> usr/bin")
         expect(output).to_contain_text("SunOS unkernel 5.11 wasm64")
         expect(output).to_contain_text("driver%2Fnetwork%2Fbpf")
         expect(output).to_contain_text("SmartOS 20260831T080059Z")

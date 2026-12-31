@@ -7,11 +7,8 @@
 #include <sys/cred_impl.h>
 #include <sys/procfs.h>
 #include <sys/ucred.h>
-#include <sys/syscall.h>
 #include <sys/zone.h>
 #include "doors.h"
-
-extern int file_call(int, uint32_t, uint32_t, uint32_t);
 
 static struct invocation {
 	id_t client_tid, server_tid;
@@ -169,7 +166,7 @@ save_reply(struct invocation *call, uint32_t data, uint32_t n, uint32_t desc)
 		call->returned = d;
 		d->refs++;
 		if (item.d_attributes & DOOR_RELEASE)
-			(void) file_call(SYS_close, fd, 0, 0);
+			(void) boot_close_fd(fd);
 	}
 	call->size = n;
 	return 0;
@@ -242,7 +239,7 @@ deliver_reply(struct invocation *call)
 	if (!err && call->address && copyout(arg, (void *)(uintptr_t)call->address, sizeof (*arg)))
 		err = -EFAULT;
 	if (err && fd >= 0)
-		(void) file_call(SYS_close, fd, 0, 0);
+		(void) boot_close_fd(fd);
 	if (call->returned)
 		boot_door_close(call->returned);
 	call->returned = NULL;

@@ -5,12 +5,9 @@
 #include <sys/fcntl.h>
 #include <sys/errno.h>
 #include <sys/mount.h>
-#include <sys/syscall.h>
 #include "doors.h"
 #include "datalink.h"
 #include "ramfile.h"
-
-extern int file_call(int, uint32_t, uint32_t, uint32_t);
 
 #define DOOR_COUNT 256
 static struct boot_door doors[DOOR_COUNT];
@@ -120,7 +117,7 @@ door_control(unsigned op, unsigned a, uint32_t b, uint32_t c)
 		return -EPERM;
 	if (op == DOOR_REVOKE) {
 		d->flags |= DOOR_REVOKED;
-		return file_call(SYS_close, a, 0, 0);
+		return boot_close_fd(a);
 	}
 	if (b < DOOR_PARAM_DESC_MAX || b > DOOR_PARAM_DATA_MIN)
 		return -EINVAL;

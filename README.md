@@ -378,6 +378,7 @@ memory, variables and descriptors. Try the following lines separately.
     print $(/sbin/zonename)
     uname -a
     cat /etc/release
+    ls -l
     cd /etc
     ls sock2path.d
     pwd
@@ -391,7 +392,10 @@ foreground commands using fork, exec and waitid. PID and process group
 queries are local to the guest. Each process has a working directory on
 the immutable UFS volumes. Relative opens and executable paths follow
 that directory across fork and exec. The worker restores the parent's
-directory after a child or a door call. A volatile subdirectory cannot
+directory after a child or a door call. Long listings use pathconf,
+readlink and the four base ACL entries derived from ownership and
+permission bits. Named and default ACLs, extended attributes and ACL
+updates are unsupported. A volatile subdirectory cannot
 become the working directory. Small sequential pipelines can run if
 the producer finishes within a 4096-byte pipe. Background job scheduling,
 blocking pipelines and a full tty line discipline are unavailable. An unsupported call can

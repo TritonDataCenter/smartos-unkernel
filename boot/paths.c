@@ -127,6 +127,33 @@ boot_absolute(char *path)
 	return 0;
 }
 
+static int
+link_data(fileid_t *f)
+{
+	if ((f->fi_inode->i_smode & IFMT) != IFLNK)
+		return EINVAL;
+	if (!f->fi_inode->i_size || f->fi_inode->i_size > DEV_BSIZE)
+		return ENAMETOOLONG;
+	f->fi_blocknum = fsbtodb(&f->fi_devp->un_fs.di_fs, f->fi_inode->i_db[0]);
+	f->fi_count = DEV_BSIZE;
+	f->fi_memp = NULL;
+	return diskread(f) ? EIO : 0;
+}
+
+int
+boot_readlink(ino_t ino, int dev, uint32_t addr, unsigned len)
+{
+	fileid_t f = { .fi_devp = dev == USR_FS ? &usr_disk : ufs_devp };
+	if (walk_inode(&f, ino))
+		return -EIO;
+	int err = link_data(&f);
+	if (err)
+		return -err;
+	if (len > f.fi_inode->i_size)
+		len = f.fi_inode->i_size;
+	return copyout(f.fi_memp, (void *)(uintptr_t)addr, len) ? -EFAULT : (int)len;
+}
+
 /* A symlink rewrites the pending pathname, retaining its parent for relative links. */
 int
 boot_walk(pathname_t *in, pathname_t *out, struct inode **node, int follow)
@@ -176,15 +203,9 @@ boot_walk(pathname_t *in, pathname_t *out, struct inode **node, int follow)
 		if ((follow || in->pn_pathlen) && (f.fi_inode->i_smode & IFMT) == IFLNK) {
 			if (++links > MAXSYMLINKS)
 				return ELOOP;
-			size_t size = f.fi_inode->i_size;
-			if (!size || size > DEV_BSIZE)
-				return ENAMETOOLONG;
-			f.fi_blocknum = fsbtodb(&f.fi_devp->un_fs.di_fs, f.fi_inode->i_db[0]);
-			f.fi_count = DEV_BSIZE;
-			f.fi_memp = NULL;
-			if (diskread(&f))
-				return EIO;
-			pathname_t link = { .pn_path = f.fi_memp, .pn_pathlen = size };
+			if ((error = link_data(&f)) != 0)
+				return error;
+			pathname_t link = { .pn_path = f.fi_memp, .pn_pathlen = f.fi_inode->i_size };
 			if (*link.pn_path == '/') {
 				n = 0;
 				parent = UFSROOTINO;

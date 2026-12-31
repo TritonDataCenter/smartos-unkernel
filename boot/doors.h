@@ -13,6 +13,7 @@ struct boot_door *fd_door(unsigned);
 struct boot_door *named_door(const char *);
 struct stat64_32;
 void door_stat(struct boot_door *, struct stat64_32 *);
+int boot_close_fd(unsigned);
 int new_door_fd(struct boot_door *);
 int open_door(struct boot_door *, unsigned);
 void boot_door_close(struct boot_door *);

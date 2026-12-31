@@ -9,6 +9,7 @@
 #include <sys/stat.h>
 #include <sys/fcntl.h>
 #include <sys/unistd.h>
+#include <sys/acl.h>
 #include <sys/fdsync.h>
 #include <sys/syscall.h>
 #include <sys/errno.h>
@@ -270,14 +271,49 @@ copy_path(uint32_t addr, char *path)
 	return boot_absolute(path);
 }
 
+int
+boot_close_fd(unsigned fd)
+{
+	if (!valid(fd))
+		return -EBADF;
+	close_file(fd);
+	return 0;
+}
+
+/* The boot reader exposes only mode bits. Use the four base entries
+ * from illumos fs_fab_acl. No named principals or default ACLs. */
+static int
+mode_acl(const struct stat64_32 *st, unsigned cmd, int count, uint32_t buf)
+{
+	if (cmd == GETACLCNT)
+		return MIN_ACL_ENTRIES;
+	if (cmd != GETACL)
+		return -ENOTSUP;
+	if (count < 3)
+		return -EINVAL;
+	if (!buf)
+		return -EFAULT;
+	if (count < MIN_ACL_ENTRIES)
+		return -ENOSPC;
+	aclent_t entries[MIN_ACL_ENTRIES] = {
+		{ USER_OBJ, st->st_uid, (st->st_mode >> 6) & 7 },
+		{ GROUP_OBJ, st->st_gid, (st->st_mode >> 3) & 7 },
+		{ CLASS_OBJ, (uid_t)-1, 7 },
+		{ OTHER_OBJ, (uid_t)-1, st->st_mode & 7 }
+	};
+	int err = copyout(entries, (void *)(uintptr_t)buf, sizeof (entries));
+	return err ? -err : MIN_ACL_ENTRIES;
+}
+
 __attribute__((export_name("fileCall")))
 int
-file_call(int call, uint32_t a, uint32_t b, uint32_t c)
+file_call(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d)
 {
 	char name[MAXPATHLEN], dest[MAXPATHLEN];
 	struct stat64_32 st;
 	int error;
-	if (call == SYS_statvfs64 || call == SYS_chdir || call == SYS_open || call == SYS_open64 || call == SYS_stat64 || call == SYS_stat ||
+	if (call == SYS_pathconf || call == SYS_acl ||
+	    call == SYS_statvfs64 || call == SYS_chdir || call == SYS_open || call == SYS_open64 || call == SYS_stat64 || call == SYS_stat ||
 	    call == SYS_lstat || call == SYS_lstat64 || call == SYS_access ||
 	    call == SYS_umount2 || call == SYS_chmod || call == SYS_chown || call == SYS_mkdir ||
 	    call == SYS_readlink || call == SYS_unlink || call == SYS_rename) {
@@ -391,8 +427,11 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c)
 			return -EACCES;
 		return 0;
 	case SYS_readlink: {
-		if (strcmp(name, "/proc/self/path/a.out"))
-			return -ENOTSUP;
+		if (strcmp(name, "/proc/self/path/a.out")) {
+			if ((error = lookup(a, name, &st, 0)) != 0)
+				return -error;
+			return boot_readlink(st.st_ino, st.st_dev, b, c);
+		}
 		const char *path = boot_executable();
 		size_t n = strlen(path);
 		if (n > c)
@@ -504,10 +543,9 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c)
 		}
 		return ram_io(files[a]->ram, call == SYS_write, &files[a]->offset, b, c);
 	case SYS_close:
-		if (!valid(a))
-			return -EBADF;
-		close_file(a);
-		return 0;
+		return boot_close_fd(a);
+	case SYS_pathconf:
+	case SYS_acl:
 	case SYS_lstat:
 	case SYS_lstat64:
 	case SYS_stat:
@@ -523,6 +561,8 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c)
 		if (error)
 			return -error;
 		break;
+	case SYS_fpathconf:
+	case SYS_facl:
 	case SYS_fstat:
 	case SYS_fstat64:
 		if (!valid(a))
@@ -534,6 +574,18 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c)
 		break;
 	default:
 		return -ENOSYS;
+	}
+	if (call == SYS_acl || call == SYS_facl)
+		return mode_acl(&st, b, c, d);
+	if (call == SYS_pathconf || call == SYS_fpathconf) {
+		switch (b) {
+		case _PC_ACL_ENABLED: return _ACL_ACLENT_ENABLED;
+		case _PC_XATTR_ENABLED:
+		case _PC_XATTR_EXISTS: return 0;
+		case _PC_NAME_MAX: return MAXNAMELEN - 1;
+		case _PC_PATH_MAX: return MAXPATHLEN;
+		default: return -EINVAL;
+		}
 	}
 	if (call == SYS_stat || call == SYS_lstat || call == SYS_fstat) {
 		if (st.st_ino > UINT32_MAX || st.st_size > INT32_MAX || st.st_blocks > INT32_MAX)
