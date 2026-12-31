@@ -19,7 +19,10 @@ function step(text, busy = false) {
 
 function run(interactive = false) {
     stop?.();
+    const inspect = $('inspect');
+    inspect.hidden = true;
     const history = [];
+    let diagnostic = false;
     let cursor = 0, current = 'boot', timer, started = false, progress;
     $('terminal').hidden = form.hidden = true;
     $('choose').hidden = Boolean(file);
@@ -42,6 +45,8 @@ function run(interactive = false) {
         clearTimeout(timer);
         worker.onmessage = worker.onerror = form.onsubmit = command.onkeydown = null;
         worker.terminate();
+        inspect.hidden = true;
+        inspect.onclick = null;
         form.hidden = true;
         $('state').textContent = status;
         $('shell').disabled = !file;
@@ -80,6 +85,10 @@ function run(interactive = false) {
     worker.onerror = event => fail(event.message || 'Could not load the startup worker.');
     worker.onmessage = ({data}) => {
         if (data.failed) return fail(data.text);
+        if (diagnostic && data.target === 'trace' && !data.done) {
+            arm();
+            return;
+        }
         $(data.target).textContent = data.text;
         if (data.target === 'boot' && !started) {
             started = true;
@@ -91,6 +100,24 @@ function run(interactive = false) {
         if (data.output != null) {
             $('terminal').hidden = false;
             $('output').textContent = data.output;
+        }
+        if (data.inspect) {
+            clearTimeout(timer);
+            progress?.remove();
+            $('state').textContent = 'Maintenance';
+            $('message').textContent = 'Boot stopped at maintenance. Login is unavailable. Inspect the mounted files and service logs in a local developer shell.';
+            inspect.hidden = false;
+            inspect.onclick = () => {
+                inspect.hidden = true;
+                interactive = diagnostic = true;
+                $('shell').disabled = true;
+                $('state').textContent = 'Opening shell';
+                $('message').textContent = '';
+                arm();
+                worker.postMessage({inspect: true});
+            };
+            screen.scrollTop = screen.scrollHeight;
+            return;
         }
         if (data.done) {
             if (!file) return finish('Waiting for image');
@@ -114,9 +141,9 @@ function run(interactive = false) {
         }
         if (data.waiting) {
             clearTimeout(timer);
-            if (form.hidden) step('Korn shell · standalone session');
+            if (form.hidden) step(diagnostic ? 'Korn shell · boot diagnostics' : 'Korn shell · standalone session');
             $('state').textContent = 'Shell ready';
-            $('trace').textContent = 'Korn shell is waiting for input.';
+            if (!diagnostic) $('trace').textContent = 'Korn shell is waiting for input.';
             form.hidden = command.disabled = false;
             if (!screen.hidden && !document.querySelector('dialog').open) command.focus();
         }

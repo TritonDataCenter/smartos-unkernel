@@ -8,13 +8,25 @@
 #include <sys/poll.h>
 #include <sys/termio.h>
 
-static struct termios tty = {
+static const struct termios defaults = {
 	.c_iflag = ICRNL, .c_oflag = OPOST | ONLCR, .c_cflag = B9600 | CREAD | CS8,
 	.c_lflag = ISIG | ICANON | ECHO
 };
+static struct termios tty;
 static char output[65536];
 static unsigned used;
-static pid_t foreground = 1;
+static pid_t foreground;
+static char input[4096];
+static unsigned head, tail;
+static int eof;
+
+void
+reset_console(void)
+{
+	tty = defaults;
+	foreground = curproc->p_pgrp;
+	head = tail = used = eof = 0;
+}
 
 __attribute__((export_name("consoleBytes")))
 uintptr_t console_bytes(void) { return (uintptr_t)output; }
@@ -100,9 +112,6 @@ console_ioctl(unsigned cmd, uint32_t addr)
 }
 
 /* The worker supplies a complete canonical line while kwemu is suspended. */
-static char input[4096];
-static unsigned head, tail;
-static int eof;
 
 __attribute__((export_name("lineBuffer")))
 uintptr_t line_buffer(void) { return (uintptr_t)input; }

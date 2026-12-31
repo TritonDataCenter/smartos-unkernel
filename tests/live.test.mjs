@@ -105,6 +105,16 @@ test('stock init launches configd and checkpoints the archive repository byte fo
     const {openAsBlob} = await import('node:fs');
     const read = await openArchive(await openAsBlob(process.env.PI));
     const expected = await read('/etc/svc/repository.db');
+    const commands = [
+        'cat /etc/svc/volatile/system-filesystem-root:default.log',
+        'svcs -H -o state svc:/system/filesystem/root:default',
+        'svcprop -p restarter/state system/filesystem/root:default',
+        'exit 0'
+    ];
+    runtime.diagnostics = boot => {
+        assert.ok(boot.execs.some(e => e.pid === boot.pid && e.name === '/sbin/sulogin'));
+        return () => commands.shift() ?? null;
+    };
     const enter = runtime.enter;
     runtime.enter = async (sys, files, events) => {
         const result = await enter(sys, files, events);
@@ -165,6 +175,10 @@ test('stock init launches configd and checkpoints the archive repository byte fo
     assert.ok(result.execs.some(e => e.name === '/usr/sbin/devfsadm'));
     assert.ok(result.children.some(child => child.pid === 8 && child.code === 0));
     assert.ok(result.execs.some(e => e.name === '/sbin/dlmgmtd'));
+    assert.equal(result.shell.exitCode, 0);
+    assert.ok(result.shell.doorCalls > 0);
+    assert.match(result.shell.output, /Method "start" exited with status 0/);
+    assert.equal(result.shell.output.split('\n').filter(line => line === 'online').length, 2);
     assert.equal(ports[0], 0x100);
     assert.ok(result.children.some(child => child.pid === 6 && child.code === 0));
     assert.ok(!result.children.some(child => child.pid === 7));
@@ -1245,4 +1259,21 @@ test('private file mappings preserve offsets and restrict permissions and bounds
         sys.release(base, 63048 - 4096);
     };
     await run(runtime);
+});
+
+test('diagnostic shell gets a fresh terminal and sees the original volatile files', pi, async () => {
+    const path = '/etc/svc/volatile/console-test';
+    const runtime = guest(cpu, undefined, ['/sbin/sh', '-c', 'print original; print kept >' + path]);
+    const lines = ['print $$', 'cat ' + path, 'exit 7'];
+    runtime.diagnostics = boot => {
+        assert.equal(boot.exitCode, 0);
+        return () => lines.shift() ?? null;
+    };
+    const {result} = await run(runtime);
+    assert.equal(result.output, 'original\n');
+    assert.equal(result.shell.pid, 2);
+    assert.equal(result.shell.exitCode, 7);
+    assert.match(result.shell.output, /print \$\$\n2\n/);
+    assert.match(result.shell.output, /\nkept\n/);
+    assert.doesNotMatch(result.shell.output, /original/);
 });

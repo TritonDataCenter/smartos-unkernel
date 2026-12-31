@@ -255,6 +255,31 @@ commit_exec(void)
 	mutex_exit(&p->p_lock);
 }
 
+/* A separate console for the local developer boot. PID 1 is suspended
+ * and the repository server retains its own descriptors and VM. */
+__attribute__((export_name("diagnosticShell")))
+int
+diagnostic_shell(void)
+{
+	extern int prepare_shell(void), group_call(int, pid_t, pid_t);
+	extern void console_init(void);
+	if (boot_slot)
+		return -EBUSY;
+	int err = prepare_shell();
+	if (err)
+		return err;
+	int pid = fork32(0, FORK_NOSIGCHLD);
+	if (pid < 0)
+		return pid;
+	commit_exec();
+	exit_files();
+	sigemptyset(&curthread->t_hold);
+	if (group_call(PGRPSYS_SETSID, 0, 0) != pid)
+		__builtin_trap();
+	console_init();
+	return pid;
+}
+
 /* The current process and its direct children are addressable. */
 int
 group_call(int op, pid_t pid, pid_t pgid)

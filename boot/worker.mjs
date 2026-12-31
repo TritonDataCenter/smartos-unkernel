@@ -10,15 +10,23 @@ function disk(file) {
 }
 
 let pending;
-function readLine(output, events) {
+function readLine(output, events, program = '/sbin/sh') {
     pending = Promise.withResolvers();
-    postMessage({target: 'boot', text: formatBoot(events, '/sbin/sh'), output, waiting: true});
+    postMessage({target: 'boot', text: formatBoot(events, program), output, waiting: true});
     return pending.promise;
 }
 
-self.onmessage = async ({data: {file, shell, line, heap = 16}}) => {
+async function offerDiagnostics(boot, events) {
+    if (boot.event !== 256 || boot.eax !== 3 ||
+        !boot.execs.some(e => e.pid === boot.pid && e.name === '/sbin/sulogin')) return;
+    pending = Promise.withResolvers();
+    postMessage({target: 'trace', text: describe(boot), output: boot.output, inspect: true});
+    if (await pending.promise === true) return output => readLine(output, events, boot.program);
+}
+
+self.onmessage = async ({data: {file, shell, line, inspect, heap = 16}}) => {
     if (pending) {
-        pending.resolve(line);
+        pending.resolve(inspect ?? line);
         pending = undefined;
         return;
     }
@@ -28,6 +36,7 @@ self.onmessage = async ({data: {file, shell, line, heap = 16}}) => {
         const runtime = file && guest(await compile('cpu'), undefined,
             shell ? ['/sbin/sh', '-i', '-p'] : undefined, shell ? readLine : undefined);
         if (runtime && !shell) {
+            runtime.diagnostics = offerDiagnostics;
             runtime.progress = (events, text) => {
                 postMessage({target: 'boot', text: formatBoot(events, runtime.program)});
                 postMessage({target: 'trace', text});
@@ -37,14 +46,13 @@ self.onmessage = async ({data: {file, shell, line, heap = 16}}) => {
         postMessage({target, text: formatBoot(events, runtime?.program), done: !file});
         if (!file) return;
         target = 'trace';
-        const text = describe({...result, output: ''});
-        const maintenance = result.event === 256 && result.eax === 3 &&
-            result.execs.some(e => e.pid === result.pid && e.name === '/sbin/sulogin');
-        const summary = maintenance ? 'Boot stopped at the maintenance prompt. Login is unavailable.' :
-            text.split('\n').findLast(line =>
+        const last = result.shell ?? result;
+        const text = (result.shell ? describe(result) + '\n\nDiagnostic shell\n' : '') +
+            describe({...last, output: ''});
+        const summary = text.split('\n').findLast(line =>
             /^(PID \d+ · |Exited with status |Instructions retired)/.test(line));
-        postMessage({target, text, summary, exited: result.exitCode != null,
-            output: result.output, done: true});
+        postMessage({target, text, summary, exited: last.exitCode != null,
+            output: last.output, done: true});
     } catch (error) {
         const message = file && target === 'boot' && error instanceof WebAssembly.RuntimeError
             ? 'Kernel trap while starting with this archive. Check for an unpacked UFS1 image.'

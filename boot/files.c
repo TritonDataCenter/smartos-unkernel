@@ -79,6 +79,8 @@ close_file(unsigned fd)
 void
 console_init(void)
 {
+	extern void reset_console(void);
+	reset_console();
 	for (int fd = 0; fd < 3; fd++) {
 		const char name[] = "/dev/console";
 		files[fd] = allocate_file();

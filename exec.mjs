@@ -28,9 +28,24 @@ export function guest(cpu, trace, argv = ['/sbin/init'], readLine) {
     const runtime = {
         vm: create(), program, create,
         segment: (...args) => segment(runtime.vm, ...args),
-        enter: (sys, files, events) => execute(runtime.vm, sys, files.get(program),
-            files.get('/lib/ld.so.1'), trace, argv,
-            readLine && (output => readLine(output, events)), runtime, events)
+        async enter(sys, files, events) {
+            const interpreter = files.get('/lib/ld.so.1');
+            const servers = new Map();
+            const boot = await execute(runtime.vm, sys, files.get(program), interpreter, trace, argv,
+                readLine && (output => readLine(output, events)), runtime, events, servers);
+            const input = await runtime.diagnostics?.(boot, events);
+            if (!input) return boot;
+
+            const init = runtime.vm;
+            const pid = sys.diagnosticShell();
+            if (pid < 0) throw Error('Cannot start diagnostic shell (errno ' + -pid + ')');
+            runtime.vm = create();
+            boot.shell = await execute(runtime.vm, sys, runtime.image, interpreter, trace,
+                ['/sbin/sh', '-i', '-p'], input, runtime, events, servers, pid);
+            sys.finishChild(-1);
+            runtime.vm = init;
+            return boot;
+        }
     };
     return runtime;
 }
@@ -40,9 +55,9 @@ function consoleText(sys) {
         sys.memory.buffer, Number(sys.consoleBytes()), sys.consoleSize())) : '';
 }
 
-async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/init'], readLine, runtime, events) {
+async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/init'], readLine, runtime, events, servers = new Map(), rootPid = 1) {
     let {app, linker} = initialize(vm, executable, interpreter, argv[0], argv);
-    if (sys && !sys.initArenas()) throw Error('vmem_init failed');
+    if (sys && rootPid === 1 && !sys.initArenas()) throw Error('vmem_init failed');
     const queries = [], paths = [], objects = [];
     let mappings = [], caller, doorCalls = 0, deferred = 0;
     // fork copies pages, but their virtual ranges remain reserved until
@@ -60,7 +75,6 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
         mappings = [];
     }
     let fds = new Map(), parent;
-    const servers = new Map();
     const opens = [], children = [], execs = [], attachments = [];
     let socketRequests = 0;
     let event, args, exitCode, limit, clocks = 0, origin = 0n, instructions = 0n;
@@ -204,7 +218,7 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
             ({app, linker} = image);
             sys.commitExec();
             runtime.vm = vm = next;
-            const pid = parent?.pid ?? 1;
+            const pid = parent?.pid ?? rootPid;
             execs.push({pid, name, argv: vector});
             runtime.progress?.(events, 'PID ' + pid + ' exec ' + name);
             continue;
@@ -255,7 +269,7 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
             vm.result32(sys.brk32(app.end, args[0]));
         } else if (sys?.attachDoor && event === 256 && vm.ax() === 21n) {
             const rc = args[0] ? sys.mountUfs(...args) : sys.attachDoor(...args);
-            if (!rc && !args[0]) attachments.push({pid: parent?.pid ?? 1, path: readPath(vm, args[1])});
+            if (!rc && !args[0]) attachments.push({pid: parent?.pid ?? rootPid, path: readPath(vm, args[1])});
             vm.result32(rc);
         } else if (park && event === 256 && vm.ax() === 77n && !args[0]) {
             const from = Number(sys.identity(164));
@@ -367,7 +381,7 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
         runtime.vm = saved.vm;
     }
     const output = consoleText(sys);
-    return {program: argv[0], limit, doorCalls, deferred, pid: caller?.pid ?? parent?.pid ?? 1, children, execs, attachments, servers: [...servers.keys()], socketRequests, exitCode, output, path, paths, opens, objects, args, queries, mappings, interpreter: app.interp, entry: linker.entry, clocks, event,
+    return {program: argv[0], limit, doorCalls, deferred, pid: caller?.pid ?? parent?.pid ?? rootPid, children, execs, attachments, servers: [...servers.keys()], socketRequests, exitCode, output, path, paths, opens, objects, args, queries, mappings, interpreter: app.interp, entry: linker.entry, clocks, event,
         pc: Number(vm.pc()), eax: Number(vm.ax()), fault: event === 2 ? Number(vm.fault()) : undefined,
         instructions: Number(instructions)};
 }

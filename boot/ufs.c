@@ -91,6 +91,17 @@ uintptr_t program_name(void) { return (uintptr_t)executable; }
 
 const char *boot_executable(void) { return canonical; }
 
+static int
+prepare_path(pathname_t *in)
+{
+	pathname_t out = { .pn_buf = candidate, .pn_bufsize = sizeof (candidate) };
+	struct inode *ip;
+	int error = boot_lookup(in, &out, &ip);
+	if (!error && ((ip->i_mode & S_IFMT) != S_IFREG || !(ip->i_mode & 0111)))
+		error = EACCES;
+	return -(error ? error : read_elf(candidate, 12));
+}
+
 __attribute__((export_name("prepareImage")))
 int
 prepare_image(uint32_t path)
@@ -99,13 +110,18 @@ prepare_image(uint32_t path)
 	int error = pn_get((void *)(uintptr_t)path, UIO_USERSPACE, &in);
 	if (error)
 		return -error;
-	pathname_t out = { .pn_buf = candidate, .pn_bufsize = sizeof (candidate) };
-	struct inode *ip;
-	error = boot_lookup(&in, &out, &ip);
-	if (!error && ((ip->i_mode & S_IFMT) != S_IFREG || !(ip->i_mode & 0111)))
-		error = EACCES;
+	int result = prepare_path(&in);
 	pn_free(&in);
-	return -(error ? error : read_elf(candidate, 12));
+	return result;
+}
+
+int
+prepare_shell(void)
+{
+	char name[MAXPATHLEN] = "/sbin/sh";
+	pathname_t in = { .pn_buf = name, .pn_bufsize = sizeof (name),
+	    .pn_path = name, .pn_pathlen = strlen(name) };
+	return prepare_path(&in);
 }
 
 void

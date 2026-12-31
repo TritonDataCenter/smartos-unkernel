@@ -15,7 +15,7 @@ extern int file_call(int, uint32_t, uint32_t, uint32_t);
 
 static struct invocation {
 	id_t client_tid, server_tid;
-	pid_t server_pid;
+	pid_t server_pid, client_pid;
 	int replied;
 	struct boot_door *target, *returned;
 	proc_t *client;
@@ -73,6 +73,7 @@ begin_call(unsigned fd, uint32_t address)
 	rpc.server_tid = curthread->t_tid;
 	rpc.target = d;
 	rpc.client = client;
+	rpc.client_pid = client->p_pid;
 	rpc.arg = arg;
 	rpc.address = address;
 	return d->owner;
@@ -255,7 +256,9 @@ int
 end_call(void)
 {
 	int result = deliver_reply(&rpc);
-	if (pending.replied && pending.client == curproc) {
+	/* A later shell command can reuse a stopped SMF client's slot. */
+	if (pending.replied && pending.client == curproc &&
+	    pending.client_pid == curproc->p_pid) {
 		id_t tid = pending.client_tid;
 		wake_client(tid, deliver_reply(&pending));
 	}

@@ -316,6 +316,27 @@ General asynchronous signal delivery and nested frames are pending.
 The reference init reads /etc/default/init and requests the process
 contract template. See the limited ctfs interface below.
 
+### Inspecting a stopped boot
+
+When the reference PI reaches the maintenance login prompt, choose
+**Inspect boot in Korn shell**. This local developer console runs a
+new guest process with its own terminal. It cannot log in, resume the
+restarter or continue boot. It shares the mounted /usr, volatile files
+and resident svc.configd with the stopped boot. Try each command separately.
+
+    svcs -H -o state,fmri svc:/system/filesystem/root:default
+    svcprop -p restarter/state system/filesystem/root:default
+    cat /etc/svc/volatile/system-filesystem-root:default.log
+    svcs -H -o state,fmri svc:/network/datalink-management:default
+    exit
+
+Both repository queries for filesystem/root report online. The datalink
+manager reports maintenance because dlmgmtd cannot open /dev/dld.
+The worker retains the boot trace while the shell is open. On exit, it
+appends the shell trace and finishes the kernel thread. The original
+boot console output is in Trace. For a fast independent session, use
+**Start shell** at any time during boot.
+
 ### Interactive browser shell
 
 Select a trusted PI in the browser, then choose **Start shell** to run

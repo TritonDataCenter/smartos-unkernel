@@ -33,6 +33,7 @@ pre, #message, #steps { white-space:pre-wrap; overflow-wrap:anywhere; margin:0 }
 #steps span { color:var(--ok) }
 #steps span.busy { color:var(--muted) }
 #message { margin-top:10px; color:var(--muted) }
+#inspect { margin-top:10px; font:14px system-ui,sans-serif }
 #message.error { color:#b54219 }
 .dark #message.error { color:#ffab7f }
 #terminal { margin-top:10px; white-space:normal }
