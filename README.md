@@ -7,7 +7,7 @@ to the path of illumos-joyent's usr/src/uts directory if it is not at
 ../../illumos-joyent/usr/src/uts. Tested with e59aad51d0.
 
     make deps
-    make test audit
+    make boot test audit
 
 Set KW to an existing checkout at the revision in Makefile to reuse it.
 The stock kwemu library has no external Zig package dependencies.
@@ -15,7 +15,28 @@ The audit checks the tracked emulator inputs and runs Clang's static
 analyzer. It does not check for published vulnerabilities in upstream
 source. There is no npm dependency tree.
 
-## First milestone
+## Early kernel execution
+
+Run `make boot` for a fresh single-CPU kernel instance. This requires
+awk and rpcgen in addition to the tools above. The standalone boot
+target needs the illumos sources only. It does not load the PI.
+
+The boot entry establishes CPU 0, process 0, LWP 1 and thread 0. It
+uses the common cpu_list_init, lgrp_init stages 1 and 2, and main from
+illumos. The wasm startup checks the global update lock, thread links,
+CPU membership and locality group before it grows the linear heap.
+It runs vmem_init and checks a page allocation, write and free.
+Each instance has a fresh heap (16 MiB by default). Discard the instance
+after the host receives the intentional stop. A trap is a test failure.
+
+The build in boot.mk uses link-time optimization. The declaration of
+startup as noreturn drops the unreachable remainder of main, and inlining
+the two lgroup stages drops the unused NUMA and later boot paths.
+There are no unresolved kernel imports in this module. Only the host
+reporter and halt callback are imported. The full object link described
+below covers a much larger set of code. It is still incomplete.
+
+## Independent user-mode test
 
 The freestanding wasm64 module runs one x86 address space per instance
 with 16 MiB of simulated physical RAM. It builds the Sv48-format tables
@@ -122,10 +143,9 @@ from omitted subsystems. It is not a count of functions to implement.
 On e59aad51d0, Clang reports two nonliteral format warnings from
 common/fs/ufs/ufs_vnops.c at lines 2323 and 2327.
 
-The immediate kernel work is a wasm startup implementation and boot-time
-CPU and thread state. common/os/main.c enters the global lock and calls
+The early startup target supplies initial CPU and thread state. common/os/main.c enters the global lock and calls
 lgrp_init before startup. Compiling i86pc/os/startup.c directly fails at
 intel/asm/mmu.h because it emits privileged x86 CR4 operations. The wasm
 platform needs to describe its linear memory and page tables directly.
 The x86 ABI definitions used in this cross-compile are provisional.
-Neither an executable kernel nor a mounted root filesystem exists yet.
+The early startup target has no root filesystem or user processes yet.

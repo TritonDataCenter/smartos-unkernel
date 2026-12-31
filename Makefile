@@ -5,7 +5,7 @@ CLANG ?= clang
 LDWASM ?= wasm-ld
 CFLAGS = --target=wasm64-unknown-unknown -std=c11 -ffreestanding -mbulk-memory -O2 -Wall -Wextra -Werror -I$(KW)/include
 .PHONY: all deps test audit
-all: build/cpu.wasm build/kernel.wasm
+all: build/cpu.wasm build/kernel.wasm build/boot.wasm
 
 deps:
 	test -d "$(KW)/.git" || git clone --no-checkout https://github.com/pithings/unkernel.git "$(KW)"
@@ -21,11 +21,12 @@ build/cpu.wasm: cpu.c $(LIB) $(KW)/include/kw_emu.h Makefile
 test: all
 	node --test tests/*.test.mjs
 
-audit:
+audit: $(HEADERS)
 	test "$$(git -C "$(KW)" rev-parse HEAD)" = "$(REV)"
 	git -C "$(KW)" diff --exit-code HEAD -- src include build.zig build.zig.zon
 	$(CLANG) $(CFLAGS) --analyze -Xanalyzer -analyzer-output=text cpu.c
 	$(CLANG) $(KFLAGS) --analyze -Xanalyzer -analyzer-output=text kernel.c arena.c early.c
+	$(CLANG) $(CORE_FLAGS) --analyze -Xanalyzer -analyzer-output=text $(BOOT_LOCAL)
 
 .PHONY: site serve probe
 site: all
@@ -60,3 +61,4 @@ build/vmem.o: $(UTS)/common/os/vmem.c Makefile
 -include $(KOBJS:.o=.d)
 
 include core.mk
+include boot.mk

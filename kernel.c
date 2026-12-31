@@ -14,15 +14,6 @@ set_errno(uint_t error)
 	return (uint_t)-1;
 }
 
-size_t
-strlen(const char *s)
-{
-	size_t n = 0;
-	while (s[n] != 0)
-		n++;
-	return n;
-}
-
 __attribute__((import_module("user"), import_name("store")))
 extern int store(uint32_t, uint32_t);
 

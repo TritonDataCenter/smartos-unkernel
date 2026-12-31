@@ -9,9 +9,9 @@
 #include <sys/atomic.h>
 #include <sys/cmn_err.h>
 
-static kthread_t boot_thread;
+kthread_t t0;
 kthread_t *panic_thread;
-kthread_t *threadp(void) { return &boot_thread; }
+kthread_t *threadp(void) { return &t0; }
 
 uint32_t atomic_inc_32_nv(volatile uint32_t *p) { return ++*p; }
 int highbit(ulong_t x) { return x ? 64 - __builtin_clzl(x) : 0; }
@@ -99,4 +99,13 @@ snprintf(char *buf, size_t n, const char *fmt, ...)
 		buf[used] = 0;
 	}
 	return len;
+}
+
+size_t
+strlen(const char *s)
+{
+	size_t n = 0;
+	while (s[n] != 0)
+		n++;
+	return n;
 }
