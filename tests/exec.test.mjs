@@ -2,6 +2,7 @@ import {openAsBlob, readFileSync} from 'node:fs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {openArchive} from '../archive.mjs';
+import {spawnArgs} from '../spawn.mjs';
 import {load, probe, describe} from '../exec.mjs';
 
 test('reject truncated archives and wrong filesystem', async () => {
@@ -23,4 +24,29 @@ test('PI linker returns from realtime and reaches systeminfo', {skip: !process.e
     assert.equal(result.eax, 139);
     assert.ok(result.instructions > 0);
     assert.match(describe(result), /systeminfo/);
+});
+
+test('spawn checks vector boundaries, string counts and unsupported actions', () => {
+    const memory = new Uint8Array(256);
+    const vm = {load8: addr => memory[addr] ?? -1};
+    const words = new Uint32Array(memory.buffer);
+    words.set([112, 64, 0, 64], 1);
+    words.set([32, 8, 0, 2, 4, 1], 32);
+    memory.set(new TextEncoder().encode('a\0b\0C=d\0'), 152);
+    const decode = (ptr = 128, size = 32) => spawnArgs(vm, [0, 4, 112, ptr, size]);
+    assert.deepEqual(decode(), {argv: ['a', 'b'], environment: ['C=d']});
+    assert.equal(decode(240), -14);
+    assert.equal(decode(128, 23), -22);
+    assert.equal(decode(128, 0xffffffff), -7);
+    words[5] = 1;
+    assert.equal(decode(), -48);
+    words[5] = 0;
+    words[35] = 3;
+    assert.equal(decode(), -22);
+    words[35] = 2;
+    words[36] = 9;
+    assert.equal(decode(), -22);
+    words[36] = 4;
+    memory[159] = 65;
+    assert.equal(decode(), -22);
 });

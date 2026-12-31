@@ -146,6 +146,13 @@ process_info(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t 
 	case SYS_zone:
 		if (a == ZONE_LOOKUP && !b)
 			return boot_zone.zone_id;
+		if (a == ZONE_GETATTR && b == boot_zone.zone_id && c == ZONE_ATTR_NAME) {
+			size_t size = strlen(boot_zone.zone_name) + 1;
+			if (d && e && copyout(boot_zone.zone_name, (void *)(uintptr_t)d,
+			    e < size ? e : size))
+				return -EFAULT;
+			return size;
+		}
 		if (a == ZONE_GETATTR && b == boot_zone.zone_id && c == ZONE_ATTR_PRIVSET) {
 			size_t size = sizeof (priv_set_t);
 			if (d && copyout(boot_zone.zone_privset, (void *)(uintptr_t)d,

@@ -44,7 +44,8 @@ console_stat(const char *path, struct stat64_32 *st)
 		return 1;
 	}
 	if (strcmp(path, "/dev/console") && strcmp(path, "/dev/syscon") &&
-	    strcmp(path, "/dev/tty") && strcmp(path, "/dev/msglog"))
+	    strcmp(path, "/dev/tty") && strcmp(path, "/dev/msglog") &&
+	    strcmp(path, "/dev/sysmsg"))
 		return 0;
 	bzero(st, sizeof (*st));
 	st->st_dev = 3;

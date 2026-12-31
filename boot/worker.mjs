@@ -38,7 +38,10 @@ self.onmessage = async ({data: {file, shell, line, heap = 16}}) => {
         if (!file) return;
         target = 'trace';
         const text = describe({...result, output: ''});
-        const summary = text.split('\n').findLast(line =>
+        const maintenance = result.event === 256 && result.eax === 3 &&
+            result.execs.some(e => e.pid === result.pid && e.name === '/sbin/sulogin');
+        const summary = maintenance ? 'Boot stopped at the maintenance prompt. Login is unavailable.' :
+            text.split('\n').findLast(line =>
             /^(PID \d+ · |Exited with status |Instructions retired)/.test(line));
         postMessage({target, text, summary, exited: result.exitCode != null,
             output: result.output, done: true});

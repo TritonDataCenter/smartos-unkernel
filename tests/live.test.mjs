@@ -161,6 +161,9 @@ test('stock init launches configd and checkpoints the archive repository byte fo
     assert.ok(result.execs.some(e => e.name === '/sbin/sh' &&
         e.argv.at(-1) === 'exec /lib/svc/method/fs-root'));
     assert.ok(result.opens.some(o => o.path === '/lib/svc/share/fs_include.sh' && o.result >= 0));
+    assert.ok(result.execs.some(e => e.name === '/usr/sbin/lofiadm' && e.argv.includes('/usr.lgz')));
+    assert.ok(result.execs.some(e => e.name === '/sbin/sulogin'));
+    assert.match(result.output, /Enter user name for system maintenance/);
     assert.equal(ports[0], 0x100);
     assert.ok(result.children.some(child => child.pid === 6 && child.code === 0));
     assert.ok(!result.children.some(child => child.pid === 7));
@@ -327,6 +330,23 @@ test('stock ksh93 runs a script with variables, arithmetic and a chosen exit sta
     assert.ok(result.objects.includes('/usr/lib/libshell.so.1'));
 });
 
+test('stock maintenance program opens sysmsg and waits for console input', pi, async () => {
+    const {result} = await run(guest(cpu, undefined, ['/sbin/sulogin']));
+    assert.ok(result.opens.some(o => o.path === '/dev/sysmsg' && o.result >= 0));
+    assert.match(result.output, /Enter user name for system maintenance/);
+    assert.equal(result.eax, 3);
+    assert.equal(result.exitCode, undefined);
+});
+
+test('stock ksh93 spawns zonename through command substitution', pi, async () => {
+    const {result} = await run(guest(cpu, undefined, ['/sbin/sh', '-c',
+        'print $(/sbin/zonename)']));
+    assert.equal(result.exitCode, 0);
+    assert.equal(result.output, 'global\n');
+    assert.deepEqual(result.execs, [{pid: 2, name: '/sbin/zonename', argv: ['/sbin/zonename']}]);
+    assert.deepEqual(result.children, [{pid: 2, code: 0}]);
+});
+
 test('uname reports the port identity and cat returns the actual PI release file', pi, async () => {
     const program = async (...args) => {
         const {result} = await run(guest(cpu, undefined, args));
@@ -392,7 +412,13 @@ test('fork isolates descriptor flags, shares offsets and exposes one wait record
         assert.equal(sys.identity(20), (2n << 32n) | 3n);
         assert.equal(sys.fork32(0, 0), 4);
         assert.equal(sys.fork32(0, 0), 5);
+        assert.equal(sys.fork32(0, 0), 6);
+        assert.equal(sys.fork32(0, 0), 7);
         assert.equal(sys.fork32(0, 0), -11);
+        sys.finishChild(0);
+        assert.equal(sys.wait32(0, 7, 4352, 1), 0);
+        sys.finishChild(0);
+        assert.equal(sys.wait32(0, 6, 4352, 1), 0);
         sys.finishChild(0);
         assert.equal(sys.wait32(0, 5, 4352, 1), 0);
         sys.finishChild(42);

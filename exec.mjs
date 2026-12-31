@@ -1,3 +1,4 @@
+import {spawnArgs} from './spawn.mjs';
 import {processCall} from './process.mjs';
 import {openArchive} from './archive.mjs';
 
@@ -81,7 +82,7 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
         if (event === 0) continue;
         trace?.(event, Number(vm.ax()), args, vm);
         if (event === 256 && vm.ax() === 247n) socketRequests++;
-        if (caller && event === 256 && [1n, 59n, 142n].includes(vm.ax())) break;
+        if (caller && event === 256 && [1n, 59n, 142n, 143n].includes(vm.ax())) break;
         if (sys?.beginCall && event === 256 && vm.ax() === 201n) {
             const op = args[5];
             if (op === 3) {
@@ -161,9 +162,16 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
             vm.pair32(1n << 32n | BigInt(parentId));
             continue;
         }
-        if (runtime && event === 256 && vm.ax() === 59n) {
+        if (runtime && event === 256 && (vm.ax() === 59n || vm.ax() === 143n)) {
+            const spawn = vm.ax() === 143n;
             const name = readPath(vm, args[0]);
-            const vector = readVector(vm, args[1]), env = readVector(vm, args[2]);
+            const packed = spawn && spawnArgs(vm, args);
+            if (typeof packed === 'number') {
+                vm.result32(packed);
+                continue;
+            }
+            const vector = spawn ? packed.argv : readVector(vm, args[1]);
+            const env = spawn ? packed.environment : readVector(vm, args[2]);
             if (name == null || !vector || !env) {
                 vm.result32(-14);
                 continue;
@@ -174,13 +182,26 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
                 continue;
             }
             const next = runtime.create();
+            let image;
             try {
-                ({app, linker} = initialize(next, runtime.image, interpreter, name, vector, env));
+                image = initialize(next, runtime.image, interpreter, name, vector, env);
             } catch (e) {
                 vm.result32(e.message === 'Guest arguments too long' ? -7 : -8);
                 continue;
             }
-            releaseMappings();
+            if (spawn) {
+                // Validate the whole image before creating the child. Its
+                // fresh CPU never needs a copy of the parent address space.
+                const pid = sys.fork32(0, 0);
+                if (pid < 0) {
+                    vm.result32(pid);
+                    continue;
+                }
+                parent = {previous: parent, vm, app, linker, fds, pid, mappings};
+                fds = new Map(fds);
+                mappings = [];
+            } else releaseMappings();
+            ({app, linker} = image);
             sys.commitExec();
             runtime.vm = vm = next;
             const pid = parent?.pid ?? 1;

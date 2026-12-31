@@ -2,7 +2,7 @@
 
 #include "limits.h"
 #define BOOT_NFDS 256
-#define BOOT_CHILDREN 4
+#define BOOT_CHILDREN 6
 
 extern unsigned boot_slot;
 extern void lwp_start(void);

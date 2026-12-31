@@ -322,6 +322,7 @@ memory, variables and descriptors. Try the following lines separately.
     x=21
     print $((x * 2))
     print $KSH_VERSION
+    print $(/sbin/zonename)
     uname -a
     cat /etc/release
     ls /etc/sock2path.d
@@ -338,15 +339,26 @@ end the session and show its trace.
 ### Console
 
 The browser shows the guest's own output separately from the trace.
-The first three descriptors and /dev/console, /dev/syscon, /dev/tty
-and /dev/msglog refer to an output console with a 64 KiB buffer and
+The first three descriptors and /dev/console, /dev/syscon, /dev/tty,
+/dev/sysmsg and /dev/msglog refer to an output console with a 64 KiB buffer and
 shared terminal settings. Input is line-oriented. The adapter
 implements selected termios ioctls and reports an 80 by 24 window.
 On the reference PI, init opens the process event bundle and /etc/inittab.
 
+### Shell subprocesses
+
+The worker accepts i386 spawn calls with a resolved path, default
+attributes and no file actions. It validates the packed argument and
+environment regions and loads the new image before allocating a child.
+A child inherits file descriptions, so command substitution can capture
+output from /sbin/zonename through the existing pipe code. The only
+zone name is global. The child still runs to completion before its
+parent resumes. Search paths, custom attributes and file actions in
+the spawn syscall return ENOTSUP.
+
 ### First child
 
-The bootstrap fork adapter supports one foreground child per parent and four
+The bootstrap fork adapter supports one foreground child per parent and six
 child slots per worker, including waiting servers. At forksys, the
 worker copies the stopped kwemu instance into a second instance. Like
 Unkernel's snapshot handling of free pages, it skips untouched RAM.
@@ -467,7 +479,12 @@ libc size its user credential buffers. Privilege enforcement is incomplete.
 On the reference PI, svc.startd forks the filesystem root method.
 Its child executes /sbin/sh and reads /lib/svc/method/fs-root and the
 SMF include files. This verifies method entry. Mounting /usr from the
-compressed /usr.lgz volume and reaching online state are still pending. Each child inherits
+compressed /usr.lgz volume and reaching online state are still pending.
+The stock script calls the UFS mount helper and lofiadm. The root
+remount and /dev/lofictl are unavailable. The script returns 95 and
+SMF requests maintenance mode. The boot trace stops at the console
+read in sulogin. No login is attempted. Start shell opens a fresh
+standalone session without SMF. Each child inherits
 a private copy of the bootstrap credential and up to 64 supplementary
 groups. Door servers see the calling process's groups. The adapter
 supports setgroups, getgroups and setregid/setreuid requests that keep
