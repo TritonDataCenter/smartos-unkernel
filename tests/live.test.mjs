@@ -1531,6 +1531,11 @@ test('completion follows guest mounts and cwd without running any shell text', p
     const {vm} = guest(cpu);
     const bytes = new Uint8Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
     await run({vm, enter(sys) {
+        const scratch = new Uint8Array(sys.memory.buffer, Number(sys.completionBuffer()), 1024);
+        scratch.fill(0);
+        assert.equal(sys.completionLookup(1), -2);
+        scratch.fill(65);
+        assert.equal(sys.completionLookup(0), -78);
         assert.equal(complete(sys, 'ifcon').suffix, 'fig ');
         assert.equal(complete(sys, 'cat rel').hint, 'No matches');
         assert.equal(complete(sys, 'cd /us').suffix, 'r/');

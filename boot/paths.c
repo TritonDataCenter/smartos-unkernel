@@ -278,16 +278,18 @@ __attribute__((export_name("completionLookup")))
 int
 completion_lookup(int directory)
 {
-	char path[MAXPATHLEN];
+	char path[MAXPATHLEN] = {0};
 	pathname_t in = { .pn_buf = names, .pn_bufsize = MAXPATHLEN,
 	    .pn_path = names, .pn_pathlen = strnlen(names, MAXPATHLEN) };
+	if (!in.pn_pathlen)
+		return -ENOENT;
 	if (in.pn_pathlen >= MAXPATHLEN)
 		return -ENAMETOOLONG;
 	pathname_t out = { .pn_buf = path, .pn_bufsize = sizeof (path) };
-	struct inode *ip;
+	struct inode *ip = NULL;
 	int err = boot_lookup(&in, &out, &ip);
-	if (err)
-		return -err;
+	if (err || !ip)
+		return err ? -err : -EIO;
 	if (!directory)
 		return ip->i_mode;
 	if ((ip->i_mode & IFMT) != IFDIR)

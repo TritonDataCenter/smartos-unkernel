@@ -387,7 +387,8 @@ and unquoted paths at the cursor without submitting input. It lists ambiguous
 matches and inserts their shared prefix. Escape dismisses the list. Shift+Tab
 leaves the prompt. The worker reads the UFS directories at the guest's
 current working directory and the three default command directories. It
-does not evaluate shell expressions, aliases or changes to PATH.
+does not evaluate shell expressions, aliases or changes to PATH. Empty and
+oversized paths are rejected before directory lookup.
 JSPI suspends the worker during a blocking console read or a poll for
 standard input. Each submitted line resumes the same guest registers,
 memory, variables and descriptors. Try the following lines separately.
