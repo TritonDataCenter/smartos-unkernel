@@ -108,6 +108,8 @@ test('stock init enters main, queries its zone and opens the state file', pi, as
         if (call === 227) calls.push(args.slice(0, 3));
     }));
     assert.ok(result.opens.some(o => o.path === '/system/contract/process/template'));
+    assert.ok(result.opens.some(o => o.path === '/etc/inittab' && o.result >= 0));
+    assert.match(result.output, /INIT: Couldn't create process template/);
     assert.equal(times[0], 0x80596ff); // main after time@plt
     assert.ok(calls.some(([op, id, attr]) => op === 2 && id === 0 && attr === 7));
     assert.ok(result.opens.some(o => o.path === '/etc/svc/volatile/init.state' && o.result >= 3));
@@ -212,5 +214,30 @@ test('illumos signal actions and masks round-trip through i386 guest buffers', p
         assert.equal(sys.signalCall(98, 2, 0, 4224), 0);
         assert.equal(data.getUint32(132, true), 0x1234);
         assert.equal(data.getUint32(152, true), 0);
+    }});
+});
+
+test('console descriptors share settings and capture guest bytes', pi, async () => {
+    const {vm} = guest(cpu);
+    const page = new Uint8Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
+    page.set(new TextEncoder().encode('/dev/syscon\0'));
+    await run({vm, enter(sys) {
+        const file = sys.fileCall;
+        const fd = file(5, 4096, 0x802);
+        assert.equal(fd, 3);
+        assert.equal(file(62, fd, 3), 2);
+        assert.equal(file(54, fd, 0x540d, 4352), 0);
+        page[256] = 123;
+        assert.equal(file(54, fd, 0x540e, 4352), 0);
+        assert.equal(file(54, 1, 0x540d, 4608), 0);
+        assert.equal(page[512], 123);
+        assert.equal(file(4, fd, 8192, 10), -14);
+        assert.equal(file(4, fd, 4096, 4), 4);
+        assert.equal(file(4, 2, 4100, 7), 7);
+        const bytes = new Uint8Array(sys.memory.buffer, Number(sys.consoleBytes()), sys.consoleSize());
+        assert.equal(new TextDecoder().decode(bytes), '/dev/syscon');
+        assert.equal(file(6, fd), 0);
+        assert.equal(file(4, fd, 4096, 4), -9);
+        assert.equal(file(4, 1, 4096, 65536), -28);
     }});
 });

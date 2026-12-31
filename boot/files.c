@@ -14,6 +14,9 @@
 #include <vm/seg_kmem.h>
 #include "ramfile.h"
 
+extern int console_output(uint32_t, uint32_t);
+extern int console_stat(const char *, struct stat64_32 *);
+extern int console_ioctl(unsigned, uint32_t);
 extern struct boot_fs_ops bufs_ops;
 extern int boot_lookup(pathname_t *, pathname_t *, struct inode **);
 #define NFDS 32
@@ -21,9 +24,20 @@ static struct {
 	char path[MAXPATHLEN];
 	ramfile_t *ram;
 	size_t offset;
-	int access;
+	int access, fdflags;
 	struct stat64_32 st;
 } files[NFDS];
+
+void
+console_init(void)
+{
+	for (int fd = 0; fd < 3; fd++) {
+		const char name[] = "/dev/console";
+		bcopy(name, files[fd].path, sizeof (name));
+		console_stat(name, &files[fd].st);
+		files[fd].access = fd ? O_WRONLY : O_RDONLY;
+	}
+}
 
 static int
 lookup(uint32_t path, char *name, struct stat64_32 *st)
@@ -58,7 +72,7 @@ lookup(uint32_t path, char *name, struct stat64_32 *st)
 static int
 valid(unsigned fd)
 {
-	return fd >= 3 && fd < NFDS && files[fd].path[0];
+	return fd < NFDS && files[fd].path[0];
 }
 
 /* Reopening avoids keeping pointers into boot_ufs's shared inode cache. */
@@ -92,7 +106,7 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c)
 	char name[MAXPATHLEN], dest[MAXPATHLEN];
 	struct stat64_32 st;
 	int error;
-	if (call == SYS_open || call == SYS_open64 || call == SYS_stat64 ||
+	if (call == SYS_open || call == SYS_open64 || call == SYS_stat64 || call == SYS_stat ||
 	    call == SYS_unlink || call == SYS_rename) {
 		error = copyinstr((char *)(uintptr_t)a, name, sizeof (name), NULL);
 		if (error)
@@ -102,11 +116,14 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c)
 	case SYS_open:
 	case SYS_open64: {
 		int fd;
-		for (fd = 3; fd < NFDS && valid(fd); fd++)
+		for (fd = 0; fd < NFDS && valid(fd); fd++)
 			;
 		if (fd == NFDS)
 			return -EMFILE;
-		if (ram_path(name)) {
+		if (console_stat(name, &files[fd].st)) {
+			if ((b & O_ACCMODE) > O_RDWR)
+				return -EINVAL;
+		} else if (ram_path(name)) {
 			if ((error = ram_open(name, b, c, &files[fd].ram)) != 0)
 				return -error;
 		} else {
@@ -118,6 +135,7 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c)
 				return -EISDIR;
 		}
 		files[fd].access = b & O_ACCMODE;
+		files[fd].fdflags = b & O_CLOEXEC ? FD_CLOEXEC : 0;
 		files[fd].offset = 0;
 		bcopy(name, files[fd].path, strlen(name) + 1);
 		return fd;
@@ -127,13 +145,26 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c)
 	case SYS_rename:
 		error = copyinstr((char *)(uintptr_t)b, dest, sizeof (dest), NULL);
 		return error ? -error : -ram_remove(name, dest);
+	case SYS_fcntl:
+		if (!valid(a))
+			return -EBADF;
+		switch (b) {
+		case F_GETFL: return files[a].access;
+		case F_GETFD: return files[a].fdflags;
+		case F_SETFD: files[a].fdflags = c & FD_CLOEXEC; return 0;
+		default: return -ENOTSUP;
+		}
 	case SYS_ioctl:
-		return valid(a) ? -ENOTTY : -EBADF;
+		if (!valid(a))
+			return -EBADF;
+		return S_ISCHR(files[a].st.st_mode) ? console_ioctl(b, c) : -ENOTTY;
 	case SYS_write:
 	case SYS_read:
 		if (!valid(a) || (call == SYS_write && files[a].access == O_RDONLY) ||
 		    (call == SYS_read && files[a].access == O_WRONLY))
 			return -EBADF;
+		if (S_ISCHR(files[a].st.st_mode))
+			return call == SYS_write ? console_output(b, c) : -EAGAIN;
 		if (!files[a].ram)
 			return read_ufs(a, b, c);
 		return ram_io(files[a].ram, call == SYS_write, &files[a].offset, b, c);
@@ -142,14 +173,17 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c)
 			return -EBADF;
 		if (files[a].ram)
 			ram_close(files[a].ram);
-		files[a].ram = NULL;
-		files[a].path[0] = 0;
+		bzero(&files[a], sizeof (files[a]));
 		return 0;
+	case SYS_stat:
 	case SYS_stat64:
+		if (console_stat(name, &st))
+			break;
 		error = ram_path(name) ? ram_stat(name, NULL, &st) : lookup(a, name, &st);
 		if (error)
 			return -error;
 		break;
+	case SYS_fstat:
 	case SYS_fstat64:
 		if (!valid(a))
 			return -EBADF;
@@ -161,6 +195,19 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c)
 	default:
 		return -ENOSYS;
 	}
+	if (call == SYS_stat || call == SYS_fstat) {
+		if (st.st_ino > UINT32_MAX || st.st_size > INT32_MAX || st.st_blocks > INT32_MAX)
+			return -EOVERFLOW;
+		struct stat32 small = {
+			.st_dev = st.st_dev, .st_ino = st.st_ino, .st_mode = st.st_mode,
+			.st_nlink = st.st_nlink, .st_uid = st.st_uid, .st_gid = st.st_gid,
+			.st_rdev = st.st_rdev, .st_size = st.st_size, .st_atim = st.st_atim,
+			.st_mtim = st.st_mtim, .st_ctim = st.st_ctim, .st_blocks = st.st_blocks,
+			.st_blksize = st.st_blksize
+		};
+		bcopy(st.st_fstype, small.st_fstype, sizeof (small.st_fstype));
+		return -copyout(&small, (void *)(uintptr_t)b, sizeof (small));
+	}
 	return -copyout(&st, (void *)(uintptr_t)b, sizeof (st));
 }
 
@@ -170,7 +217,7 @@ read_object(unsigned fd, void **data, size_t *len)
 {
 	if (!valid(fd))
 		return EBADF;
-	if (files[fd].ram)
+	if (files[fd].ram || !S_ISREG(files[fd].st.st_mode))
 		return ENOEXEC;
 	*len = files[fd].st.st_size;
 	if (!*len || *len > 8 * 1024 * 1024)
@@ -202,6 +249,8 @@ seek(unsigned fd, int64_t delta, int whence)
 		(void) ram_stat(NULL, files[fd].ram, &st);
 	else
 		st = files[fd].st;
+	if (S_ISCHR(st.st_mode))
+		return -ESPIPE;
 	int64_t base;
 	switch (whence) {
 	case 0: base = 0; break;

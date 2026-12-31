@@ -272,3 +272,13 @@ There are no children of PID 1 to reap or repost SIGCLD for at this stage.
 Installing dispositions does not deliver asynchronous signals.
 The reference init reads /etc/default/init and requests the process
 contract template. Process contracts and starting SMF are still pending.
+
+### Console
+
+The browser shows the guest's own output separately from the trace.
+The first three descriptors and /dev/console, /dev/syscon, /dev/tty
+and /dev/msglog refer to an output console with a 64 KiB buffer and
+shared terminal settings. Reads currently return EAGAIN. The adapter
+implements selected termios ioctls and reports an 80 by 24 window.
+On the reference PI, init prints errors for the unavailable process
+contract templates, opens /etc/inittab and reaches forksys (142).

@@ -3,7 +3,7 @@
 BOOT_FLAGS = $(CORE_FLAGS) -DSMARTOS_BOOT -I$(UTS)/../common
 BOOT_LOCAL = boot/entry.c boot/platform.c boot/heap.c boot/cache.c \
     boot/threads.c boot/switch.c boot/sched_support.c boot/clock.c boot/ufs.c \
-    boot/support.c boot/signals.c boot/process.c boot/config.c boot/context32.c boot/files.c boot/ramfile.c boot/object.c boot/paths.c kernel.c arena.c early.c
+    boot/support.c boot/signals.c boot/process.c boot/config.c boot/context32.c boot/console.c boot/files.c boot/ramfile.c boot/object.c boot/paths.c kernel.c arena.c early.c
 BOOT_SRC = $(BOOT_LOCAL) \
     $(addprefix $(UTS)/common/os/,cpu.c lgrp_topo.c vmem.c strext.c bitmap.c project.c sig.c schedctl.c) \
     $(UTS)/common/os/condvar.c $(UTS)/common/os/sleepq.c \

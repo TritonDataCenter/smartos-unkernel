@@ -12,6 +12,7 @@
 
 __attribute__((import_module("host"), import_name("enter")))
 extern void enter_user(void);
+extern void console_init(void);
 extern int64_t getpid(void), getuid(void), getgid(void);
 
 static struct pid parent_id, child_id = { .pid_id = 1, .pid_ref = 1 };
@@ -57,6 +58,7 @@ run_process(void)
 	t->t_tid = p->p_lwpid;
 	t->t_forw = t->t_back = t;
 	CPU->cpu_lwp = t->t_lwp = &initial;
+	console_init();
 	enter_user();
 	if (curthread != t || curproc != p || CPU->cpu_lwp != &initial)
 		__builtin_trap();

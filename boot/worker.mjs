@@ -21,7 +21,7 @@ self.onmessage = async ({data: file}) => {
         postMessage({target, text: formatBoot(events), done: !file});
         if (!file) return;
         target = 'trace';
-        postMessage({target, text: describe(result), done: true});
+        postMessage({target, text: describe({...result, output: ''}), output: result.output, done: true});
     } catch (error) {
         const message = file && target === 'boot' && error instanceof WebAssembly.RuntimeError
             ? 'Kernel trap while starting with this archive. Check for an unpacked UFS1 image.'

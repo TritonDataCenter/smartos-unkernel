@@ -157,7 +157,7 @@ function execute(vm, sys, executable, interpreter, trace) {
             const pos = sys.seek(args[0], offset, args[wide ? 3 : 2]);
             if (wide && pos >= 0) vm.pair32(BigInt(pos));
             else vm.result32(pos);
-        } else if (sys?.fileCall && event === 256 && [3, 4, 5, 6, 10, 54, 134, 215, 217, 225].includes(Number(vm.ax()))) {
+        } else if (sys?.fileCall && event === 256 && [3, 4, 5, 6, 10, 18, 28, 54, 62, 134, 215, 217, 225].includes(Number(vm.ax()))) {
             const result = sys.fileCall(Number(vm.ax()), ...args.slice(0, 3));
             if (vm.ax() === 5n || vm.ax() === 225n) {
                 const path = readPath(vm, args[0]);
@@ -185,14 +185,16 @@ function execute(vm, sys, executable, interpreter, trace) {
         }
     }
     const path = event === 256 && vm.ax() === 209n ? readPath(vm, args[0]) : undefined;
-    return {path, paths, opens, objects, args, queries, mappings, interpreter: app.interp, entry: linker.entry, clocks, event,
+    const output = sys?.consoleSize ? new TextDecoder().decode(new Uint8Array(
+        sys.memory.buffer, Number(sys.consoleBytes()), sys.consoleSize())) : '';
+    return {output, path, paths, opens, objects, args, queries, mappings, interpreter: app.interp, entry: linker.entry, clocks, event,
         pc: Number(vm.pc()), eax: Number(vm.ax()), fault: event === 2 ? Number(vm.fault()) : undefined,
         instructions: Number(vm.count())};
 }
 
 export function describe(result) {
     const hex = n => '0x' + n.toString(16);
-    const names = {115: 'mmap', 131: 'memcntl', 137: 'sysconfig', 139: 'systeminfo', 209: 'resolvepath'};
+    const names = {142: 'forksys', 115: 'mmap', 131: 'memcntl', 137: 'sysconfig', 139: 'systeminfo', 209: 'resolvepath'};
     const stop = result.event === 256
         ? 'System call ' + result.eax + (names[result.eax] ? ' (' + names[result.eax] + ')' : '')
         : 'kwemu event ' + result.event + (result.fault == null ? '' : ' at ' + hex(result.fault));
@@ -205,6 +207,7 @@ export function describe(result) {
         ...result.paths.map(p => 'resolvepath(' + p.path + ') returned ' + p.result),
         ...result.objects.map(path => 'mmapobj · ' + path),
         ...result.opens.map(o => 'open(' + o.path + ') returned ' + o.result),
+        ...(result.output ? ['Console', result.output] : []),
         'Instructions retired by kwemu · ' + result.instructions,
         stop + ' · stopped at PC ' + hex(result.pc),
         ...(result.path ? ['Requested path · ' + result.path] : [])

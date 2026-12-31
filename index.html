@@ -32,6 +32,10 @@ STREAMS initialization and the shell.</p>
 <p>Choose a trusted, unpacked <code>boot_archive</code> to restart with the illumos UFS boot reader.
 The image stays on this device.</p>
 <input type="file" aria-label="SmartOS boot archive">
+<section hidden id="terminal">
+<h2>Guest console</h2>
+<pre id="output" aria-label="Guest console"></pre>
+</section>
 <h2>SmartOS init</h2>
 <p>The worker runs the archive’s 32-bit linker, libc and <code>/sbin/init</code>
 as a single process in kwemu. The trace ends at the first unsupported operation.</p>
@@ -40,9 +44,13 @@ as a single process in kwemu. The trace ends at the first unsupported operation.
 <script type="module">
 const input = document.querySelector('input');
 const restart = document.querySelector('button');
+const terminal = document.querySelector('#terminal');
+const output = document.querySelector('#output');
 const logs = {boot: document.querySelector('#boot'), trace: document.querySelector('#trace')};
 
 function run() {
+    terminal.hidden = true;
+    output.textContent = '';
     const file = input.files[0];
     input.disabled = restart.disabled = true;
     logs.boot.textContent = 'Starting illumos…';
@@ -64,8 +72,12 @@ function run() {
         finish();
     }
     worker.onerror = event => fail(event.message || 'Could not load the startup worker.');
-    worker.onmessage = ({data: {target, text, done, failed}}) => {
+    worker.onmessage = ({data: {target, text, done, failed, output: consoleText}}) => {
         if (failed) return fail(text);
+        if (consoleText) {
+            terminal.hidden = false;
+            output.textContent = consoleText;
+        }
         logs[target].textContent = text;
         if (done) finish();
         else current = 'trace';
