@@ -1111,3 +1111,39 @@ test('root method context checks credentials and isolates fork group updates', p
         assert.deepEqual([...words.slice(8, 11)], [0, 12, 34]);
     }});
 });
+
+test('lofi exposes the inner UFS superblock and end of the indexed PI volume', pi, async () => {
+    const {vm} = guest(cpu);
+    const bytes = new Uint8Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
+    const data = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
+    const put = (off, text) => bytes.set(new TextEncoder().encode(text + '\0'), off);
+    put(0, '/dev/lofictl');
+    put(64, '/devices/pseudo/lofi@1:disk');
+    await run({vm, enter(sys) {
+        const file = sys.fileCall;
+        assert.equal(file(5, 4160, 0), -2);
+        const ctl = file(5, 4096, 0x402);
+        assert.equal(ctl, 3);
+        const map = ptr => file(54, ctl, 0x4c4601, ptr);
+        assert.equal(map(8192), -14);
+        assert.equal(map(4352), -48);
+        put(256 + 20, '/usr.lgz');
+        assert.equal(map(4352), 1);
+        assert.equal(data.getUint32(256, true), 1);
+        data.setUint32(256, 0, true);
+        assert.equal(map(4352), -16);
+        assert.equal(file(6, ctl), 0);
+        assert.equal(file(5, 4160, 2), -30);
+        const fd = file(5, 4160, 0);
+        assert.equal(fd, 3);
+        assert.equal(sys.seek(fd, 8192n, 0), 8192);
+        assert.equal(file(3, fd, 4352, 2048), 2048);
+        assert.equal(data.getUint32(256 + 1372, true), 0x11954);
+        assert.equal(sys.seek(fd, 131071n, 0), 131071);
+        assert.equal(file(3, fd, 4352, 2), 2);
+        assert.ok(sys.seek(fd, -64n, 2) > 500000000);
+        assert.equal(file(3, fd, 4352, 128), 64);
+        assert.equal(file(3, fd, 4352, 1), 0);
+        assert.equal(file(6, fd), 0);
+    }});
+});

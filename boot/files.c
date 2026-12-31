@@ -14,6 +14,7 @@
 #include <sys/vmem.h>
 #include <vm/seg_kmem.h>
 #include "ramfile.h"
+#include "lofi.h"
 #include "host.h"
 #include "contracts.h"
 #include "pipe.h"
@@ -309,7 +310,9 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c)
 		error = boot_ct_file(name, b, &f->st, &f->endpoint);
 		if (error < 0)
 			return error;
-		if (error || console_stat(name, &f->st)) {
+		if (error || console_stat(name, &f->st) || lofi_stat(name, &f->st)) {
+			if (S_ISBLK(f->st.st_mode) && (b & (O_ACCMODE | O_TRUNC)))
+				return -EROFS;
 			if ((b & O_ACCMODE) > O_RDWR)
 				return -EINVAL;
 		} else if (ram_path(name)) {
@@ -432,6 +435,8 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c)
 	case SYS_ioctl:
 		if (!valid(a))
 			return -EBADF;
+		if (S_ISCHR(files[a]->st.st_mode) && files[a]->st.st_rdev == LOFI_CONTROL)
+			return lofi_ioctl32(b, c);
 		if (files[a]->endpoint)
 			return boot_ct_ioctl(files[a]->endpoint, b, c);
 		return S_ISCHR(files[a]->st.st_mode) && files[a]->st.st_rdev == 1 ?
@@ -445,8 +450,10 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c)
 			return pipe_io(files[a]->pipe, call == SYS_write, b, c);
 		if (files[a]->endpoint || files[a]->door)
 			return -EINVAL;
-		if (S_ISCHR(files[a]->st.st_mode) && files[a]->st.st_rdev == 2)
-			return call == SYS_read ? 0 : (c > INT32_MAX ? -EINVAL : (int)c);
+		if (S_ISCHR(files[a]->st.st_mode) && files[a]->st.st_rdev == LOFI_CONTROL)
+			return -ENXIO;
+		if (S_ISBLK(files[a]->st.st_mode) && files[a]->st.st_rdev == LOFI_VOLUME)
+			return call == SYS_write ? -EROFS : lofi_copy(&files[a]->offset, b, c);
 		if (S_ISCHR(files[a]->st.st_mode))
 			return call == SYS_write ? console_output(b, c) : console_input(b, c);
 		if (S_ISDIR(files[a]->st.st_mode))
@@ -467,7 +474,7 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c)
 	case SYS_lstat64:
 	case SYS_stat:
 	case SYS_stat64:
-		if (console_stat(name, &st))
+		if (console_stat(name, &st) || lofi_stat(name, &st))
 			break;
 		if (named_door(name)) {
 			door_stat(named_door(name), &st);

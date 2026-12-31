@@ -474,6 +474,16 @@ The worker generates the privilege tables with illumos privs.awk and
 uses priv_fillset for the global zone privilege limit. These queries let
 libc size its user credential buffers. Privilege enforcement is incomplete.
 
+### Compressed userland volume
+
+The PI's lofiadm can map /usr.lgz via /dev/lofictl and LOFI_MAP_FILE.
+The worker exposes one read-only block device at /devices/pseudo/lofi@1:disk.
+It reads the big-endian lofi index and decompresses 128 KiB segments
+on demand with illumos zmod and its bundled zlib. The cache retains one
+segment. The block reader follows indirect blocks in the outer boot UFS.
+It accepts the gzip format in this PI, up to 8192 index entries. Alternate
+files, encryption, partition labels and unmapping are unsupported.
+
 ### Service method credentials
 
 On the reference PI, svc.startd forks the filesystem root method.
@@ -481,7 +491,7 @@ Its child executes /sbin/sh and reads /lib/svc/method/fs-root and the
 SMF include files. This verifies method entry. Mounting /usr from the
 compressed /usr.lgz volume and reaching online state are still pending.
 The stock script calls the UFS mount helper and lofiadm. The root
-remount and /dev/lofictl are unavailable. The script returns 95 and
+remount and nested UFS mount are unavailable. The script returns 95 and
 SMF requests maintenance mode. The boot trace stops at the console
 read in sulogin. No login is attempted. Start shell opens a fresh
 standalone session without SMF. Each child inherits

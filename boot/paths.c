@@ -6,6 +6,7 @@
 #include <sys/dirent.h>
 #include <sys/statvfs.h>
 #include <sys/systm.h>
+#include "lofi.h"
 
 __attribute__((import_module("user"), import_name("load8")))
 extern int load8(uint32_t);
@@ -192,4 +193,38 @@ boot_statfs(uint32_t buf)
 	st.f_flag = ST_RDONLY;
 	st.f_namemax = MAXNAMLEN;
 	return -copyout(&st, (void *)(uintptr_t)buf, sizeof (st));
+}
+
+/* Keep a private inode copy across boot_ufs cache evictions. Read
+ * through the outer UFS device even while serving a nested disk read. */
+int
+boot_backing(uint32_t off, void *dst, unsigned n)
+{
+	static struct inode backing;
+	static devid_t *outer;
+	if (!outer) {
+		fileid_t f = { .fi_devp = ufs_devp };
+		if (openi(&f, UFSROOTINO) || !f.fi_inode)
+			return EIO;
+		ino_t ino = dlook(&f, &USR_IMAGE[1]);
+		if (!ino || openi(&f, ino) || !f.fi_inode ||
+		    (f.fi_inode->i_smode & IFMT) != IFREG || f.fi_inode->i_size > INT32_MAX)
+			return EIO;
+		backing = *f.fi_inode;
+		outer = ufs_devp;
+	}
+	if ((uint64_t)off + n > backing.i_size)
+		return EIO;
+	fileid_t f = { .fi_devp = outer, .fi_inode = &backing, .fi_offset = off };
+	while (n) {
+		f.fi_count = 0;
+		if (getblock_noopt(&f) || !f.fi_count)
+			return EIO;
+		unsigned part = n < f.fi_count ? n : f.fi_count;
+		bcopy(f.fi_memp, dst, part);
+		n -= part;
+		f.fi_offset += part;
+		dst = (char *)dst + part;
+	}
+	return 0;
 }

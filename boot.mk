@@ -1,8 +1,9 @@
 # Link only services reachable from the early boot entry. Missing services
 # referenced before our explicit halt are fatal link errors.
-BOOT_FLAGS = $(CORE_FLAGS) -DSMARTOS_BOOT -I$(UTS)/../common
+ZLIB = $(UTS)/../contrib/zlib
+BOOT_FLAGS = $(CORE_FLAGS) -I$(ZLIB) -DSMARTOS_BOOT -I$(UTS)/../common
 BOOT_LOCAL = boot/entry.c boot/platform.c boot/heap.c boot/cache.c \
-    boot/threads.c boot/switch.c boot/sched_support.c boot/clock.c boot/ufs.c \
+    boot/threads.c boot/switch.c boot/sched_support.c boot/clock.c boot/ufs.c boot/lofi.c \
     boot/support.c boot/signals.c boot/fork.c boot/lwp.c boot/credentials.c boot/process.c boot/config.c boot/context32.c boot/console.c boot/contracts.c boot/events.c boot/ports.c boot/doors.c boot/rpc.c boot/pipe.c boot/locks.c boot/files.c boot/ramfile.c boot/object.c boot/paths.c kernel.c arena.c early.c
 build/priv_impl_info.c: $(PRIV)/privs.awk $(PRIV)/priv_defs
 	mkdir -p $(@D)
@@ -15,6 +16,8 @@ BOOT_SRC = $(BOOT_LOCAL) build/priv_impl_info.c \
     $(addprefix $(UTS)/common/syscall/,getpid.c uid.c gid.c sigpending.c sigprocmask.c umask.c time.c) \
     $(UTS)/common/fs/pathname.c \
     $(UTS)/common/disp/disp.c $(UTS)/common/disp/disp_lock.c $(UTS)/common/disp/sysclass.c \
+    $(addprefix $(ZLIB)/,adler32.c crc32.c inffast.c inflate.c inftrees.c zutil.c) \
+    $(UTS)/common/zmod/zmod.c $(UTS)/common/zmod/zmod_subr.c \
     $(UTS)/../common/secflags/secflags.c \
     $(UTS)/../common/avl/avl.c \
     $(UTS)/../common/list/list.c $(UTS)/../common/util/string.c
