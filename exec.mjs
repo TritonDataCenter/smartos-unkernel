@@ -1,101 +1,8 @@
 import {processCall} from './process.mjs';
 import {openArchive} from './archive.mjs';
 
-const PAGE = 4096;
-const BASE = 0xd0000000;
-const TOP = 0xe0000000;
-const STACK = 16 * PAGE;
-
-function page(vm, va, flags) {
-    const ptr = vm.map(BigInt(va), flags);
-    if (!ptr) throw Error('Cannot map page at 0x' + va.toString(16));
-    return new Uint8Array(vm.memory.buffer, Number(ptr), PAGE);
-}
-
-// Load the two ELF32 objects the kernel maps for a dynamic exec.
-export function load(vm, bytes, base) {
-    const elf = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
-    const u16 = i => elf.getUint16(i, true);
-    const u32 = i => elf.getUint32(i, true);
-    if (u32(0) !== 0x464c457f || u16(4) !== 0x0101 ||
-        u16(16) !== (base ? 3 : 2) || u16(18) !== 3 || u16(42) !== 32)
-        throw Error('Expected an i386 ELF executable and interpreter');
-    const image = {entry: base + u32(24), count: u16(44)};
-    let executable = false;
-    for (let i = 0; i < image.count; i++) {
-        const p = u32(28) + 32 * i;
-        const type = u32(p), offset = u32(p + 4), va = base + u32(p + 8);
-        const size = u32(p + 16), length = u32(p + 20), flags = u32(p + 24) & 7;
-        if (type === 0x6ffffffc) { // PT_SUNWDTRACE, see illumos dtrace_safe_phdr
-            if (length < 64 || flags !== 7 || va + length > TOP)
-                throw Error('Invalid PT_SUNWDTRACE');
-            image.thread = va;
-        }
-        if (type === 6) image.phdr = va;
-        if (type === 3) {
-            if (!size || bytes[offset + size - 1] !== 0) throw Error('Invalid PT_INTERP');
-            image.interp = new TextDecoder().decode(bytes.subarray(offset, offset + size - 1));
-        }
-        if (type !== 1) continue;
-        if (size > length || size + offset > bytes.length || va + length > TOP ||
-            va % PAGE !== offset % PAGE)
-            throw Error('Invalid PT_LOAD');
-        image.end = Math.max(image.end ?? 0, va + length);
-        if (flags & 2) image.data ??= va;
-        if ((flags & 1) && image.entry >= va && image.entry < va + size)
-            executable = true;
-        for (let pos = -(va % PAGE); pos < length; pos += PAGE) {
-            const dest = page(vm, va + pos, flags);
-            if (pos < size)
-                dest.set(bytes.subarray(offset + pos, offset + Math.min(size, pos + PAGE)));
-        }
-    }
-    if (!executable) throw Error('Invalid entry point');
-    return image;
-}
-
-// Initial stack consumed by usr/src/cmd/sgs/rtld/i386/boot.S.
-function stack(vm, app, linker, argv) {
-    for (let i = STACK / PAGE; i > 1; i--) page(vm, TOP - i * PAGE, 6);
-    const last = page(vm, TOP - PAGE, 6);
-    const platform = TOP - 32, random = TOP - 16;
-    let cursor = platform;
-    const strings = array => array.map(arg => {
-        if (typeof arg !== 'string' || arg.includes('\0')) throw Error('Invalid guest argument');
-        const bytes = new TextEncoder().encode(arg + '\0');
-        cursor -= bytes.length;
-        if (cursor < TOP - PAGE) throw Error('Guest arguments too long');
-        last.set(bytes, cursor % PAGE);
-        return cursor;
-    });
-    const args = strings(argv);
-    const env = argv[0] === '/sbin/init' ? [] :
-        strings(['PATH=/sbin:/usr/bin', 'HOME=/', 'LOGNAME=root', 'TERM=dumb', 'PS1=smartos# ']);
-    const path = args[0];
-    last.set(new TextEncoder().encode('i86pc\0'), platform % PAGE);
-    crypto.getRandomValues(last.subarray(PAGE - 16));
-    const words = [
-        args.length, ...args, 0, ...env, 0, // argc, argv, environment
-        3, app.phdr, 4, 32, 5, app.count, 6, PAGE, 7, BASE, 8, 0, 9, app.entry,
-        25, random, 2000, 0, 2001, 0, 2002, 0, 2003, 0, 2008, platform,
-        2009, 0, 2014, path, 2016, linker.data, 2017, 0, 0, 0
-    ];
-    const sp = Math.floor((cursor - words.length * 4) / 16) * 16;
-    if (sp < TOP - PAGE) throw Error('Guest arguments too long');
-    const data = new DataView(last.buffer, last.byteOffset + sp % PAGE);
-    words.forEach((word, i) => data.setUint32(i * 4, word, true));
-    return sp;
-}
-
-function readPath(vm, ptr) {
-    const bytes = [];
-    for (let i = 0; i < 1024 && ptr + i < 2 ** 32; i++) {
-        const byte = vm.load8(ptr + i);
-        if (byte < 0) return;
-        if (byte === 0) return new TextDecoder().decode(new Uint8Array(bytes));
-        bytes.push(byte);
-    }
-}
+import {PAGE, TOP, STACK, page, initialize, readPath, readVector} from './image.mjs';
+export {load} from './image.mjs';
 
 export async function probe(module, archive, kernel) {
     return probeFiles(module, await openArchive(archive), kernel);
@@ -116,10 +23,15 @@ function segment(vm, addr, length, bytes, prot) {
 export function guest(cpu, trace, argv = ['/sbin/init'], readLine) {
     if (!argv.length) throw Error('Missing guest executable');
     const program = argv[0];
-    const vm = new WebAssembly.Instance(cpu).exports;
-    return {vm, program, segment: segment.bind(null, vm), enter: (sys, files, events) =>
-        execute(vm, sys, files.get(program), files.get('/lib/ld.so.1'), trace, argv,
-            readLine && (output => readLine(output, events)))};
+    const create = () => new WebAssembly.Instance(cpu).exports;
+    const runtime = {
+        vm: create(), program, create,
+        segment: (...args) => segment(runtime.vm, ...args),
+        enter: (sys, files, events) => execute(runtime.vm, sys, files.get(program),
+            files.get('/lib/ld.so.1'), trace, argv,
+            readLine && (output => readLine(output, events)), runtime)
+    };
+    return runtime;
 }
 
 function consoleText(sys) {
@@ -127,26 +39,75 @@ function consoleText(sys) {
         sys.memory.buffer, Number(sys.consoleBytes()), sys.consoleSize())) : '';
 }
 
-async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/init'], readLine) {
-    const app = load(vm, executable, 0);
-    if (!app.phdr || !['/lib/ld.so.1', '/usr/lib/ld.so.1'].includes(app.interp))
-        throw Error('Unsupported i386 interpreter or missing PT_PHDR');
-    const linker = load(vm, interpreter, BASE);
-    if (!linker.data || !vm.start(BigInt(linker.entry), BigInt(stack(vm, app, linker, argv)), 32))
-        throw Error('Cannot initialize i386');
-    if (linker.thread && vm.private32(1, linker.thread) < 0)
-        throw Error('Cannot initialize i386 thread pointer');
+async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/init'], readLine, runtime) {
+    let {app, linker} = initialize(vm, executable, interpreter, argv[0], argv);
     if (sys && !sys.initArenas()) throw Error('vmem_init failed');
     const queries = [], mappings = [], paths = [], objects = [];
-    const fds = new Map(), opens = [];
-    let event, args, exitCode, clocks = 0, origin = 0n;
+    let fds = new Map(), parent;
+    const opens = [], children = [], execs = [];
+    let event, args, exitCode, clocks = 0, origin = 0n, instructions = 0n;
     for (let step = 0; step <= 4096; step++) {
+        const before = vm.count();
         event = vm.run(1_000_000);
+        instructions += vm.count() - before;
         args = event === 256 ? Array.from({length: 6}, (_, i) => Number(vm.arg32(i))) : [];
-        if (step === 4096 || vm.count() - origin >= 20_000_000n) break;
+        if (step === 4096 || instructions - origin >= 20_000_000n) break;
         if (event === 0) continue;
         trace?.(event, Number(vm.ax()), args, vm);
+        if (runtime && event === 256 && vm.ax() === 142n && args[0] < 2) {
+            const parentId = Number(sys.identity(20) & 0xffffffffn);
+            const pid = sys.fork32(args[0], args[1]);
+            if (pid < 0) {
+                vm.result32(pid);
+                continue;
+            }
+            // All kwemu pointers are offsets in the same wasm module layout.
+            // Copy while stopped at the syscall, before writing either return pair.
+            parent = {vm, app, linker, fds, pid, firstMap: mappings.length};
+            const clone = runtime.create();
+            new Uint8Array(clone.memory.buffer).set(new Uint8Array(vm.memory.buffer));
+            runtime.vm = vm = clone;
+            fds = new Map(fds);
+            vm.pair32(1n << 32n | BigInt(parentId));
+            continue;
+        }
+        if (runtime && event === 256 && vm.ax() === 59n) {
+            const name = readPath(vm, args[0]);
+            const vector = readVector(vm, args[1]), env = readVector(vm, args[2]);
+            if (name == null || !vector || !env) {
+                vm.result32(-14);
+                continue;
+            }
+            const error = sys.prepareImage(args[0]);
+            if (error) {
+                vm.result32(error);
+                continue;
+            }
+            const next = runtime.create();
+            try {
+                ({app, linker} = initialize(next, runtime.image, interpreter, name, vector, env));
+            } catch (e) {
+                vm.result32(e.message === 'Guest arguments too long' ? -7 : -8);
+                continue;
+            }
+            for (const m of mappings.splice(parent?.firstMap ?? 0)) sys.release(m.base, m.length);
+            sys.commitExec();
+            runtime.vm = vm = next;
+            execs.push({pid: parent?.pid ?? 1, name, argv: vector});
+            continue;
+        }
         if (event === 256 && vm.ax() === 1n) {
+            if (parent) {
+                const code = args[0] & 255;
+                children.push({pid: parent.pid, code});
+                for (const m of mappings.splice(parent.firstMap)) sys.release(m.base, m.length);
+                sys.finishChild(code);
+                runtime.vm = vm = parent.vm;
+                ({app, linker, fds} = parent);
+                vm.pair32(BigInt(parent.pid));
+                parent = undefined;
+                continue;
+            }
             exitCode = args[0] & 255;
             break;
         }
@@ -200,7 +161,7 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
                 new Uint8Array(sys.memory.buffer, Number(sys.lineBuffer()), bytes.length).set(bytes);
                 if (sys.feed(bytes.length)) throw Error('Console buffer full');
                 step = 0;
-                origin = vm.count();
+                origin = instructions;
                 result = invoke();
             }
             if (vm.ax() === 5n || vm.ax() === 225n) {
@@ -231,10 +192,14 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
         }
     }
     const path = event === 256 && vm.ax() === 209n ? readPath(vm, args[0]) : undefined;
+    if (parent) {
+        sys.finishChild(-1);
+        runtime.vm = parent.vm;
+    }
     const output = consoleText(sys);
-    return {program: argv[0], exitCode, output, path, paths, opens, objects, args, queries, mappings, interpreter: app.interp, entry: linker.entry, clocks, event,
+    return {program: argv[0], pid: parent?.pid ?? 1, children, execs, exitCode, output, path, paths, opens, objects, args, queries, mappings, interpreter: app.interp, entry: linker.entry, clocks, event,
         pc: Number(vm.pc()), eax: Number(vm.ax()), fault: event === 2 ? Number(vm.fault()) : undefined,
-        instructions: Number(vm.count())};
+        instructions: Number(instructions)};
 }
 
 export function describe(result) {
@@ -252,9 +217,11 @@ export function describe(result) {
         ...result.paths.map(p => 'resolvepath(' + p.path + ') returned ' + p.result),
         ...result.objects.map(path => 'mmapobj · ' + path),
         ...result.opens.map(o => 'open(' + o.path + ') returned ' + o.result),
+        ...result.execs.map(e => 'PID ' + e.pid + ' exec ' + e.name + ' · ' + e.argv.join(' ')),
+        ...result.children.map(child => 'PID ' + child.pid + ' exited with status ' + child.code),
         ...(result.output ? ['Console', result.output] : []),
         'Instructions retired by kwemu · ' + result.instructions,
-        result.exitCode == null ? stop + ' · stopped at PC ' + hex(result.pc) : 'Exited with status ' + result.exitCode,
+        result.exitCode == null ? 'PID ' + result.pid + ' · ' + stop + ' · stopped at PC ' + hex(result.pc) : 'Exited with status ' + result.exitCode,
         ...(result.path ? ['Requested path · ' + result.path] : [])
     ].join('\n');
 }

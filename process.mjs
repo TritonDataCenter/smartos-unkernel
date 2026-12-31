@@ -4,7 +4,7 @@ export function processCall(vm, sys, args, top, size) {
     const [a, b, c] = args;
     const call = Number(vm.ax());
     switch (call) {
-        case 13: case 39: case 60: case 82: case 227: case 229:
+        case 13: case 39: case 60: case 63: case 82: case 227: case 229:
             vm.result32(sys.processInfo(call, ...args));
             break;
         case 20: case 24: case 47: case 164:
@@ -26,6 +26,9 @@ export function processCall(vm, sys, args, top, size) {
         case 100:
             if (![0, 2, 3].includes(a)) return false;
             vm.result32(sys.context32(a, b, top - size, top));
+            break;
+        case 107:
+            vm.result32(sys.wait32(...args));
             break;
         case 116:
             vm.result32(vm.protect32(a, b, c));

@@ -1,9 +1,11 @@
 /* One resident i386 process during the boot worker's user entry. The worker
- * owns its LWP until the host returns. No fork, pid hash or reaper yet. */
+ * owns the active LWP until the host returns. No PID hash or reaper yet. */
 #include <sys/param.h>
 #include <sys/systm.h>
 #include <sys/proc.h>
 #include <sys/pgrpsys.h>
+#include <sys/ulimit.h>
+#include "host.h"
 #include <sys/cred_impl.h>
 #include <sys/syscall.h>
 #include <sys/cpuvar.h>
@@ -80,7 +82,7 @@ __attribute__((export_name("identity")))
 int64_t
 identity(int call)
 {
-	if (curproc != &child)
+	if (curproc != &child && curproc->p_parent != &child)
 		__builtin_trap();
 	switch (call) {
 	case SYS_getpid: return getpid();
@@ -98,10 +100,16 @@ __attribute__((export_name("processInfo")))
 int
 process_info(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t e)
 {
-	if (curproc != &child)
+	if (curproc != &child && curproc->p_parent != &child)
 		__builtin_trap();
 	switch (call) {
+	case SYS_ulimit:
+		return a == UL_GDESLIM ? BOOT_NFDS : -ENOTSUP;
 	case SYS_pgrpsys:
+		if (a == PGRPSYS_SETPGRP) {
+			curproc->p_pgidp = curproc->p_pidp;
+			return curproc->p_pgrp;
+		}
 		if (a == PGRPSYS_GETPGRP)
 			return curproc->p_pgrp;
 		if (a == PGRPSYS_GETSID || a == PGRPSYS_GETPGID)
@@ -140,7 +148,7 @@ int
 brk32(uint32_t base, uint32_t requested)
 {
 	proc_t *p = curproc;
-	if (p != &child || !base || base >= 0x40000000)
+	if ((p != &child && p->p_parent != &child) || !base || base >= 0x40000000)
 		return -EINVAL;
 	if (!p->p_brkbase)
 		p->p_brkbase = (caddr_t)(uintptr_t)base;

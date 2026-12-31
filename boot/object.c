@@ -14,7 +14,7 @@ __attribute__((import_module("user"), import_name("segment")))
 extern void segment(uint32_t, uint32_t, const void *, uint32_t, uint32_t);
 
 #define MAX_LOAD 16
-static uint32_t base = 0x60000000;
+uint32_t object_base = 0x60000000;
 
 static int
 map_elf(void *data, size_t size, uint32_t dest, uint32_t count)
@@ -30,12 +30,12 @@ map_elf(void *data, size_t size, uint32_t dest, uint32_t count)
 	Elf32_Phdr *ph = (Elf32_Phdr *)((char *)data + eh->e_phoff);
 	mmapobj_result32_t maps[MAX_LOAD];
 	uint32_t offsets[MAX_LOAD];
-	uint32_t n = 0, end = base;
+	uint32_t n = 0, end = object_base;
 	for (int i = 0; i < eh->e_phnum; i++) {
 		Elf32_Phdr *p = &ph[i];
 		if (p->p_type != PT_LOAD || !p->p_memsz)
 			continue;
-		uint64_t addr = (uint64_t)base + p->p_vaddr;
+		uint64_t addr = (uint64_t)object_base + p->p_vaddr;
 		uint32_t delta = addr & PAGEOFFSET;
 		if (n == MAX_LOAD || (n == 0 && (p->p_offset || p->p_vaddr)) ||
 		    !(p->p_flags & PF_R) || p->p_filesz > p->p_memsz ||
@@ -72,7 +72,7 @@ map_elf(void *data, size_t size, uint32_t dest, uint32_t count)
 		segment(m->mr_addr, m->mr_msize, (char *)data + offsets[i],
 		    m->mr_fsize + m->mr_offset, m->mr_prot);
 	}
-	base = (end + 65535) & ~65535U;
+	object_base = (end + 65535) & ~65535U;
 	return 0;
 }
 

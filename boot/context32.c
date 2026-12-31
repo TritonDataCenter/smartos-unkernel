@@ -12,7 +12,7 @@ extern uint32_t reg32(unsigned);
 __attribute__((import_module("user"), import_name("load8")))
 extern int load8(uint32_t);
 
-static caddr32_t ustack;
+caddr32_t user_stack;
 
 __attribute__((export_name("stackLimit")))
 int
@@ -42,14 +42,14 @@ context32(int cmd, uint32_t addr, uint32_t bottom, uint32_t top)
 		return -copyout(&uc, dst, sizeof (uc));
 	}
 	case GETUSTACK:
-		return -copyout(&ustack, dst, sizeof (ustack));
+		return -copyout(&user_stack, dst, sizeof (user_stack));
 	case SETUSTACK:
 		if (addr > UINT32_MAX - sizeof (stack32_t) + 1)
 			return -EFAULT;
 		for (int i = 0; i < sizeof (stack32_t); ++i)
 			if (load8(addr + i) < 0)
 				return -EFAULT;
-		ustack = addr;
+		user_stack = addr;
 		return 0;
 	default:
 		return -ENOTSUP;

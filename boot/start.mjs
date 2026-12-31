@@ -18,11 +18,10 @@ export async function start(module, mib = 16, read, {clock = realtime, guest} = 
     let result;
     const program = guest?.program ?? '/sbin/init';
     const paths = {6: program, 7: '/lib/ld.so.1'};
-    const vm = guest?.vm;
     const user = {
-        load8: vm?.load8 ?? (() => -1),
-        reg32: vm?.reg32 ?? (() => 0),
-        store: vm?.store ?? (() => -1),
+        load8: addr => guest?.vm?.load8(addr) ?? -1,
+        reg32: i => guest?.vm?.reg32(i) ?? 0,
+        store: (addr, b) => guest?.vm?.store(addr, b) ?? -1,
         segment(addr, length, ptr, size, prot) {
             guest.segment(addr >>> 0, length,
                 new Uint8Array(kernel.memory.buffer, Number(ptr), size), prot);
@@ -41,6 +40,10 @@ export async function start(module, mib = 16, read, {clock = realtime, guest} = 
         },
         report(stage, a, b) {
             // Copy before boot_ufs releases the resident buffer.
+            if (stage === 12) {
+                guest.image = new Uint8Array(kernel.memory.buffer, a, b).slice();
+                return;
+            }
             if (paths[stage])
                 files.set(paths[stage], new Uint8Array(kernel.memory.buffer, a, b).slice());
             events.push([stage, a, b]);

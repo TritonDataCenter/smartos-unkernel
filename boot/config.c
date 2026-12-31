@@ -17,7 +17,7 @@ config(int which)
 	case _CONFIG_XOPEN_VER:
 		return sysconfig(_CONFIG_XOPEN_VER);
 	case _CONFIG_CHILD_MAX:
-		return 1;
+		return 2;
 	case _CONFIG_OPEN_FILES:
 		return BOOT_NFDS;
 	case _CONFIG_NPROC_CONF:

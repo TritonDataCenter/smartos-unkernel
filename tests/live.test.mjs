@@ -108,6 +108,11 @@ test('stock init enters main, queries its zone and opens the state file', pi, as
         if (call === 227) calls.push(args.slice(0, 3));
     }));
     assert.ok(result.opens.some(o => o.path === '/system/contract/process/template'));
+    assert.deepEqual(result.execs.slice(0, 2), [
+        {pid: 2, name: '/sbin/sh', argv: ['INITSH', '-c', 'exec /sbin/autopush -f /etc/iu.ap']},
+        {pid: 2, name: '/sbin/autopush', argv: ['/sbin/autopush', '-f', '/etc/iu.ap']}
+    ]);
+    assert.ok(result.opens.some(o => o.path === '/etc/svc/volatile/init-next.state' && o.result >= 0));
     assert.ok(result.opens.some(o => o.path === '/etc/inittab' && o.result >= 0));
     assert.match(result.output, /INIT: Couldn't create process template/);
     assert.equal(times[0], 0x80596ff); // main after time@plt
@@ -294,4 +299,32 @@ test('F_DUPFD shares the file offset but keeps independent descriptor flags', pi
         assert.equal(file(3, 10, 4353, 3), 3);
         assert.deepEqual([...bytes.slice(256, 260)], [127, 69, 76, 70]);
     }});
+});
+
+test('fork isolates descriptor flags, shares offsets and exposes one wait record', pi, async () => {
+    const runtime = guest(cpu);
+    const {vm} = runtime;
+    const bytes = new Uint8Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
+    bytes.set(new TextEncoder().encode('/sbin/init\0'));
+    runtime.enter = sys => {
+        const fd = sys.fileCall(5, 4096, 0);
+        assert.equal(sys.fork32(0, 0), 2);
+        assert.equal(sys.identity(20), (1n << 32n) | 2n);
+        assert.equal(sys.fileCall(3, fd, 5120, 1), 1);
+        assert.equal(sys.fileCall(62, fd, 2, 1), 0);
+        assert.equal(sys.fork32(0, 0), -11);
+        sys.finishChild(23);
+        assert.equal(sys.identity(20), 1n);
+        assert.equal(sys.fileCall(62, fd, 1), 0);
+        assert.equal(sys.fileCall(3, fd, 5121, 3), 3);
+        assert.deepEqual([...bytes.slice(1024, 1028)], [127, 69, 76, 70]);
+        assert.equal(sys.wait32(0, 2, 8192, 1), -14);
+        assert.equal(sys.wait32(0, 2, 4352, 129), 0);
+        assert.equal(view.getUint32(268, true), 2);
+        assert.equal(view.getUint32(276, true), 23);
+        assert.equal(sys.wait32(7, 0, 4352, 1), 0);
+        assert.equal(sys.wait32(7, 0, 4352, 1), -10);
+    };
+    await run(runtime);
 });

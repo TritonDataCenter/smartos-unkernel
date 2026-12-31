@@ -1,6 +1,8 @@
 /* Read ordinary, uncompressed files with illumos boot_ufs. There is
  * one active read per descriptor, including uncached indirect blocks. */
 #include <sys/param.h>
+#include <sys/errno.h>
+#include <sys/systm.h>
 #include <sys/vnode.h>
 #include <sys/filep.h>
 #include <sys/bootvfs.h>
@@ -40,32 +42,42 @@ void cf_close(fileid_t *fp) {}
 void cf_seek(fileid_t *fp, off_t off, int whence) { __builtin_trap(); }
 int cf_read(fileid_t *fp, caddr_t buf, size_t n) { __builtin_trap(); }
 
-static void
+static int
 read_elf(char *path, unsigned stage)
 {
 	int fd = bufs_ops.fsw_open(path, 0);
 	struct bootstat st;
-	if (fd < 0 || bufs_ops.fsw_fstat(fd, &st) || st.st_mode != S_IFREG ||
-	    st.st_size < sizeof (Elf32_Ehdr) || st.st_size > 1024 * 1024)
-		__builtin_trap();
+	if (fd < 0)
+		return ENOENT;
+	if (bufs_ops.fsw_fstat(fd, &st) || st.st_mode != S_IFREG ||
+	    st.st_size < sizeof (Elf32_Ehdr) || st.st_size > 4 * 1024 * 1024) {
+		bufs_ops.fsw_close(fd);
+		return ENOEXEC;
+	}
 
 	/* File buffers use resident pages directly. Oversized slab requests
 	 * can enter the firmware redzone allocator during early boot. */
 	Elf32_Ehdr *elf = vmem_alloc(heap_arena, st.st_size, VM_NOSLEEP);
-	if (!elf || bufs_ops.fsw_read(fd, (char *)elf, st.st_size) != st.st_size ||
-	    bufs_ops.fsw_close(fd))
-		__builtin_trap();
+	if (!elf) {
+		bufs_ops.fsw_close(fd);
+		return ENOMEM;
+	}
+	ssize_t n = bufs_ops.fsw_read(fd, (char *)elf, st.st_size);
+	int error = bufs_ops.fsw_close(fd) || n != st.st_size ? EIO : 0;
 	unsigned char *id = elf->e_ident;
-	if (id[EI_MAG0] != ELFMAG0 || id[EI_MAG1] != ELFMAG1 ||
+	if (!error && (id[EI_MAG0] != ELFMAG0 || id[EI_MAG1] != ELFMAG1 ||
 	    id[EI_MAG2] != ELFMAG2 || id[EI_MAG3] != ELFMAG3 ||
 	    id[EI_CLASS] != ELFCLASS32 || id[EI_DATA] != ELFDATA2LSB ||
-	    elf->e_machine != EM_386)
-		__builtin_trap();
-	report(stage, (uintptr_t)elf, st.st_size);
+	    elf->e_machine != EM_386))
+		error = ENOEXEC;
+	if (!error)
+		report(stage, (uintptr_t)elf, st.st_size);
 	vmem_free(heap_arena, elf, st.st_size);
+	return error;
 }
 
-static char canonical[MAXPATHLEN];
+char canonical[MAXPATHLEN];
+static char candidate[MAXPATHLEN];
 static char executable[MAXPATHLEN] = "/sbin/init";
 extern int boot_lookup(pathname_t *, pathname_t *, struct inode **);
 
@@ -73,6 +85,29 @@ __attribute__((export_name("programName")))
 uintptr_t program_name(void) { return (uintptr_t)executable; }
 
 const char *boot_executable(void) { return canonical; }
+
+__attribute__((export_name("prepareImage")))
+int
+prepare_image(uint32_t path)
+{
+	pathname_t in;
+	int error = pn_get((void *)(uintptr_t)path, UIO_USERSPACE, &in);
+	if (error)
+		return -error;
+	pathname_t out = { .pn_buf = candidate, .pn_bufsize = sizeof (candidate) };
+	struct inode *ip;
+	error = boot_lookup(&in, &out, &ip);
+	if (!error && ((ip->i_mode & S_IFMT) != S_IFREG || !(ip->i_mode & 0111)))
+		error = EACCES;
+	pn_free(&in);
+	return -(error ? error : read_elf(candidate, 12));
+}
+
+void
+commit_image(void)
+{
+	bcopy(candidate, canonical, sizeof (canonical));
+}
 
 void
 read_archive(void)
@@ -85,8 +120,8 @@ read_archive(void)
 	pathname_t out = { .pn_buf = canonical, .pn_bufsize = sizeof (canonical) };
 	if (boot_lookup(&in, &out, NULL))
 		__builtin_trap();
-	read_elf(canonical, 6);
-	read_elf("/lib/ld.so.1", 7);
+	if (read_elf(canonical, 6) || read_elf("/lib/ld.so.1", 7))
+		__builtin_trap();
 	run_process();
 	if (bufs_ops.fsw_unmountroot())
 		__builtin_trap();

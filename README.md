@@ -97,7 +97,7 @@ vmem buffers for the files. It checks two uncompressed i386 ELFs, copies
 them to the host and unmounts boot_ufs after the linker run. Use a trusted local PI only.
 The boot reader assumes valid filesystem metadata. It is a standalone
 reader, separate from the kernel VFS and its pathname lookup. The two
-files are limited to 1 MiB each. No process has been started by main.
+files are limited to 4 MiB each. No process has been started by main.
 The PI test compares every byte to the independent JS archive reader.
 
 ## Independent user-mode test
@@ -146,11 +146,11 @@ boot.wasm instance. The illumos syscall and pathname routines use a small
 read-only lookuppn adapter in boot/paths.c. It walks paths from the root with
 the boot reader, including dot components and short UFS symlinks. It
 does not implement vnode operations or credential checks. The guest has
-its own page tables. The worker attaches a single ILP32 proc_t and klwp_t
+its own page tables. The worker attaches an initial ILP32 proc_t and klwp_t
 for the duration of user execution. The child has PID 1, parent 0, a
 bootstrap root credential and a global zone record. The common illumos
 getpid, getuid, getgid, gtime and umask use that state. It has no PID
-hash registration, fork, exit processing or working service manager.
+hash registration or working service manager.
 On PI 20260831T080059Z, init enters main, checks its zone's init PID,
 creates /etc/svc/volatile/init.state and reads /etc/ioctl.syscon. These calls can be
 traced with the guest callback in exec.mjs.
@@ -251,7 +251,7 @@ lgrp_init before startup. Compiling i86pc/os/startup.c directly fails at
 intel/asm/mmu.h because it emits privileged x86 CR4 operations. The wasm
 platform needs to describe its linear memory and page tables directly.
 The x86 ABI definitions used in this cross-compile are provisional.
-The early startup target has no VFS root mount or user processes yet.
+The early startup target has no VFS root mount. It uses boot_ufs for process images.
 
 ### Initial i386 thread
 
@@ -268,7 +268,7 @@ outside this early worker.
 The startup process uses illumos sigaction32, setsigact, sigpending,
 sigprocmask and lwp_sigmask. Masks are reflected in GETCONTEXT. libc
 uses its syscall fallback because the shared schedctl page is unavailable.
-There are no children of PID 1 to reap or repost SIGCLD for at this stage.
+A single zombie can be collected with waitid. SIGCLD delivery is pending.
 Installing dispositions does not deliver asynchronous signals.
 The reference init reads /etc/default/init and requests the process
 contract template. Process contracts and starting SMF are still pending.
@@ -302,7 +302,23 @@ and /dev/msglog refer to an output console with a 64 KiB buffer and
 shared terminal settings. Input is line-oriented. The adapter
 implements selected termios ioctls and reports an 80 by 24 window.
 On the reference PI, init prints errors for the unavailable process
-contract templates, opens /etc/inittab and reaches forksys (142).
+contract templates and opens /etc/inittab.
+
+### First child
+
+The bootstrap fork adapter supports one child at a time. At forksys, the
+worker copies the stopped kwemu instance into a second instance. It runs
+the child first with its own proc_t, LWP, memory and descriptor table.
+Open file descriptions, including offsets, are shared. A successful exec
+replaces the guest CPU and image, resets caught signals and closes marked
+descriptors. The parent resumes on child exit. waitid can inspect or reap
+the exit record. This is a serialized implementation without concurrent
+LWP scheduling, vfork, or full process accounting.
+
+In the reference PI, init launches /sbin/sh as PID 2. It runs the actual
+inittab command /sbin/autopush -f /etc/iu.ap. That command exits 1 because
+the STREAMS administrative device is missing. PID 1 resumes and updates
+its state file before waiting for child notification.
 
 ### Run a PI program directly
 

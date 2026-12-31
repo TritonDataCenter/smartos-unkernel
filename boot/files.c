@@ -334,3 +334,36 @@ seek(unsigned fd, int64_t delta, int whence)
 	files[fd]->offset = base + delta;
 	return files[fd]->offset;
 }
+
+static struct description *parent_files[BOOT_NFDS];
+static int parent_flags[BOOT_NFDS];
+
+void
+fork_files(void)
+{
+	for (int i = 0; i < BOOT_NFDS; i++) {
+		parent_files[i] = files[i];
+		parent_flags[i] = fdflags[i];
+		if (valid(i))
+			files[i]->refs++;
+	}
+}
+
+void
+restore_files(void)
+{
+	for (int i = 0; i < BOOT_NFDS; i++) {
+		if (valid(i))
+			close_file(i);
+		files[i] = parent_files[i];
+		fdflags[i] = parent_flags[i];
+	}
+}
+
+void
+exec_files(void)
+{
+	for (int i = 0; i < BOOT_NFDS; i++)
+		if (valid(i) && (fdflags[i] & FD_CLOEXEC))
+			close_file(i);
+}
