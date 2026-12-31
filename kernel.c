@@ -44,6 +44,9 @@ int
 query(int cmd, uint32_t dest, int32_t count)
 {
 	error_code = 0;
+	/* This port runs only i386 userland. No 64-bit exec ABI yet. */
+	if (cmd == SI_ARCHITECTURE_32 || cmd == SI_ARCHITECTURE_NATIVE)
+		cmd = SI_ARCHITECTURE;
 	if (cmd != SI_MACHINE && cmd != SI_PLATFORM && cmd != SI_ARCHITECTURE)
 		return -EINVAL;
 	char *buf = (char *)(uintptr_t)dest;

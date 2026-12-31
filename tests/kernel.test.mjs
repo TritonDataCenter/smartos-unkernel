@@ -23,6 +23,11 @@ test('illumos platform queries respect count, errno and page permissions', () =>
     assert.equal(query(5, 8190, 10), -14);
     assert.equal(query(5, 0, 1), -14);
     assert.equal(query(258, 4096, 5), -22);
+    for (const cmd of [516, 519]) {
+        assert.equal(query(cmd, 4096, 5), 5);
+        assert.equal(Buffer.from(buf.subarray(0, 5)).toString(), 'i386\0');
+    }
+    assert.equal(query(517, 4096, 5), -22);
 });
 
 test('PI executes through SI_MACHINE and three maps to resolvepath', {skip: !process.env.PI}, async () => {

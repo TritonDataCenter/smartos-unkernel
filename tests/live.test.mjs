@@ -1184,3 +1184,36 @@ test('read-only /usr mount switches UFS devices and preserves root descriptors',
         assert.ok(file(213, dir, 4352, 2048) > 0);
     }});
 });
+
+test('waitid can collect completed siblings by PID out of order', pi, async () => {
+    const {vm} = guest(cpu);
+    const view = new DataView(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
+    await run({vm, enter(sys) {
+        for (const id of [2, 3, 4]) {
+            assert.equal(sys.fork32(0, 0), id);
+            sys.finishChild(id + 10);
+        }
+        assert.equal(sys.processInfo(37, 2, 0), 0);
+        for (const id of [3, 2, 4]) {
+            assert.equal(sys.wait32(0, id, 4096, 129), 0);
+            assert.equal(view.getUint32(12, true), id);
+            assert.equal(sys.wait32(0, id, 4096, 1), 0);
+            assert.equal(sys.wait32(0, id, 4096, 1), -10);
+        }
+        assert.equal(sys.wait32(7, 0, 4096, 1), -10);
+    }});
+});
+
+test('stock root method mounts compressed /usr and runs its ISA pipeline', pi, async () => {
+    const {result} = await run(guest(cpu, undefined,
+        ['/sbin/sh', '-c', 'exec /lib/svc/method/fs-root']));
+    assert.equal(result.exitCode, 0);
+    for (const name of ['/usr/sbin/lofiadm', '/usr/sbin/devfsadm', '/usr/bin/isainfo', '/usr/bin/awk']) {
+        const entry = result.execs.find(e => e.name === name);
+        assert.ok(entry, name);
+        assert.ok(result.children.some(c => c.pid === entry.pid && c.code === 0), name);
+    }
+    assert.ok(result.queries.some(q => q.cmd === 517 && q.result === -22));
+    assert.ok(result.queries.some(q => q.cmd === 516 && q.result === 5));
+    assert.match(result.output, /device policy load failed/);
+});

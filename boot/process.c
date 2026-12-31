@@ -10,6 +10,8 @@
 #include "host.h"
 #include <sys/cred_impl.h>
 #include <sys/syscall.h>
+#include <sys/tsol/tsyscall.h>
+#include <sys/modctl.h>
 #include <sys/cpuvar.h>
 #include <sys/zone.h>
 #include <sys/errno.h>
@@ -116,6 +118,19 @@ process_info(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t 
 	if (curproc->p_zone != &boot_zone)
 		__builtin_trap();
 	switch (call) {
+	case SYS_labelsys:
+		return a == TSOL_SYSLABELING ? 0 : -ENOTSUP;
+	case SYS_modctl: {
+		if (a != MODGETMAJBIND)
+			return -ENOTSUP;
+		char name[256];
+		if (!c)
+			return -EINVAL;
+		int err = copyinstr((char *)(uintptr_t)b, name,
+		    c < sizeof (name) ? c : sizeof (name), NULL);
+		/* No driver is registered with the early kernel DDI. */
+		return err ? -err : -ENODEV;
+	}
 	case SYS_auditsys: {
 		if (a != BSM_AUDITCTL || b != A_GETCOND)
 			return -ENOTSUP;

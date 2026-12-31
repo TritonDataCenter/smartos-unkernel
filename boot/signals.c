@@ -1,4 +1,4 @@
-/* One serialized child can report exit, without the general signal queue. */
+/* Serialized children can report exit without the general signal queue. */
 #define sigcld_repost boot_sigcld_repost
 #include <syscall/sigaction.c>
 #undef sigcld_repost
@@ -56,8 +56,16 @@ lwp_mask(int how, uint_t a, uint_t b, uint_t c, uint_t d)
 void
 freeproc(proc_t *p)
 {
-	if (curproc->p_child != p || p->p_stat != SZOMB)
+	if (p->p_parent != curproc || p->p_stat != SZOMB)
 		__builtin_trap();
-	curproc->p_child = NULL;
-	sigdelset(&curproc->p_sig, SIGCLD);
+	if (p->p_psibling)
+		p->p_psibling->p_sibling = p->p_sibling;
+	else
+		curproc->p_child = p->p_sibling;
+	if (p->p_sibling)
+		p->p_sibling->p_psibling = p->p_psibling;
+	p->p_sibling = p->p_psibling = NULL;
+	p->p_stat = 0;
+	if (!curproc->p_child)
+		sigdelset(&curproc->p_sig, SIGCLD);
 }

@@ -332,8 +332,9 @@ memory, variables and descriptors. Try the following lines separately.
 Restart discards this worker and begins the init path again. The shell
 accepts 4095 bytes per line with a 64 KiB transcript. It can run
 foreground commands using fork, exec and waitid. PID and process group
-queries are local to the guest. Background job scheduling, pipelines and
-a full tty line discipline are not available. An unsupported call can
+queries are local to the guest. Small sequential pipelines can run if
+the producer finishes within a 4096-byte pipe. Background job scheduling,
+blocking pipelines and a full tty line discipline are unavailable. An unsupported call can
 end the session and show its trace.
 
 ### Console
@@ -370,8 +371,9 @@ Open file descriptions, including offsets, are shared. A successful exec
 replaces the guest CPU and image, resets caught signals and closes marked
 descriptors. The parent resumes when its child exits or blocks with
 a server thread servicing synchronous door requests. waitid can inspect or reap
-the exit record. This is a serialized implementation without concurrent
-LWP scheduling, vfork, or full process accounting.
+any matching exit record. The parent can launch another foreground
+process while earlier children still await collection. Execution is
+serialized, without vfork or full process accounting.
 
 In the reference PI, init launches /sbin/sh as PID 2. It runs the actual
 inittab command /sbin/autopush -f /etc/iu.ap. That command exits 1 because
@@ -493,7 +495,11 @@ SMF include files. The stock script calls the UFS mount helper and
 lofiadm. The root remount remains unsupported. The read-only /usr
 mount succeeds and the script launches /usr/sbin/devfsadm. The
 worker switches UFS devices at /usr, discarding cached inode numbers
-on crossings. Existing descriptors retain their original device.
+on crossings. Launched directly without locale settings, fs-root
+completes with status 0.
+The worker reports an unlabeled system and only the i386 user ABI.
+devfsadm reports failed policy and driver updates because no drivers
+are registered with the early kernel DDI. Existing descriptors retain their original device.
 Start shell opens a fresh standalone session without SMF. Each child inherits
 a private copy of the bootstrap credential and up to 64 supplementary
 groups. Door servers see the calling process's groups. The adapter

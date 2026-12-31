@@ -100,10 +100,11 @@ fork32(int op, unsigned flags)
 	unsigned index = 1;
 	for (; index <= BOOT_CHILDREN; index++) {
 		proc_t *child = &slots[index].process;
-		if (!child->p_stat || (child->p_stat == SZOMB && child->p_parent->p_child != child))
+		if (!child->p_stat)
 			break;
 	}
-	if (index > BOOT_CHILDREN || parent->p_child || last_pid >= 32767)
+	if (index > BOOT_CHILDREN || last_pid >= 32767 ||
+	    (parent->p_child && parent->p_child->p_stat != SZOMB))
 		return -EAGAIN;
 	struct child_slot *slot = &slots[index];
 	bzero(slot, sizeof (*slot));
@@ -134,6 +135,9 @@ fork32(int op, unsigned flags)
 	slot->parent = boot_slot;
 	slot->lwp.lwp_thread = curthread;
 	slot->lwp.lwp_procp = p;
+	p->p_sibling = parent->p_child;
+	if (p->p_sibling)
+		p->p_sibling->p_psibling = p;
 	parent->p_child = p;
 	boot_ct_fork(index);
 	save_current();
@@ -179,8 +183,13 @@ finish_child(int code)
 		proc_t *daemon = p->p_child;
 		daemon->p_parent = suspended[0].proc;
 		daemon->p_ppid = 1;
-		p->p_child = NULL;
+		p->p_child = daemon->p_sibling;
+		daemon->p_sibling = NULL;
+		if (p->p_child)
+			p->p_child->p_psibling = NULL;
 	}
+	while (p->p_child)
+		freeproc(p->p_child);
 	resume_process(slot->parent);
 	p->p_tlist = NULL;
 	p->p_stat = SZOMB;
@@ -188,7 +197,7 @@ finish_child(int code)
 	p->p_wcode = CLD_EXITED;
 	if (code < 0 || (curproc->p_flag & SNOWAIT) ||
 	    PTOU(curproc)->u_signal[SIGCLD - 1] == SIG_IGN)
-		curproc->p_child = NULL;
+		freeproc(p);
 	else if (slot->notify_parent)
 		sigaddset(&curproc->p_sig, SIGCLD);
 }
@@ -200,8 +209,12 @@ wait32(int type, int pid, uint32_t addr, int flags)
 	proc_t *p = curproc->p_child;
 	if ((flags & ~WOPTMASK) || !(flags & WEXITED))
 		return -EINVAL;
-	if (!p || p->p_stat != SZOMB || !(type == P_ALL ||
-	    (type == P_PID && pid == p->p_pid) || (type == P_PGID && pid == p->p_pgrp)))
+	for (; p; p = p->p_sibling)
+		if (p->p_stat == SZOMB && (type == P_ALL ||
+		    (type == P_PID && pid == p->p_pid) ||
+		    (type == P_PGID && pid == p->p_pgrp)))
+			break;
+	if (!p)
 		return -ECHILD;
 	siginfo32_t info;
 	bzero(&info, sizeof (info));
@@ -211,10 +224,8 @@ wait32(int type, int pid, uint32_t addr, int flags)
 	info.si_status = p->p_wdata;
 	if (copyout(&info, (void *)(uintptr_t)addr, sizeof (info)))
 		return -EFAULT;
-	if (!(flags & WNOWAIT)) {
-		curproc->p_child = NULL;
-		sigdelset(&curproc->p_sig, SIGCLD);
-	}
+	if (!(flags & WNOWAIT))
+		freeproc(p);
 	return 0;
 }
 
@@ -244,7 +255,7 @@ commit_exec(void)
 	mutex_exit(&p->p_lock);
 }
 
-/* Only the current process and its single child are addressable. */
+/* The current process and its direct children are addressable. */
 int
 group_call(int op, pid_t pid, pid_t pgid)
 {
@@ -253,8 +264,10 @@ group_call(int op, pid_t pid, pid_t pgid)
 	if (op == -1) { /* kill(pid, 0) */
 		if (pid == 0 || pid == -1 || pid == p->p_pid || pid == -p->p_pgrp)
 			return 0;
-		p = p->p_child;
-		return p && (pid == p->p_pid || pid == -p->p_pgrp) ? 0 : -ESRCH;
+		for (p = p->p_child; p; p = p->p_sibling)
+			if (pid == p->p_pid || pid == -p->p_pgrp)
+				return 0;
+		return -ESRCH;
 	}
 	if (op == PGRPSYS_GETPGRP)
 		return p->p_pgrp;
@@ -266,8 +279,9 @@ group_call(int op, pid_t pid, pid_t pgid)
 		return p->p_pid;
 	}
 	if (pid && pid != p->p_pid) {
-		p = p->p_child;
-		if (!p || pid != p->p_pid)
+		for (p = p->p_child; p && pid != p->p_pid; p = p->p_sibling)
+			;
+		if (!p)
 			return -ESRCH;
 	}
 	if (op == PGRPSYS_GETSID)
