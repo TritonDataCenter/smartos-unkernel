@@ -326,7 +326,7 @@ the child first with its own proc_t, LWP, memory and descriptor table.
 Open file descriptions, including offsets, are shared. A successful exec
 replaces the guest CPU and image, resets caught signals and closes marked
 descriptors. The parent resumes when its child exits or blocks with
-a server thread waiting for its first door request. waitid can inspect or reap
+a server thread servicing synchronous door requests. waitid can inspect or reap
 the exit record. This is a serialized implementation without concurrent
 LWP scheduling, vfork, or full process accounting.
 
@@ -432,9 +432,18 @@ limits and attaches it to /etc/svc/volatile/repository_door via namefs.
 It writes the ready byte and waits for signals. The door server reaches
 door_return. A 16 MiB anonymous arena in the live worker accommodates
 the extra thread stacks. The isolated loader probe retains 4 MiB.
-Only regular public door metadata, attachment, lookup and revocation are
-implemented. Cross-process calls, unref notifications, signal wakeups
-and private server pools remain unavailable.
+A synchronous call transfers the worker between the client and the
+resident server. The server resumes at the i386 libc door trampoline
+with the actual request and caller credentials. The guest returns a
+session door to libscf, which then uses it for repository operations.
+The trace counts completed transports, including protocol error replies.
+Anonymous reservations survive the launcher until the last inheriting
+VM releases them. The worker reports kernel auditing disabled.
+
+One call may be in flight. Requests have no descriptors. Replies can
+transfer one door and must fit in the client's buffer. Payloads are
+limited to 64 KiB. Unref notifications, nested calls, private pools
+and signal wakeups remain unavailable.
 
 ### Startup event ports
 

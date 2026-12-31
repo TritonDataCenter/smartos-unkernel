@@ -1,0 +1,195 @@
+/* Single in-flight i386 door call. Each side copies its own addresses
+ * while its process and kwemu instance are active. */
+#include <sys/param.h>
+#include <sys/systm.h>
+#include <sys/door.h>
+#include <sys/errno.h>
+#include <sys/cred_impl.h>
+#include <sys/procfs.h>
+#include <sys/ucred.h>
+#include <sys/syscall.h>
+#include <sys/zone.h>
+#include "doors.h"
+
+extern int file_call(int, uint32_t, uint32_t, uint32_t);
+
+static struct {
+	struct boot_door *target, *returned;
+	proc_t *client;
+	door_arg32_t arg;
+	uint32_t address, size;
+	uint8_t bytes[65536];
+} rpc;
+
+__attribute__((export_name("beginCall")))
+int
+begin_call(unsigned fd, uint32_t address)
+{
+	if (rpc.client)
+		return -EBUSY;
+	struct boot_door *d = fd_door(fd);
+	if (!d || (d->flags & DOOR_REVOKED))
+		return -EBADF;
+	door_arg32_t arg = {0};
+	if (address && copyin((void *)(uintptr_t)address, &arg, sizeof (arg)))
+		return -EFAULT;
+	if (arg.desc_num)
+		return -ENOTSUP;
+	if (arg.data_size < d->params[DOOR_PARAM_DATA_MIN] ||
+	    arg.data_size > d->params[DOOR_PARAM_DATA_MAX])
+		return -ENOBUFS;
+	if (arg.data_size > sizeof (rpc.bytes))
+		return -E2BIG;
+	if (arg.data_size && copyin((void *)(uintptr_t)arg.data_ptr, rpc.bytes, arg.data_size))
+		return -EFAULT;
+	proc_t *client = curproc;
+	int err = enter_server(d->owner);
+	if (err)
+		return err;
+	rpc.target = d;
+	rpc.client = client;
+	rpc.arg = arg;
+	rpc.address = address;
+	return d->owner;
+}
+
+__attribute__((export_name("dispatchCall")))
+int64_t
+dispatch_call(uint32_t top, uint32_t space)
+{
+	if (!rpc.client || curproc == rpc.client)
+		return -EINVAL;
+	unsigned n = rpc.arg.data_size;
+	if (space > top || space < n + 15 + sizeof (struct door_results32))
+		return -E2BIG;
+	uint32_t data = (top - n) & ~15u;
+	struct door_results32 frame = {
+		.cookie = rpc.target->cookie,
+		.data_ptr = n ? data : 0,
+		.data_size = n,
+		.pc = rpc.target->pc,
+		.nservers = door_waiters()
+	};
+	uint32_t sp = data - sizeof (frame);
+	if ((n && copyout(rpc.bytes, (void *)(uintptr_t)data, n)) ||
+	    copyout(&frame, (void *)(uintptr_t)sp, sizeof (frame)))
+		return -EFAULT;
+	return sp;
+}
+
+/* Root in the bootstrap zone has no supplementary groups or audit data. */
+__attribute__((export_name("doorCred")))
+int
+door_cred(uint32_t addr)
+{
+	if (!rpc.client || curproc == rpc.client)
+		return -EINVAL;
+	uint32_t storage[256] = {0};
+	struct ucred_s *uc = (void *)storage;
+	uc->uc_privoff = UCRED_PRIV_OFF;
+	uc->uc_credoff = UCRED_AUD_OFF;
+	uc->uc_size = uc->uc_credoff + sizeof (prcred_t);
+	if (uc->uc_size > sizeof (storage))
+		return -EOVERFLOW;
+	uc->uc_pid = rpc.client->p_pid;
+	uc->uc_zoneid = rpc.client->p_zone->zone_id;
+	cred_t *c = rpc.client->p_cred;
+	cred2prpriv(c, UCPRIV(uc));
+	prcred_t *pr = UCCRED(uc);
+	pr->pr_euid = c->cr_uid;
+	pr->pr_ruid = c->cr_ruid;
+	pr->pr_suid = c->cr_suid;
+	pr->pr_egid = c->cr_gid;
+	pr->pr_rgid = c->cr_rgid;
+	pr->pr_sgid = c->cr_sgid;
+	return -copyout(uc, (void *)(uintptr_t)addr, uc->uc_size);
+}
+
+/* A successful reply may carry a single session door. Hold a reference
+ * across DOOR_RELEASE until the client has installed its own descriptor. */
+__attribute__((export_name("replyCall")))
+int
+reply_call(uint32_t data, uint32_t n, uint32_t desc)
+{
+	if (!rpc.client || curproc == rpc.client)
+		return -EINVAL;
+	door_return_desc32_t list = {0};
+	if (desc && copyin((void *)(uintptr_t)desc, &list, sizeof (list)))
+		return -EFAULT;
+	if (list.desc_num > 1)
+		return -ENOTSUP;
+	if (n > sizeof (rpc.bytes))
+		return -E2BIG;
+	uint32_t need = list.desc_num ? ((n + 3) & ~3u) + sizeof (door_desc_t) : n;
+	if (need > rpc.arg.rsize || need > UINT32_MAX - rpc.arg.rbuf)
+		return -EOVERFLOW;
+	if (n && copyin((void *)(uintptr_t)data, rpc.bytes, n))
+		return -EFAULT;
+	if (list.desc_num) {
+		door_desc_t item;
+		if (copyin((void *)(uintptr_t)list.desc_ptr, &item, sizeof (item)))
+			return -EFAULT;
+		if ((item.d_attributes & ~DOOR_RELEASE) != DOOR_DESCRIPTOR)
+			return -EINVAL;
+		int fd = item.d_data.d_desc.d_descriptor;
+		struct boot_door *d = fd_door(fd);
+		if (!d)
+			return -ENOTSUP;
+		rpc.returned = d;
+		d->refs++;
+		if (item.d_attributes & DOOR_RELEASE)
+			(void) file_call(SYS_close, fd, 0, 0);
+	}
+	rpc.size = n;
+	leave_server();
+	return 0;
+}
+
+__attribute__((export_name("abortCall")))
+void
+abort_call(void)
+{
+	if (rpc.client && curproc != rpc.client)
+		leave_server();
+	if (rpc.returned)
+		boot_door_close(rpc.returned);
+	rpc.returned = NULL;
+	rpc.client = NULL;
+}
+
+__attribute__((export_name("endCall")))
+int
+end_call(void)
+{
+	if (!rpc.client || curproc != rpc.client)
+		return -EINVAL;
+	door_arg32_t *arg = &rpc.arg;
+	arg->data_size = rpc.size;
+	arg->data_ptr = rpc.size ? arg->rbuf : 0;
+	arg->desc_ptr = 0;
+	int fd = -1, err = 0;
+	if (rpc.size && copyout(rpc.bytes, (void *)(uintptr_t)arg->rbuf, rpc.size))
+		err = -EFAULT;
+	struct boot_door *d = rpc.returned;
+	if (!err && d) {
+		fd = open_door(d, 0);
+		if (fd < 0)
+			err = fd;
+		else {
+			arg->desc_num = 1;
+			arg->desc_ptr = arg->rbuf + ((rpc.size + 3) & ~3u);
+			door_desc_t item = {0};
+			item.d_attributes = DOOR_DESCRIPTOR | d->flags;
+			item.d_data.d_desc.d_descriptor = fd;
+			item.d_data.d_desc.d_id = d->id;
+			if (copyout(&item, (void *)(uintptr_t)arg->desc_ptr, sizeof (item)))
+				err = -EFAULT;
+		}
+	}
+	if (!err && rpc.address && copyout(arg, (void *)(uintptr_t)rpc.address, sizeof (*arg)))
+		err = -EFAULT;
+	if (err && fd >= 0)
+		(void) file_call(SYS_close, fd, 0, 0);
+	abort_call();
+	return err;
+}

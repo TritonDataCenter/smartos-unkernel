@@ -12,13 +12,7 @@
 extern int file_call(int, uint32_t, uint32_t, uint32_t);
 
 #define DOOR_COUNT 32
-static struct boot_door {
-	unsigned refs, id;
-	pid_t owner;
-	uint32_t pc, cookie, flags;
-	uint32_t params[4];
-	char path[MAXPATHLEN];
-} doors[DOOR_COUNT];
+static struct boot_door doors[DOOR_COUNT];
 static unsigned serial;
 
 void

@@ -1,5 +1,14 @@
 #pragma once
-struct boot_door;
+struct boot_door {
+	unsigned refs, id;
+	pid_t owner;
+	uint32_t pc, cookie, flags;
+	uint32_t params[4];
+	char path[MAXPATHLEN];
+};
+int enter_server(pid_t);
+void leave_server(void);
+unsigned door_waiters(void);
 struct boot_door *fd_door(unsigned);
 struct boot_door *named_door(const char *);
 struct stat64_32;

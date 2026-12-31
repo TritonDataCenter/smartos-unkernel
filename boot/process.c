@@ -6,6 +6,7 @@
 #include <sys/pgrpsys.h>
 #include <sys/session.h>
 #include <sys/ulimit.h>
+#include <c2/audit.h>
 #include "host.h"
 #include <sys/cred_impl.h>
 #include <sys/syscall.h>
@@ -45,6 +46,7 @@ run_process(void)
 	p->p_zone = &boot_zone;
 	boot_zone.zone_proc_initpid = p->p_pid;
 	priv_fillset(&priv_fullset);
+	CR_LPRIV(&root) = priv_fullset;
 	boot_zone.zone_privset = &priv_fullset;
 	PTOU(p)->u_cmask = 022;
 	p->p_model = DATAMODEL_ILP32;
@@ -111,6 +113,14 @@ process_info(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t 
 	if (curproc->p_zone != &boot_zone)
 		__builtin_trap();
 	switch (call) {
+	case SYS_auditsys: {
+		if (a != BSM_AUDITCTL || b != A_GETCOND)
+			return -ENOTSUP;
+		int state = AUC_DISABLED;
+		if (d < sizeof (state))
+			return -EINVAL;
+		return -copyout(&state, (void *)(uintptr_t)c, sizeof (state));
+	}
 	case SYS_ulimit:
 		return a == UL_GDESLIM ? BOOT_NFDS : -ENOTSUP;
 	case SYS_pgrpsys:

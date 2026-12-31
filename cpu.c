@@ -310,6 +310,14 @@ set_gprs(uint32_t pc, uint32_t sp, uint32_t flags, uint32_t di, uint32_t si,
 	regs.gpr[0] = ax;
 }
 
+/* libc resumes just past int 0x91 with a door_results32 on its stack. */
+EXPORT(doorFrame) void
+door_frame(uint32_t sp)
+{
+	regs.gpr[4] = sp;
+	result32(0);
+}
+
 EXPORT(resume32) void
 resume32(uint32_t pc, uint32_t sp, uint32_t flags, uint32_t di, uint32_t si,
     uint32_t bp, uint32_t bx, uint32_t dx, uint32_t cx, uint32_t ax)

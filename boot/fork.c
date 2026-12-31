@@ -283,3 +283,33 @@ group_call(int op, pid_t pid, pid_t pgid)
 		return -EPERM;
 	return 0;
 }
+
+/* A synchronous door invocation borrows the worker, independent of the
+ * fork chain. The server's original launcher may have exited long ago. */
+static int door_caller_slot = -1;
+
+int
+enter_server(pid_t pid)
+{
+	if (door_caller_slot >= 0)
+		return -EBUSY;
+	for (unsigned i = 1; i <= BOOT_CHILDREN; i++) {
+		if (!slots[i].parked || slots[i].id.pid_id != pid || !suspended[i].lwp)
+			continue;
+		door_caller_slot = boot_slot;
+		save_current();
+		resume_process(i);
+		return 0;
+	}
+	return -EAGAIN;
+}
+
+void
+leave_server(void)
+{
+	if (door_caller_slot < 0 || !slots[boot_slot].parked)
+		__builtin_trap();
+	save_current();
+	resume_process(door_caller_slot);
+	door_caller_slot = -1;
+}

@@ -42,7 +42,22 @@ function consoleText(sys) {
 async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/init'], readLine, runtime, events) {
     let {app, linker} = initialize(vm, executable, interpreter, argv[0], argv);
     if (sys && !sys.initArenas()) throw Error('vmem_init failed');
-    const queries = [], mappings = [], paths = [], objects = [];
+    const queries = [], paths = [], objects = [];
+    let mappings = [], caller, doorCalls = 0;
+    // fork copies pages, but their virtual ranges remain reserved until
+    // the last inheriting process releases them, even after reparenting.
+    const references = new Map();
+    function releaseMappings() {
+        for (const m of mappings) {
+            const count = references.get(m);
+            if (count > 1) references.set(m, count - 1);
+            else {
+                references.delete(m);
+                sys.release(m.base, m.length);
+            }
+        }
+        mappings = [];
+    }
     let fds = new Map(), parent;
     const servers = new Map();
     const opens = [], children = [], execs = [], attachments = [];
@@ -66,6 +81,50 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
         if (event === 0) continue;
         trace?.(event, Number(vm.ax()), args, vm);
         if (event === 256 && vm.ax() === 247n) socketRequests++;
+        if (caller && event === 256 && [1n, 59n, 142n].includes(vm.ax())) break;
+        if (sys?.beginCall && event === 256 && vm.ax() === 201n) {
+            const op = args[5];
+            if (op === 3) {
+                const pid = sys.beginCall(args[0], args[1]);
+                if (pid < 0) {
+                    vm.result32(pid);
+                    continue;
+                }
+                const server = servers.get(pid);
+                if (!server) throw Error('Missing door server address space');
+                caller = {vm, app, linker, fds, mappings, server, pid, tid: sys.identity(164)};
+                ({vm, app, linker, fds, mappings} = server);
+                runtime.vm = vm;
+                const sp = Number(sys.dispatchCall(server.args[3], server.args[4]));
+                if (sp < 0) {
+                    sys.abortCall();
+                    ({vm, app, linker, fds, mappings} = caller);
+                    runtime.vm = vm;
+                    caller = undefined;
+                    vm.result32(sp);
+                } else vm.doorFrame(sp);
+                continue;
+            }
+            if (op === 9) {
+                vm.result32(sys.doorCred(args[0]));
+                continue;
+            }
+            if (op === 10 && caller && caller.tid === sys.identity(164)) {
+                const rc = sys.replyCall(...args);
+                if (rc) {
+                    vm.result32(rc);
+                    continue;
+                }
+                caller.server.args = args;
+                ({vm, app, linker, fds, mappings} = caller);
+                runtime.vm = vm;
+                caller = undefined;
+                const result = sys.endCall();
+                if (!result) doorCalls++;
+                vm.result32(result);
+                continue;
+            }
+        }
         if (runtime && event === 256 && vm.ax() === 142n && args[0] < 2) {
             const parentId = Number(sys.identity(20) & 0xffffffffn);
             const pid = sys.fork32(args[0], args[1]);
@@ -75,7 +134,9 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
             }
             // All kwemu pointers are offsets in the same wasm module layout.
             // Copy while stopped at the syscall, before writing either return pair.
-            parent = {previous: parent, vm, app, linker, fds, pid, firstMap: mappings.length};
+            parent = {previous: parent, vm, app, linker, fds, pid, mappings};
+            mappings = mappings.slice();
+            for (const m of mappings) references.set(m, (references.get(m) ?? 1) + 1);
             const clone = runtime.create();
             new Uint8Array(clone.memory.buffer).set(new Uint8Array(vm.memory.buffer));
             runtime.vm = vm = clone;
@@ -102,7 +163,7 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
                 vm.result32(e.message === 'Guest arguments too long' ? -7 : -8);
                 continue;
             }
-            for (const m of mappings.splice(parent?.firstMap ?? 0)) sys.release(m.base, m.length);
+            releaseMappings();
             sys.commitExec();
             runtime.vm = vm = next;
             const pid = parent?.pid ?? 1;
@@ -114,10 +175,10 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
             if (parent) {
                 const code = args[0] & 255;
                 children.push({pid: parent.pid, code});
-                for (const m of mappings.splice(parent.firstMap)) sys.release(m.base, m.length);
+                releaseMappings();
                 sys.finishChild(code);
                 runtime.vm = vm = parent.vm;
-                ({app, linker, fds} = parent);
+                ({app, linker, fds, mappings} = parent);
                 vm.pair32(BigInt(parent.pid));
                 parent = parent.previous;
                 continue;
@@ -168,10 +229,9 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
             // All server LWPs are waiting. Keep this process resident and
             // resume its launcher at the original fork1 syscall.
             if (sys.parkServer()) break;
-            servers.set(parent.pid, {vm, app, linker, fds, args,
-                mappings: mappings.splice(parent.firstMap)});
+            servers.set(parent.pid, {vm, app, linker, fds, args, mappings});
             runtime.vm = vm = parent.vm;
-            ({app, linker, fds} = parent);
+            ({app, linker, fds, mappings} = parent);
             vm.pair32(BigInt(parent.pid));
             parent = parent.previous;
         } else if (sys?.mapObject && event === 256 && vm.ax() === 127n) {
@@ -243,12 +303,13 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
         }
     }
     const path = event === 256 && vm.ax() === 209n ? readPath(vm, args[0]) : undefined;
+    if (caller) sys.abortCall();
     for (let saved = parent; saved; saved = saved.previous) {
         sys.finishChild(-1);
         runtime.vm = saved.vm;
     }
     const output = consoleText(sys);
-    return {program: argv[0], limit, pid: parent?.pid ?? 1, children, execs, attachments, servers: [...servers.keys()], socketRequests, exitCode, output, path, paths, opens, objects, args, queries, mappings, interpreter: app.interp, entry: linker.entry, clocks, event,
+    return {program: argv[0], limit, doorCalls, pid: caller?.pid ?? parent?.pid ?? 1, children, execs, attachments, servers: [...servers.keys()], socketRequests, exitCode, output, path, paths, opens, objects, args, queries, mappings, interpreter: app.interp, entry: linker.entry, clocks, event,
         pc: Number(vm.pc()), eax: Number(vm.ax()), fault: event === 2 ? Number(vm.fault()) : undefined,
         instructions: Number(instructions)};
 }
@@ -270,7 +331,8 @@ export function describe(result) {
         ...result.opens.map(o => 'open(' + o.path + ') returned ' + o.result),
         ...result.execs.map(e => 'PID ' + e.pid + ' exec ' + e.name + ' · ' + e.argv.join(' ')),
         ...result.attachments.map(d => 'PID ' + d.pid + ' attached door ' + d.path),
-        ...result.servers.map(pid => 'PID ' + pid + ' waiting for door calls'),
+        ...result.servers.map(pid => 'PID ' + pid + ' registered as a door server'),
+        ...(result.doorCalls ? ['Completed door calls · ' + result.doorCalls] : []),
         ...(result.socketRequests ? ['sockconfig · ' + result.socketRequests + ' requests returned ENOTSUP'] : []),
         ...result.children.map(child => 'PID ' + child.pid + ' exited with status ' + child.code),
         ...(result.output ? ['Console', result.output] : []),

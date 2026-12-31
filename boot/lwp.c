@@ -286,3 +286,13 @@ boot_park(unsigned wake, uint32_t addr)
 			idle_ns(left);
 	}
 }
+
+unsigned
+door_waiters(void)
+{
+	unsigned waiting = 0;
+	for (unsigned i = 0; i < NLWP_BOOT; i++)
+		if (groups[boot_slot].slots[i].state == DOOR_SERVER)
+			waiting++;
+	return waiting;
+}
