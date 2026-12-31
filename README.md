@@ -511,10 +511,11 @@ Read, write, unflagged send and recv work on connected pairs. Named
 sockets, ancillary data and external connections are unavailable.
 
 Each kernel instance owns its lo0 interface and up to 32 IPv4 or IPv6
-UDP sockets. The read-only interface ioctls serve ifconfig and ipadm.
+UDP or raw ICMP echo sockets. The read-only interface ioctls serve ifconfig and ipadm.
 Only 127.0.0.1 and ::1 are reachable. Each socket holds one datagram up
 to 8192 bytes. Empty reads and full queues return EAGAIN. There is no
-blocking wait, TCP, raw IP, multicast, external link or Wisp connection.
+general blocking wait, TCP, multicast, external link or Wisp connection.
+See [loopback networking](NETWORK.md) for the ping and socket limits.
 
 Restart discards this worker and begins the init path again. The shell
 accepts 4095 bytes per line with a 64 KiB transcript. It can run

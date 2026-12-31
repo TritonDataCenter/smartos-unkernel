@@ -8,24 +8,21 @@
 #include "loopback.h"
 
 #define SOCKETS 32
-struct local_udp {
-	unsigned af;
-	uint16_t port, peer, source;
-	unsigned size;
-	char data[8192];
-};
 static struct local_udp pool[SOCKETS];
 
 struct local_udp *
-udp_open(unsigned af)
+udp_open(unsigned af, int raw)
 {
 	for (unsigned i = 0; i < SOCKETS; i++)
 		if (!pool[i].af) {
 			pool[i].af = af;
+			pool[i].raw = raw;
 			return &pool[i];
 		}
 	return NULL;
 }
+
+int udp_ready(struct local_udp *s) { return s->raw ? s->size != 0 : s->source != 0; }
 
 void udp_close(struct local_udp *s) { bzero(s, sizeof (*s)); }
 
@@ -33,7 +30,7 @@ static struct local_udp *
 find(unsigned af, uint16_t port)
 {
 	for (unsigned i = 0; i < SOCKETS; i++)
-		if (pool[i].af == af && pool[i].port == port)
+		if (!pool[i].raw && pool[i].af == af && pool[i].port == port)
 			return &pool[i];
 	return NULL;
 }
@@ -53,8 +50,8 @@ union endpoint {
 	struct sockaddr_in6 v6;
 };
 
-static int
-read_address(unsigned af, uint32_t ptr, unsigned len, int bind, uint16_t *port)
+int
+loopback_destination(unsigned af, uint32_t ptr, unsigned len, int bind, uint16_t *port)
 {
 	union endpoint a;
 	unsigned size = af == AF_INET ? sizeof (a.v4) : sizeof (a.v6);
@@ -69,21 +66,23 @@ read_address(unsigned af, uint32_t ptr, unsigned len, int bind, uint16_t *port)
 		if (ip != __builtin_bswap32(0x7f000001) && (!bind || ip))
 			return bind ? -EADDRNOTAVAIL : -ENETUNREACH;
 	} else {
+		if (a.v6.sin6_scope_id > 1)
+			return bind ? -EADDRNOTAVAIL : -ENETUNREACH;
 		const uint8_t *ip = a.v6.sin6_addr.s6_addr;
 		for (int i = 0; i < 16; i++)
 			if (ip[i] != (i == 15) && !(bind && i == 15 && !ip[i]))
 				return bind ? -EADDRNOTAVAIL : -ENETUNREACH;
 	}
+	if (!port) /* ICMP has no transport port. */
+		return 0;
 	*port = a.v4.sin_port;
 	return bind || *port ? 0 : -EINVAL;
 }
 
-static int
-write_address(unsigned af, uint16_t port, uint32_t ptr, uint32_t length)
+int
+loopback_source(unsigned af, uint16_t port, uint32_t ptr, uint32_t *length)
 {
-	unsigned cap;
-	if (copyin((void *)(uintptr_t)length, &cap, sizeof (cap)))
-		return -EFAULT;
+	unsigned cap = *length;
 	union endpoint a = {0};
 	unsigned size = af == AF_INET ? sizeof (a.v4) : sizeof (a.v6);
 	a.v4.sin_family = af;
@@ -92,10 +91,18 @@ write_address(unsigned af, uint16_t port, uint32_t ptr, uint32_t length)
 		a.v4.sin_addr.s_addr = __builtin_bswap32(0x7f000001);
 	else
 		a.v6.sin6_addr.s6_addr[15] = 1;
-	if (copyout(&a, (void *)(uintptr_t)ptr, cap < size ? cap : size) ||
-	    copyout(&size, (void *)(uintptr_t)length, sizeof (size)))
+	*length = size;
+	return -copyout(&a, (void *)(uintptr_t)ptr, cap < size ? cap : size);
+}
+
+static int
+write_address(unsigned af, uint16_t port, uint32_t ptr, uint32_t length)
+{
+	unsigned cap;
+	if (copyin((void *)(uintptr_t)length, &cap, sizeof (cap)) ||
+	    loopback_source(af, port, ptr, &cap))
 		return -EFAULT;
-	return 0;
+	return -copyout(&cap, (void *)(uintptr_t)length, sizeof (cap));
 }
 
 int
@@ -104,12 +111,14 @@ udp_call(struct local_udp *s, int op, uint32_t buf, uint32_t len, uint32_t flags
 {
 	uint16_t port;
 	int err;
+	if (s->raw && op != SYS_ioctl)
+		return icmp_call(s, op, buf, len, flags, addr, addrlen);
 	switch (op) {
 	case SYS_ioctl:
 		return udp_ioctl(s->af, buf, len);
 	case SYS_bind:
 	case SYS_connect:
-		err = read_address(s->af, buf, len, op == SYS_bind, &port);
+		err = loopback_destination(s->af, buf, len, op == SYS_bind, &port);
 		if (err)
 			return err;
 		if (op == SYS_bind) {
@@ -136,7 +145,7 @@ udp_call(struct local_udp *s, int op, uint32_t buf, uint32_t len, uint32_t flags
 			return -EMSGSIZE;
 		port = s->peer;
 		if (op == SYS_sendto && addr) {
-			err = read_address(s->af, addr, addrlen, 0, &port);
+			err = loopback_destination(s->af, addr, addrlen, 0, &port);
 			if (err)
 				return err;
 		}

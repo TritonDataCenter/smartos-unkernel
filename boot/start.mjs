@@ -34,6 +34,7 @@ export async function start(module, mib = 128, read, {clock = realtime, guest} =
         park: threads.park,
         now: () => BigInt(Math.trunc((clock.now() - origin) * 1e6)),
         seconds: () => BigInt(Math.floor(Date.now() / 1000)),
+        wallMillis: () => BigInt(Date.now()),
         idle: new WebAssembly.Suspending(ns => clock.idle(ns)),
         read(offset, ptr, size) {
             const dst = new Uint8Array(kernel.memory.buffer, Number(ptr), size);

@@ -18,6 +18,7 @@
 #include "lofi.h"
 #include "datalink.h"
 #include <sys/socket.h>
+#include <netinet/in.h>
 #include "loopback.h"
 #include "counter.h"
 #include "kstats.h"
@@ -178,7 +179,10 @@ poll_files(uint32_t addr, unsigned count, int timed)
 		} else {
 			struct description *f = files[p->fd];
 			int events = POLLIN | POLLRDNORM | POLLOUT;
-			if (is_counter(&f->st)) {
+			if (f->udp) {
+				if (!udp_ready(f->udp))
+					events &= ~(POLLIN | POLLRDNORM);
+			} else if (is_counter(&f->st)) {
 				if (!f->event.value)
 					events &= ~(POLLIN | POLLRDNORM);
 				if (f->event.value == UINT64_MAX - 1)
@@ -287,10 +291,15 @@ socket_call(int op, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t e, 
 	}
 	if (a != AF_INET && a != AF_INET6 && a != AF_UNIX)
 		return -EAFNOSUPPORT;
-	if (a == AF_UNIX) {
+	int raw = (b & SOCK_TYPE_MASK) == SOCK_RAW;
+	if (raw) {
+		if (d || !((a == AF_INET && c == IPPROTO_ICMP) ||
+		    (a == AF_INET6 && c == IPPROTO_ICMPV6)))
+			return -EPROTONOSUPPORT;
+	} else if (a == AF_UNIX) {
 		if ((b & SOCK_TYPE_MASK) != SOCK_STREAM || c || d)
 			return -EPROTONOSUPPORT;
-	} else if ((b & SOCK_TYPE_MASK) != SOCK_DGRAM || (c && c != 17) || d)
+	} else if ((b & SOCK_TYPE_MASK) != SOCK_DGRAM || (c && c != IPPROTO_UDP) || d)
 		return -EPROTONOSUPPORT;
 	if (b & ~(SOCK_TYPE_MASK | SOCK_NONBLOCK | SOCK_NDELAY | SOCK_CLOEXEC | SOCK_CLOFORK))
 		return -EINVAL;
@@ -298,7 +307,7 @@ socket_call(int op, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t e, 
 	if (fd < 0)
 		return fd;
 	struct description *f = files[fd];
-	if (a != AF_UNIX && !(f->udp = udp_open(a))) {
+	if (a != AF_UNIX && !(f->udp = udp_open(a, raw))) {
 		close_file(fd);
 		return -ENOBUFS;
 	}
@@ -543,6 +552,17 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t hig
 		return 0;
 	case SYS_open:
 	case SYS_open64: {
+		/* libc probes address families via the UDP transport devices. */
+		if (!strcmp(name, "/dev/udp") || !strcmp(name, "/dev/udp6")) {
+			if (b & ~(O_LARGEFILE | O_CLOEXEC))
+				return -EACCES;
+			int family = !strcmp(name, "/dev/udp") ? AF_INET : AF_INET6;
+			int fd = socket_call(SYS_so_socket, family,
+			    SOCK_DGRAM | (b & O_CLOEXEC ? SOCK_CLOEXEC : 0), 0, 0, 0, 0);
+			if (fd >= 0)
+				files[fd]->access = O_RDONLY;
+			return fd;
+		}
 		/* /dev/stdin follows the current input, including shell pipes. */
 		if (!strcmp(name, "/dev/stdin")) {
 			if (b & ~(O_LARGEFILE | O_CLOEXEC))
