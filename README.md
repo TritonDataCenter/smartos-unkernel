@@ -113,9 +113,9 @@ The boot reader assumes valid filesystem metadata. It is a standalone
 reader, separate from the kernel VFS and its pathname lookup. The two
 files are limited to 32 MiB each and must fit in the available kernel
 heap. Guest exec and spawn support one level of #! with an absolute
-interpreter and one optional argument. The i386 recovery shell handles
-/bin/sh and /usr/bin/sh scripts and direct execs, including the
-child shells used by Node for external commands. The PI's 32-bit Node interpreter can
+interpreter and one optional argument. Before /usr mounts, the i386 recovery shell handles
+/bin/sh and /usr/bin/sh. Mounted sessions use the real PI shell,
+including the child shells used by Node for external commands. The PI's 32-bit Node interpreter can
 run JavaScript such as `/usr/node/bin/node -e 'process.exit(6*7)'`. V8 reserves PROT_NONE memory without consuming user
 frames and commits page-aligned ranges inside that reservation with
 private anonymous MAP_FIXED. Unmapping a page releases the frame while
@@ -459,8 +459,8 @@ There is no emulated entropy pool or blocking distinction between devices.
 ### Interactive browser shell
 
 Select a trusted PI in the browser, then choose **Start shell** to run
-`/sbin/sh -i -p` as the worker's only process. The PI resolves that path
-to /usr/bin/i86/ksh93. The -p option skips the normal startup scripts
+`/usr/bin/amd64/ksh93 -i -p` after mounting /usr. Boot diagnostics and
+images lacking the amd64 shell use /sbin/sh (the i386 recovery Korn shell). The -p option skips the normal startup scripts
 and their full-screen editing setup. It grants no host permissions.
 The standalone shell maps /usr.lgz and mounts /usr read-only, independently
 of SMF. The shell path includes /sbin, /usr/bin and /usr/sbin. The boot
@@ -727,7 +727,7 @@ mount succeeds and the script launches /usr/sbin/devfsadm. The
 worker switches UFS devices at /usr, discarding cached inode numbers
 on crossings. Launched directly without locale settings, fs-root
 completes with status 0.
-The worker reports an unlabeled system and only the i386 user ABI.
+The worker reports an unlabeled system and both amd64 and i386 user ABIs.
 devfsadm reports failed policy and driver updates because no drivers
 are registered with the early kernel DDI. Existing descriptors retain their original device.
 Start shell opens a fresh standalone session without SMF. Each child inherits

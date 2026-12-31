@@ -289,11 +289,11 @@ __attribute__((export_name("diagnosticShell")))
 int
 diagnostic_shell(void)
 {
-	extern int prepare_shell(void), group_call(int, pid_t, pid_t);
+	extern int prepare_shell(int), group_call(int, pid_t, pid_t);
 	extern void console_init(void);
 	if (boot_slot)
 		return -EBUSY;
-	int err = prepare_shell();
+	int err = prepare_shell(0);
 	if (err)
 		return err;
 	int pid = fork32(0, FORK_NOSIGCHLD);

@@ -1941,7 +1941,7 @@ test('mounted hostname, isalist and Bash use the kernel identity', pi, async () 
     runtime.mountUsr = true;
     const {result} = await run(runtime);
     assert.equal(result.exitCode, 0);
-    assert.equal(result.output, 'unkernel\ni386\nhello\n');
+    assert.equal(result.output, 'unkernel\namd64 i386\nhello\n');
 });
 
 test('directory descriptors, narrow UFS stats, sync and wide limits', pi, async () => {

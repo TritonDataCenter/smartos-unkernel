@@ -58,8 +58,18 @@ function consoleText(sys) {
 }
 
 async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/init'], readLine, runtime, events, servers = new Map(), rootPid = 1) {
-    let {app, linker} = initialize(vm, executable, interpreter, argv[0], argv);
+    const interactive = readLine && argv[1] === '-i' && argv[0] === '/sbin/sh';
+    // Standalone shells can use the mounted PI. Keep the recovery image
+    // available for boot diagnostics or an archive without the amd64 shell.
+    const native = interactive && runtime.mountUsr && !runtime.usrStatus &&
+        !sys.prepareShell(1) && runtime.image[4] === 2 && !sys.loadLinker64();
+    if (native) {
+        argv = ['/usr/bin/amd64/ksh93', ...argv.slice(1)];
+        executable = runtime.image;
+    }
+    let {app, linker} = initialize(vm, executable, native ? runtime.linker64 : interpreter, argv[0], argv);
     if (sys && rootPid === 1 && !sys.initArenas()) throw Error('vmem_init failed');
+    if (native) sys.commitExec(64);
     function recordArgs(vector) {
         if (!sys?.procArgs) return;
         const bytes = new TextEncoder().encode(vector.join(' '));
@@ -68,7 +78,7 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
             sys.procAux(i / 2, app.auxv[i], app.auxv[i + 1]);
     }
     recordArgs(argv);
-    if (readLine && argv[1] === '-i' && argv[0] === '/sbin/sh') sys?.sessionStart?.();
+    if (interactive) sys.sessionStart();
     const queries = [], paths = [], objects = [];
     let mappings = [], caller, doorCalls = 0, deferred = 0;
     // fork copies pages, but their virtual ranges remain reserved until

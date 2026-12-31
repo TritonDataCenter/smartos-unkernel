@@ -136,9 +136,9 @@ const char *boot_executable(void) { return canonical; }
 static int
 prepare_path(pathname_t *in, char *line)
 {
-	/* The PI's /usr/bin/sh is amd64. Route both exec and #! through
-	 * the i386 recovery shell, preserving the original argument list. */
-	if (!strcmp(in->pn_path, "/usr/bin/sh") || !strcmp(in->pn_path, "/bin/sh")) {
+	/* Before the compressed /usr is available only the recovery shell exists. */
+	if (boot_volume("/usr") == ROOT_FS && (!strcmp(in->pn_path, "/usr/bin/sh") ||
+	    !strcmp(in->pn_path, "/bin/sh"))) {
 		const char shell[] = "/sbin/sh";
 		if (in->pn_bufsize < sizeof (shell))
 			return -ENAMETOOLONG;
@@ -186,10 +186,12 @@ prepare_image(uint32_t addr)
 	return result == -ENOEXEC ? -ENOTSUP : result;
 }
 
+__attribute__((export_name("prepareShell")))
 int
-prepare_shell(void)
+prepare_shell(int native)
 {
-	char name[MAXPATHLEN] = "/sbin/sh";
+	char name[MAXPATHLEN];
+	(void) strlcpy(name, native ? "/usr/bin/amd64/ksh93" : "/sbin/sh", sizeof (name));
 	pathname_t in = { .pn_buf = name, .pn_bufsize = sizeof (name),
 	    .pn_path = name, .pn_pathlen = strlen(name) };
 	return prepare_path(&in, NULL);

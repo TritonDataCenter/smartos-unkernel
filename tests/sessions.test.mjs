@@ -132,12 +132,14 @@ test('getloadavg returns fixed-point kwemu activity and decays while idle', pi, 
 });
 
 test('PI w, uptime and who agree on the interactive console', pi, async () => {
-    const lines = ['w', 'uptime', 'who', 'who -b', 'exit 0'];
+    const lines = ['ps -ef', 'w', 'uptime', 'who', 'who -b', 'exit 0'];
     const shell = guest(cpu, undefined, ['/sbin/sh', '-i', '-p'], () => lines.shift());
     shell.mountUsr = true;
     const {result} = await run(shell);
     assert.deepEqual(result.failures, [], result.output);
     assert.equal(result.exitCode, 0, result.output);
+    assert.equal(result.interpreter, '/usr/lib/amd64/ld.so.1');
+    assert.match(result.output, /\/usr\/bin\/amd64\/ksh93 -i -p/);
     assert.equal(result.output.match(/1 user,\s+load average:/g)?.length, 2, result.output);
     assert.match(result.output, /^root\s+console\s+.*\sw$/m);
     assert.match(result.output, /# who\nroot\s+console\s+/);
