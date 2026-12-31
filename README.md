@@ -236,7 +236,8 @@ selects the kernel heap, startup program and verbose output for the next
 run. Reboot restarts with the same file. Display adjusts font size,
 terminal colors, translucency and wallpaper immediately. Storage shows
 the image size and exports diagnostic logs, which can contain local
-paths and command arguments. Network shows the current offline state.
+paths and command arguments. Network lists the available loopback protocols and sample ping commands.
+The console reports the running shell's ISA directly from the CPU mode at the first prompt.
 All settings and the file selection last only for this page. The guest
 has no persistent disk. Opening a new image, restarting or choosing
 Start shell discards the previous worker and its temporary files.

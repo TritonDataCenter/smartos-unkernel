@@ -210,7 +210,11 @@ function run(interactive = false) {
             interrupt.disabled = false;
             commandDeadline = 0;
             clearTimeout(timer);
-            if (form.hidden) step(diagnostic ? 'Korn shell · boot diagnostics' : 'Korn shell · standalone session');
+            if (form.hidden) {
+                const mode = diagnostic ? 'boot diagnostics' : 'standalone session';
+                const isa = data.bits === 64 ? 'amd64' : 'i386';
+                step('Korn shell · ' + isa + ' · ' + mode);
+            }
             $('state').textContent = 'Shell ready';
             if (!diagnostic) $('trace').textContent = 'Korn shell is waiting for input.';
             form.hidden = command.disabled = false;

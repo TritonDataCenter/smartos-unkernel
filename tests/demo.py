@@ -24,6 +24,7 @@ with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server, sync_playwright()
         page.wait_for_function("""() => !document.querySelector('#command').form.hidden ||
             (!document.querySelector('#choose').hidden && !document.querySelector('#demo').disabled)""", timeout=240000)
         assert page.locator('#command').is_visible(), page.locator('#download').inner_text()
+        expect(page.locator('#steps')).to_contain_text('Korn shell · amd64')
         output = page.locator('#output')
         command = page.locator('#command')
         command.fill('ifcon')

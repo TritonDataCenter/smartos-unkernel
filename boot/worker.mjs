@@ -28,7 +28,7 @@ function pause(ns, output) {
 }
 function readLine(output, events, program = '/sbin/sh') {
     pending = Promise.withResolvers();
-    postMessage({target: 'boot', text: formatBoot(events, program), output, waiting: true});
+    postMessage({target: 'boot', text: formatBoot(events, program), output, waiting: true, bits: runtime.vm.bits()});
     return pending.promise;
 }
 

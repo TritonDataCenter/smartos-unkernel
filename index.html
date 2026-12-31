@@ -84,11 +84,11 @@
 <label for="heap">Kernel heap <output id="size"></output></label>
 <input id="heap" type="range" min="0" max="9" value="3" aria-label="Kernel heap">
 <div class="marks"><span>16 MiB</span><span>128 MiB</span><span>1 GiB</span><span>8 GiB</span></div>
-<p>128 MiB by default. Larger heaps require browser support. Each i386 process has a separate 288 MiB memory limit.</p>
+<p>128 MiB by default. Larger heaps require browser support. Each x86 process has a separate 288 MiB memory limit.</p>
 <h3>Startup</h3>
 <label><input type="radio" name="mode" value="init" checked> Run init</label>
 <label><input type="radio" name="mode" value="shell"> Open Korn shell directly</label>
-<p>Direct shell runs in a new worker and skips service startup.</p>
+<p>Direct shell opens the amd64 Korn shell in a new worker and skips service startup. The i386 recovery shell is available if the image lacks the amd64 shell.</p>
 <label><input type="checkbox" id="verbose"> Verbose boot messages</label>
 </section>
 <section id="media" hidden><h2>Storage</h2>
@@ -97,8 +97,11 @@
 <button id="change">Choose another image…</button>
 <h3>Session</h3><p>There is no persistent data disk. You can save the kernel and execution logs locally.</p>
 <button id="save">Save logs…</button></section>
-<section id="net" hidden><h2>Network</h2><p>The SmartOS guest is offline.</p>
-<h3>Wisp relay</h3><p>A Wisp server can forward connections from a browser. Only guest-local UDP on lo0 is available. No relay or external interface is connected.</p></section>
+<section id="net" hidden><h2>Network</h2><p>The SmartOS guest is offline. Its loopback interface (lo0) supports UDP and ICMP echo over IPv4 and IPv6.</p>
+<h3>Test loopback</h3><pre>ifconfig -a
+ping 127.0.0.1
+ping ::1</pre>
+<h3>External connectivity</h3><p>No external interface, DNS service or Wisp relay is connected. Packets stay inside this guest.</p></section>
 <section id="display" hidden><h2>Display</h2>
 <label for="font">Terminal font size <output id="pixels"></output></label>
 <input type="range" id="font" min="12" max="22" step="1" value="14">
@@ -108,7 +111,7 @@
 <h3>Desktop</h3><label><input type="checkbox" id="photo" checked> Coastal wallpaper</label>
 </section>
 <section id="details" hidden><h2>SmartOS on Unkernel</h2>
-<p>This experimental port runs i386 programs from your SmartOS image with kwemu and a partial illumos kernel compiled to WebAssembly.</p>
+<p>This experimental port runs amd64 and i386 programs from your SmartOS image with kwemu and a partial illumos kernel compiled to WebAssembly.</p>
 <p>Service startup is incomplete. Open Trace for the last guest operation.</p>
 <h3>In the shell</h3><pre>cat /etc/release
 uname -a
