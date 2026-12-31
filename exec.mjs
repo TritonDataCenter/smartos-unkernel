@@ -184,6 +184,13 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
             const params = at ? args.slice(1, 4) : args.slice(0, 3);
             const invoke = () => call === 183 ? sys.pollInput(args[0]) : sys.fileCall(fdCall, ...params);
             let result = invoke();
+            if (call === 54 && result === -11 && [0x63746501, 0x63746502].includes(args[1])) {
+                const from = Number(sys.identity(164));
+                const to = sys.switchLwp(5);
+                if (!to) break;
+                vm.switchLwp(from, to);
+                continue;
+            }
             if ((call === 183 || (call === 3 && sys.consoleFd(args[0]))) && result === -11) {
                 if (!readLine) break;
                 const line = await readLine(consoleText(sys));

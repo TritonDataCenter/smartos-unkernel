@@ -150,6 +150,8 @@ test('stock init launches configd and checkpoints the archive repository byte fo
     assert.ok(result.servers.includes(7));
     assert.ok(result.children.some(child => child.pid === 6 && child.code === 0));
     assert.ok(!result.children.some(child => child.pid === 7));
+    assert.ok(result.opens.some(o => o.path === '/system/contract/process/4/ctl' && o.result >= 0));
+    assert.doesNotMatch(result.output, /process bundle open failed|Couldn't open process pbundle/);
     assert.equal(result.limit, undefined);
     assert.equal(result.socketRequests, 22);
     assert.ok(result.opens.some(o => o.path === '/etc/svc/volatile/init-next.state' && o.result >= 0));
@@ -695,5 +697,44 @@ test('a parked server retains its descriptor while its launcher exits', pi, asyn
         sys.finishChild(0);
         sys.finishChild(0);
         assert.equal(file(3, a, 4352, 1), -11);
+    }});
+});
+
+test('process bundle delivers critical exit status and supports reset and ack', pi, async () => {
+    const {vm} = guest(cpu);
+    const page = new Uint8Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
+    const data = new DataView(page.buffer, page.byteOffset, page.length);
+    const put = name => page.set(new TextEncoder().encode('/system/contract/process/' + name + '\0'));
+    await run({vm, enter(sys) {
+        const file = sys.fileCall;
+        put('template');
+        const template = file(225, 4096, 2);
+        data.setUint32(256, 100, true);
+        data.setUint32(260, 8, true);
+        data.setUint32(264, 4608, true);
+        data.setBigUint64(512, 4n, true);
+        assert.equal(file(54, template, 0x63747403, 4352), 0);
+        assert.equal(file(54, template, 0x63747400, 0), 0);
+        assert.equal(sys.fork32(0, 0), 2);
+        sys.finishChild(23);
+        put('pbundle');
+        const bundle = file(225, 4096, 0);
+        const read = () => file(54, bundle, 0x63746502, 5120);
+        assert.equal(read(), 0);
+        assert.equal(data.getUint32(1024, true), 1);
+        assert.equal(data.getUint32(1048, true), 4);
+        assert.equal(data.getUint32(1052, true), 96);
+        data.setUint32(1064, 6144, true);
+        assert.equal(read(), 0);
+        assert.equal(data.getUint32(2048 + 44, true), 2);
+        assert.equal(data.getUint32(2048 + 84, true), 23 << 8);
+        assert.equal(read(), -11);
+        assert.equal(file(54, bundle, 0x63746500), 0);
+        assert.equal(read(), 0);
+        put('1/ctl');
+        const ctl = file(225, 4096, 1);
+        assert.equal(file(54, ctl, 0x63746301, 5128), 0);
+        assert.equal(file(54, bundle, 0x63746500), 0);
+        assert.equal(read(), -11);
     }});
 });

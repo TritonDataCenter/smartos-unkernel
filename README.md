@@ -315,8 +315,7 @@ The first three descriptors and /dev/console, /dev/syscon, /dev/tty
 and /dev/msglog refer to an output console with a 64 KiB buffer and
 shared terminal settings. Input is line-oriented. The adapter
 implements selected termios ioctls and reports an 80 by 24 window.
-On the reference PI, init warns that the process event bundle is
-unavailable and opens /etc/inittab.
+On the reference PI, init opens the process event bundle and /etc/inittab.
 
 ### First child
 
@@ -368,8 +367,13 @@ with ENOTSUP until sockfs is available.
 The ctfs adapter handles /system/contract/process/template, including
 per-LWP activation, clearing and setting terms. A fork records the terms
 and a new ID for /system/contract/process/latest (CTD_COMMON). The
-adapter does not deliver events, enforce fatal terms, transfer ownership
-or implement pbundle. Service restart supervision remains unavailable.
+process bundle retains the last 64 exit and empty events with per-open
+cursors, reset, two-phase reads and acknowledgement. Exit events include
+the native nvlist PID and wait status. The configd launcher exit is
+acknowledged by the stock restarter before it initializes its event port.
+Blocked readers can yield to another runnable LWP. Waking them on later
+events, enforcing fatal terms, transfer and restart supervision remain
+unimplemented.
 
 With descriptors 254 and 255 reserved for the two templates, init
 recognizes the smf entry and starts PID 4, /lib/svc/bin/svc.startd.

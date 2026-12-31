@@ -165,6 +165,7 @@ finish_child(int code)
 	if (!boot_slot)
 		__builtin_trap();
 	boot_doors_exit();
+	boot_ct_depart(code);
 	boot_ct_exit();
 	struct child_slot *slot = &slots[boot_slot];
 	if (p != &slot->process)

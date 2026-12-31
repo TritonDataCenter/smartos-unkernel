@@ -11,7 +11,7 @@
 #include "contracts.h"
 extern caddr32_t user_stack;
 
-enum state { EMPTY, SUSPENDED, READY, PARKED, PARKED_STOPPED, DOOR_SERVER, DOOR_UNREF_WAIT, SIGNAL_WAIT };
+enum state { EMPTY, SUSPENDED, READY, PARKED, PARKED_STOPPED, DOOR_SERVER, DOOR_UNREF_WAIT, SIGNAL_WAIT, EVENT_WAIT };
 struct context {
 	klwp_t *lwp;
 	k_sigset_t mask;
@@ -157,6 +157,7 @@ switch_lwp(int park)
 		case 2: old->state = DOOR_SERVER; break;
 		case 3: old->state = DOOR_UNREF_WAIT; break;
 		case 4: old->state = SIGNAL_WAIT; break;
+		case 5: old->state = EVENT_WAIT; break;
 		default: old->state = PARKED; break;
 		}
 		curproc->p_lwprcnt--;

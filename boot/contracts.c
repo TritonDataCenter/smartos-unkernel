@@ -18,16 +18,45 @@ struct terms {
 
 static struct endpoint {
 	unsigned refs;
-	ctid_t id; /* zero for a template, positive for a latest snapshot */
+	ctid_t id;
+	enum { TEMPLATE, BUNDLE, STATUS, CONTROL } kind;
+	uint64_t cursor;
 	struct terms terms;
 } endpoints[32];
 
 static struct owner {
 	struct endpoint *active;
 	ctid_t latest;
-	struct terms terms;
 } owners[BOOT_CHILDREN + 1][NLWP_BOOT];
 static ctid_t membership[BOOT_CHILDREN + 1], serial;
+
+#define CONTRACT_COUNT 64
+static struct contract_record {
+	ctid_t id;
+	pid_t holder;
+	struct terms terms;
+} records[CONTRACT_COUNT];
+
+void
+boot_ct_depart(int code)
+{
+	ctid_t id = membership[boot_slot];
+	if (!id || code < 0)
+		return;
+	struct contract_record *r = &records[id % CONTRACT_COUNT];
+	if (r->id != id)
+		return;
+	unsigned mask = r->terms.critical | r->terms.info;
+	if (mask & CT_PR_EV_EXIT)
+		boot_event_post(r->holder, id, CT_PR_EV_EXIT,
+		    (r->terms.critical & CT_PR_EV_EXIT) ? 0 : CTE_INFO, (code & 255) << 8);
+	for (unsigned i = 0; i <= BOOT_CHILDREN; i++)
+		if (i != boot_slot && membership[i] == id)
+			return;
+	if (mask & CT_PR_EV_EMPTY)
+		boot_event_post(r->holder, id, CT_PR_EV_EMPTY,
+		    (r->terms.critical & CT_PR_EV_EMPTY) ? 0 : CTE_INFO, 0);
+}
 
 static struct owner *
 current(void)
@@ -64,8 +93,8 @@ boot_ct_fork(unsigned child)
 	struct endpoint *ep = owner->active;
 	ctid_t id = membership[boot_slot];
 	if (ep) {
-		owner->terms = ep->terms;
 		owner->latest = id = ++serial;
+		records[id % CONTRACT_COUNT] = (struct contract_record){ id, curproc->p_pid, ep->terms };
 	}
 	membership[child] = id;
 	activate(&owners[child][curthread->t_tid - 1], ep);
@@ -98,11 +127,30 @@ int
 boot_ct_file(const char *path, int flags, struct stat64_32 *st, struct endpoint **out)
 {
 	int latest = !strcmp(path, CTFS_ROOT "/process/latest");
-	if (!latest && strcmp(path, CTFS_ROOT "/process/template"))
-		return 0;
-	if (latest && !current()->latest)
+	int bundle = !strcmp(path, CTFS_ROOT "/process/pbundle");
+	int tmpl = !strcmp(path, CTFS_ROOT "/process/template");
+	int control = 0;
+	ctid_t id = latest ? current()->latest : 0;
+	if (!latest && !bundle && !tmpl) {
+		const char prefix[] = CTFS_ROOT "/process/";
+		if (strncmp(path, prefix, sizeof (prefix) - 1))
+			return 0;
+		const char *s = path + sizeof (prefix) - 1;
+		while (*s >= '0' && *s <= '9') {
+			if (id > 32767)
+				return -ENOENT;
+			id = id * 10 + *s++ - '0';
+		}
+		control = !strcmp(s, "/ctl");
+		if (!id || (!control && strcmp(s, "/status")))
+			return -ENOENT;
+	}
+	struct contract_record *record = &records[id % CONTRACT_COUNT];
+	if ((latest && !id) || (id && record->id != id))
 		return -ENOENT;
-	if ((flags & O_ACCMODE) != (latest ? O_RDONLY : O_RDWR))
+	if (id && record->holder != curproc->p_pid)
+		return -EACCES;
+	if ((flags & O_ACCMODE) != (tmpl ? O_RDWR : control ? O_WRONLY : O_RDONLY))
 		return -EACCES;
 	if (flags & O_DIRECTORY)
 		return -ENOTDIR;
@@ -111,17 +159,20 @@ boot_ct_file(const char *path, int flags, struct stat64_32 *st, struct endpoint 
 		if (ep->refs)
 			continue;
 		ep->refs = 1;
-		if (latest) {
-			ep->id = current()->latest;
-			ep->terms = current()->terms;
+		if (bundle) {
+			ep->kind = BUNDLE;
+		} else if (id) {
+			ep->kind = control ? CONTROL : STATUS;
+			ep->id = id;
+			ep->terms = record->terms;
 		} else {
 			ep->terms.critical = CT_PR_EV_EMPTY | CT_PR_EV_HWERR;
 			ep->terms.info = CT_PR_EV_CORE | CT_PR_EV_SIGNAL;
 			ep->terms.fatal = CT_PR_EV_HWERR;
 		}
 		st->st_dev = 4;
-		st->st_ino = latest ? ep->id + 1 : 1;
-		st->st_mode = S_IFREG | (latest ? 0400 : 0600);
+		st->st_ino = 4 * id + ep->kind + 1;
+		st->st_mode = S_IFREG | (tmpl ? 0600 : control ? 0200 : 0400);
 		st->st_nlink = 1;
 		bcopy("ctfs", st->st_fstype, 5);
 		*out = ep;
@@ -180,14 +231,18 @@ int
 boot_ct_ioctl(struct endpoint *ep, unsigned cmd, uint32_t addr)
 {
 	void *arg = (void *)(uintptr_t)addr;
-	if (ep->id) {
+	if (ep->kind == BUNDLE)
+		return boot_event_read(cmd, &ep->cursor, arg);
+	if (ep->kind == CONTROL)
+		return cmd == CT_CACK ? boot_event_ack(ep->id, arg) : -ENOTTY;
+	if (ep->kind == STATUS) {
 		ct_status32_t st;
 		if (cmd != CT_SSTATUS) return -ENOTTY;
 		if (copyin(arg, &st, sizeof (st))) return -EFAULT;
 		if (st.ctst_detail != CTD_COMMON) return -ENOTSUP;
 		bzero(&st, sizeof (st));
 		st.ctst_id = ep->id;
-		st.ctst_holder = curproc->p_pid;
+		st.ctst_holder = records[ep->id % CONTRACT_COUNT].holder;
 		st.ctst_type = CTT_PROCESS;
 		st.ctst_state = CTS_OWNED;
 		st.ctst_cookie = ep->terms.cookie;

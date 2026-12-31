@@ -9,3 +9,8 @@ void boot_ct_fork(unsigned);
 void boot_ct_exec(void);
 void boot_ct_exit(void);
 void boot_ct_lwp(unsigned);
+
+void boot_ct_depart(int);
+void boot_event_post(pid_t, ctid_t, unsigned, unsigned, int);
+int boot_event_read(unsigned, uint64_t *, void *);
+int boot_event_ack(ctid_t, void *);
