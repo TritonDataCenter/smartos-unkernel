@@ -518,6 +518,13 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t hig
 		return 0;
 	case SYS_open:
 	case SYS_open64: {
+		/* /dev/stdin follows the current input, including shell pipes. */
+		if (!strcmp(name, "/dev/stdin")) {
+			if (b & ~(O_LARGEFILE | O_CLOEXEC))
+				return -EACCES;
+			return file_call(SYS_fcntl, 0,
+			    b & O_CLOEXEC ? F_DUPFD_CLOEXEC : F_DUPFD, 0, 0, 0);
+		}
 		int fd;
 		for (fd = 0; fd < BOOT_NFDS && valid(fd); fd++)
 			;
@@ -740,6 +747,15 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t hig
 	case SYS_lstat64:
 	case SYS_stat:
 	case SYS_stat64:
+		if (!strcmp(name, "/dev/stdin")) {
+			if (!valid(0))
+				return -EBADF;
+			if (files[0]->ram)
+				(void) ram_stat(NULL, files[0]->ram, &st);
+			else
+				st = files[0]->st;
+			break;
+		}
 		if (kstats_stat(name, &st) || console_stat(name, &st) || lofi_stat(name, &st) || datalink_stat(name, &st) || counter_stat(name, &st))
 			break;
 		if (named_door(name)) {

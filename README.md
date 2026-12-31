@@ -242,7 +242,11 @@ descriptor limit. CLOSE_RANGE_CLOEXEC and CLOSE_RANGE_CLOFORK set
 per-descriptor flags instead. This is used by SmartOS 20261207T202507Z.
 
 Ordinary UFS reads use the descriptor offset with an 8 KiB transfer limit.
-Only /etc/svc/volatile and one level of subdirectories hold writable files. boot/ramfile.c
+Opening /dev/stdin for reading duplicates descriptor zero, including
+a pipe feeding a JSON payload to vmadm. Writable files are limited to
+/etc/svc/volatile and one level of subdirectories, plus direct children
+of /var/imgadm for temporary configuration. Nothing persists across
+reboots. The guest has no image dataset store. boot/ramfile.c
 supports 256 private files so SMF logs can coexist with SQLite journals
 and temporary files. Each file has an 8 MiB limit, with 16 KiB chunks allocated
 on demand from the kernel heap. Sparse regions read as zero. Unlinked

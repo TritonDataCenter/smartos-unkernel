@@ -51,13 +51,19 @@ remove_name(ramfile_t *f)
 
 static ramfile_t *find_node(const char *);
 
+#define VOLATILE "/etc/svc/volatile/"
+#define IMGADM "/var/imgadm"
+
 int
 ram_path(const char *path)
 {
-	static const char prefix[] = "/etc/svc/volatile/";
-	if (strncmp(path, prefix, sizeof (prefix) - 1))
+	const char *leaf;
+	if (!strncmp(path, VOLATILE, sizeof (VOLATILE) - 1))
+		leaf = path + sizeof (VOLATILE) - 1;
+	else if (!strcmp(path, IMGADM) || !strncmp(path, IMGADM "/", sizeof (IMGADM)))
+		leaf = path + sizeof ("/var/") - 1;
+	else
 		return 0;
-	const char *leaf = path + sizeof (prefix) - 1;
 	const char *slash = strchr(leaf, '/');
 	if (slash) {
 		char parent[MAXPATHLEN];
@@ -162,7 +168,8 @@ ram_setattr(const char *name, int call, uint32_t a, uint32_t b)
 	if (curproc->p_cred->cr_uid)
 		return EPERM;
 	if (call == SYS_mkdir) {
-		if (strchr(name + sizeof ("/etc/svc/volatile/") - 1, '/'))
+		if (strcmp(name, IMGADM) && (strncmp(name, VOLATILE, sizeof (VOLATILE) - 1) ||
+		    strchr(name + sizeof (VOLATILE) - 1, '/')))
 			return ENOTSUP;
 		ramfile_t *dir;
 		int err = ram_open(name, O_CREAT | O_EXCL, a, &dir);

@@ -685,6 +685,35 @@ test('whole-file locks are process-owned and close releases the lock', pi, async
     }});
 });
 
+test('image metadata is session local and standard input follows guest pipes', pi, async () => {
+    const {vm} = guest(cpu);
+    const page = new Uint8Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
+    const path = name => page.set(new TextEncoder().encode(name + '\0'));
+    await run({vm, enter({fileCall: file}) {
+        for (const name of ['/var/imgadmX', '/var/elsewhere']) {
+            path(name);
+            assert.equal(file(80, 4096, 0o755), -30);
+        }
+        path('/var/imgadm');
+        assert.equal(file(80, 4096, 0o755), 0);
+        assert.equal(file(80, 4096, 0o755), -17);
+        path('/var/imgadm/../escape');
+        assert.equal(file(5, 4096, 0x102, 0o600), -30);
+        path('/var/imgadm/imgadm.conf');
+        const fd = file(225, 4096, 0x502, 0o600);
+        assert.ok(fd >= 3);
+        assert.equal(file(4, fd, 4096, 3), 3);
+        assert.equal(file(6, fd), 0);
+        assert.equal(file(215, 4096, 4608), 0);
+    }});
+    const shell = guest(cpu, undefined, ['/sbin/sh', '-c',
+        'print payload | /usr/bin/cat /dev/stdin']);
+    shell.mountUsr = true;
+    const {result} = await run(shell, 128);
+    assert.equal(result.exitCode, 0, result.output);
+    assert.equal(result.output, 'payload\n');
+});
+
 test('libc can size credentials from the generated privilege tables', pi, async () => {
     const {vm} = guest(cpu);
     const page = new Uint8Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
