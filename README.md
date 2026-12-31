@@ -134,7 +134,18 @@ distributing a combined build.
     make serve
 
 Go to http://127.0.0.1:8048/ to run early startup in a fresh worker.
-Choose a trusted, unpacked boot_archive or drop it on the terminal.
+Choose **Download and start shell** for the standalone Korn shell.
+This fetches the [official 20261207T202507Z release](https://us-central.manta.mnx.io/Joyent_Dev/public/SmartOS/20261207T202507Z/index.html)
+directly from SmartOS over HTTPS (210 MiB). The app verifies the pinned
+SHA-256 before decompressing the platform tar in memory and selecting
+only the boot_archive. The hash and tar member offset in release.mjs
+belong to this single build. Updating them requires testing the new PI.
+The transfer is opt-in and cancellable. No PI is bundled in build/site.
+Use Restart with Run init selected to try service startup with that image.
+Run `python3 tests/demo.py` after `make site` for the optional network
+and browser check. The regular tests do not download the image.
+
+Alternatively choose a trusted, unpacked boot_archive or drop it on the terminal.
 The worker reads the file locally using FileReaderSync. The server
 exposes only build/site. The console shows progress, Kernel shows the
 illumos startup log and Trace shows guest operations. A boot times out

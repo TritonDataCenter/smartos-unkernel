@@ -1,0 +1,40 @@
+"""Opt-in network test for the pinned public image. Run after make site."""
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from threading import Thread
+from playwright.sync_api import expect, sync_playwright
+
+handler = partial(SimpleHTTPRequestHandler, directory="build/site")
+with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server, sync_playwright() as playwright:
+    Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        browser = playwright.chromium.launch()
+        page = browser.new_page(viewport={"width": 375, "height": 740})
+        requests = []
+        page.on("request", lambda request: requests.append(request))
+        page.goto(f"http://127.0.0.1:{server.server_port}/")
+        demo = page.locator("#demo")
+        expect(demo).to_be_in_viewport()
+        expect(page.locator("#pick")).to_be_in_viewport()
+        assert all(r.url.startswith(page.url) for r in requests)
+        demo.click()
+        page.locator("#cancel").click()
+        expect(demo).to_be_enabled()
+        demo.click()
+        page.wait_for_function("""() => !document.querySelector('#command').form.hidden ||
+            (!document.querySelector('#choose').hidden && !document.querySelector('#demo').disabled)""", timeout=240000)
+        assert page.locator('#command').is_visible(), page.locator('#download').inner_text()
+        output = page.locator('#output')
+        for line, check in [('uname -a', 'SunOS unkernel'), ('cat /etc/release', '20261207T202507Z'),
+                            ('print $((6*7))', '42')]:
+            page.locator('#command').fill(line)
+            page.locator('#command').press('Enter')
+            expect(output).to_contain_text(check)
+        external = [r for r in requests if not r.url.startswith(page.url)]
+        assert external and all(r.method == 'GET' and r.url ==
+            'https://us-central.manta.mnx.io/Joyent_Dev/public/SmartOS/20261207T202507Z/'
+            'platform-release-20261207-20261207T202507Z.tgz' for r in external)
+        print(browser.version, 'verified release download, cancellation and shell commands')
+        browser.close()
+    finally:
+        server.shutdown()

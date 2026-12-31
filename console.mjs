@@ -1,10 +1,12 @@
 import {directShell, heapSize, show, verbose} from './desktop/window.mjs';
 
+import {downloadRelease} from './release.mjs';
+
 const $ = id => document.getElementById(id);
 const input = document.querySelector('input[type=file]');
 const command = $('command'), form = command.form;
 const screen = $('screen');
-let stop, file;
+let stop, file, transfer;
 
 new ResizeObserver(() => {
     if (!form.hidden && !screen.hidden) screen.scrollTop = screen.scrollHeight;
@@ -18,6 +20,7 @@ function step(text, busy = false) {
 }
 
 function run(interactive = false) {
+    cancelTransfer();
     stop?.();
     const inspect = $('inspect');
     inspect.hidden = true;
@@ -155,6 +158,33 @@ function run(interactive = false) {
     stop = finish;
     worker.postMessage({file, shell: interactive, heap});
 }
+
+function cancelTransfer(message = '') {
+    transfer?.abort();
+    transfer = undefined;
+    $('download').textContent = message;
+    $('demo').disabled = false;
+    $('cancel').hidden = true;
+}
+
+$('cancel').onclick = () => cancelTransfer();
+$('demo').onclick = async () => {
+    const controller = transfer = new AbortController();
+    const report = message => {
+        if (controller === transfer) $('download').textContent = message;
+    };
+    $('demo').disabled = true;
+    $('cancel').hidden = false;
+    report('Connecting to SmartOS…');
+    try {
+        const image = await downloadRelease(controller.signal, report);
+        if (controller !== transfer) return;
+        file = image;
+        run(true);
+    } catch (error) {
+        if (controller === transfer) cancelTransfer(error.message + '. Retry or use a local image.');
+    }
+};
 
 function load(image) {
     if (!image) return;

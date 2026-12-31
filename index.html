@@ -44,8 +44,13 @@
 <div id="welcome">
 <div class="prompt" id="choose">
 <span class="badge"><svg><use href="#term"/></svg></span>
-<div><h1>Start SmartOS</h1><p>Choose a trusted, unpacked <code>boot_archive</code> or drop it here. The image stays on this device.</p>
-<div class="actions"><button id="pick" class="primary">Choose boot archive…</button></div></div>
+<div><h1>Try SmartOS</h1>
+<p>Open an experimental Korn shell with the December 2026 SmartOS release. The 210 MiB download runs in this tab.</p>
+<div class="actions"><button id="demo" class="primary">Download and start shell</button>
+<button id="cancel" hidden>Cancel</button></div>
+<div id="download" role="status"></div>
+<p>Or boot a trusted local <code>boot_archive</code>. Drop the unpacked file here or choose it below. It stays on this device.</p>
+<button id="pick">Choose boot archive…</button></div>
 </div>
 </div>
 </div>

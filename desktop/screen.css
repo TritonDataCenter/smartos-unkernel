@@ -50,7 +50,10 @@ button[aria-pressed=true] { background:#cce4f6; border-color:#81b9e3 }
 .prompt p { margin:6px 0 20px; line-height:1.55 }
 .badge { background:linear-gradient(#25313a,#091019); color:white; width:47px; height:47px; flex:none; display:grid; place-items:center; border-radius:11px; border:1px solid #ffffff40; box-shadow:0 1px 3px #0004 }
 .badge svg { width:31px; height:31px; stroke-width:2.2 }
-.actions { display:flex; justify-content:flex-end }
+.actions { display:flex; gap:6px; flex-wrap:wrap }
+#download { color:#425b70; margin:6px 0 14px }
+.prompt { max-height:96%; overflow:auto }
+.prompt p { margin-bottom:12px }
 .prompt button, dialog article button, dialog footer button { background:linear-gradient(#fff,#f4f5f6); border-color:#b5bbc0; box-shadow:0 1px 2px #0001; padding:6px 13px }
 button.primary { background:#d6edff; border-color:#559eda; color:#15354d }
 .drag #panes { outline:3px dashed var(--blue); outline-offset:-6px }
