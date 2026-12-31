@@ -1,5 +1,6 @@
 /* Read-only boot archive adapter for the i386 mmapobj result ABI. */
 #include <sys/param.h>
+#include <sys/sysmacros.h>
 #include <sys/systm.h>
 #include <sys/elf.h>
 #include <sys/mman.h>
@@ -90,4 +91,35 @@ map_object(unsigned fd, unsigned flags, uint32_t dest, uint32_t count, uint32_t 
 	error = map_elf(data, len, dest, count);
 	vmem_free(heap_arena, data, len);
 	return -error;
+}
+
+extern int reserve(uint32_t, uint32_t, int, int, int, int);
+
+/* Snapshot immutable PI data (e.g. locale tables) without moving the
+ * descriptor offset. Do not emulate faults for mappings beyond EOF. */
+__attribute__((export_name("mapFile")))
+int
+map_file(uint32_t hint, uint32_t len, int prot, int flags, int fd, uint32_t off)
+{
+	if (hint || !len || (off & PAGEOFFSET))
+		return -EINVAL;
+	if (prot != PROT_READ || (flags & ~_MAP_NEW) != MAP_PRIVATE)
+		return -ENOTSUP;
+	void *data;
+	size_t size;
+	int error = read_object(fd, &data, &size);
+	if (error)
+		return -error;
+	int base = -EINVAL;
+	if ((uint64_t)off + len <= size) {
+		base = reserve(0, len, prot, MAP_PRIVATE | MAP_ANON, -1, 0);
+		if (base > 0) {
+			size_t n = P2ROUNDUP((size_t)len, PAGESIZE);
+			if (n > size - off)
+				n = size - off;
+			segment(base, len, (char *)data + off, n, prot);
+		}
+	}
+	vmem_free(heap_arena, data, size);
+	return base;
 }

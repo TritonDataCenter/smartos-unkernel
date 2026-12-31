@@ -240,12 +240,15 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
             vm.result32(result);
         } else if (sys && event === 256 && vm.ax() === 115n) {
             if (args.includes(-1)) break;
-            const base = sys.reserve(...args);
-            if (base < 0) break;
+            const file = sys.mapFile && args[4] !== 0xffffffff;
+            const base = file ? sys.mapFile(...args) : sys.reserve(...args);
+            if (base < 0) {
+                if (!file) break;
+                vm.result32(base);
+                continue;
+            }
             const length = args[1], prot = args[2];
-            const flags = 4 | (prot & 2) | ((prot & 4) >> 2);
-            for (let off = 0; off < length; off += PAGE)
-                page(vm, base + off, flags);
+            if (!file) segment(vm, base, length, new Uint8Array(), prot);
             mappings.push({base, length, prot});
             vm.result32(base);
         } else if (sys?.brk32 && event === 256 && vm.ax() === 17n) {

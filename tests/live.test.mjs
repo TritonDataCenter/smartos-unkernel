@@ -163,6 +163,8 @@ test('stock init launches configd and checkpoints the archive repository byte fo
     assert.ok(result.opens.some(o => o.path === '/lib/svc/share/fs_include.sh' && o.result >= 0));
     assert.ok(result.execs.some(e => e.name === '/usr/sbin/lofiadm' && e.argv.includes('/usr.lgz')));
     assert.ok(result.execs.some(e => e.name === '/usr/sbin/devfsadm'));
+    assert.ok(result.children.some(child => child.pid === 8 && child.code === 0));
+    assert.ok(result.execs.some(e => e.name === '/sbin/dlmgmtd'));
     assert.equal(ports[0], 0x100);
     assert.ok(result.children.some(child => child.pid === 6 && child.code === 0));
     assert.ok(!result.children.some(child => child.pid === 7));
@@ -1216,4 +1218,31 @@ test('stock root method mounts compressed /usr and runs its ISA pipeline', pi, a
     assert.ok(result.queries.some(q => q.cmd === 517 && q.result === -22));
     assert.ok(result.queries.some(q => q.cmd === 516 && q.result === 5));
     assert.match(result.output, /device policy load failed/);
+});
+
+test('private file mappings preserve offsets and restrict permissions and bounds', pi, async () => {
+    const runtime = guest(cpu);
+    const {vm} = runtime;
+    const page = new Uint8Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
+    page.set(new TextEncoder().encode('/sbin/init\0'));
+    runtime.enter = sys => {
+        assert.equal(sys.initArenas(), 1);
+        const fd = sys.fileCall(5, 4096, 0);
+        const map = (len, off, prot = 1) => sys.mapFile(0, len, prot, 2, fd, off);
+        assert.equal(map(64, 1), -22);
+        assert.equal(map(64, 0, 3), -48);
+        assert.equal(map(63049, 0), -22);
+        assert.equal(sys.seek(fd, 4096n, 0), 4096);
+        const base = map(63048 - 4096, 4096);
+        assert.equal(base, 0x40000000);
+        assert.equal(sys.seek(fd, 0n, 1), 4096);
+        assert.equal(sys.fileCall(3, fd, 4096, 256), 256);
+        assert.equal(sys.fileCall(6, fd), 0);
+        for (let i = 0; i < 256; i++) assert.equal(vm.load8(base + i), page[i]);
+        assert.equal(vm.load8(base + 63048 - 4096), 0);
+        assert.equal(vm.store(base, 42), -1);
+        assert.equal(vm.unmap32(base, 63048 - 4096), 0);
+        sys.release(base, 63048 - 4096);
+    };
+    await run(runtime);
 });
