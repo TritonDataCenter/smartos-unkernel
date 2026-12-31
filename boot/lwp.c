@@ -256,6 +256,12 @@ int
 switch_lwp(int park)
 {
 	struct context *slots = groups[boot_slot].slots;
+	/* The peer can have made a watched pipe ready since the last
+	 * switch. Only this process can copy into its waiters' buffers. */
+	for (struct context *c = slots; c < slots + NLWP_BOOT; c++) {
+		if (c->state == PORT_WAIT && port_ready(c->queue))
+			wake_port(c->queue, 0);
+	}
 	(void) expire_waiters(slots);
 	unsigned from = curthread->t_tid - 1, to = from;
 	do {

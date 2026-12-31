@@ -707,8 +707,10 @@ wait thread. Up to eight ports accept 32 FIFO user events each. Inherited
 descriptors share the queue. GET supports immediate delivery and zero
 timeout polls. An empty blocking read can yield to a peer LWP. A send
 from the same process wakes one reader, and final close wakes local
-waiters with EBADF. Cross-process wakeups, positive timeouts, FD
-associations and other event sources remain unavailable. With the wait
+waiters with EBADF. GETN with a minimum of one can also block until
+a peer makes a watched pipe ready. At cooperative switches the kernel
+collects one-shot pipe events for local waiters. Cross-process wakeups,
+positive timeouts and other FD types remain unavailable. With the wait
 thread asleep, svc.startd can traverse the service graph. The graph
 includes delegated restarters that require /dev/sysevent. The guest
 creates /etc/svc/volatile/startd.ready after registering its repository

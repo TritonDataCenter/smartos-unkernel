@@ -66,6 +66,13 @@ collect_pipes(struct event_queue *q)
 	}
 }
 
+int
+port_ready(struct event_queue *q)
+{
+	collect_pipes(q);
+	return q->count != 0;
+}
+
 void
 close_port(struct event_queue *q)
 {

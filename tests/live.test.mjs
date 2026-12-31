@@ -966,6 +966,33 @@ test('door RPC switches processes and transfers the session descriptor on reply'
     }});
 });
 
+test('blocking port_getn yields until a peer writes to the watched pipe', pi, async () => {
+    const {vm} = guest(cpu);
+    const data = new DataView(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
+    await run({vm, enter(sys) {
+        const port = sys.portCall(0x100);
+        assert.equal(sys.context32(0, 4096, 0xdfff0000, 0xe0000000), 0);
+        data.setUint32(36, 56 * 8 + 3, true);
+        assert.equal(sys.createLwp(4096, 0, 0), 2);
+        assert.equal(sys.fileCall(42, 4608, 0), 0);
+        const a = data.getUint32(512, true), b = data.getUint32(516, true);
+        assert.equal(sys.portCall(1, port, 4, a, 1, 73), 0);
+        let count, switched;
+        const cpu = {ax: () => 182n, pair32: n => count = n,
+            switchLwp: (from, to) => switched = [from, to]};
+        assert.ok(processCall(cpu, sys, [6, port, 5120, 8, 1, 0]));
+        assert.deepEqual(switched, [1, 2]);
+        assert.equal(sys.switchLwp(0), 0);
+        assert.equal(sys.fileCall(4, b, 4096, 1), 1);
+        assert.equal(sys.switchLwp(0), 1);
+        assert.equal(sys.parkError(), 0);
+        assert.equal(count, 1n);
+        assert.equal(data.getUint32(1032, true), a);
+        assert.equal(data.getUint32(1036, true), 73);
+        assert.equal(sys.portCall(6, port, 5120, 8, 1, 0), -11);
+    }});
+});
+
 test('a blocked port reader yields to a sender and wakes on data or close', pi, async () => {
     const {vm} = guest(cpu);
     const data = new DataView(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);

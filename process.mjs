@@ -23,12 +23,14 @@ export function processCall(vm, sys, args, top, size) {
                 vm.pair32(62n << 32n); // port_getn returns zero events and ETIME
                 break;
             }
-            if (a === 5 && rc === -11) {
+            if ((a === 5 || (a === 6 && args[4] === 1)) && rc === -11) {
                 if (args[5]) return false;
                 const from = Number(sys.identity(164));
                 const to = sys.waitPort(b, c);
                 if (to <= 0) return false;
-                vm.pair32(0n);
+                // GETN with a minimum of one returns the delivered count.
+                // parkError replaces this on close or a bad destination.
+                vm.pair32(a === 6 ? 1n : 0n);
                 vm.switchLwp(from, to);
                 break;
             }
