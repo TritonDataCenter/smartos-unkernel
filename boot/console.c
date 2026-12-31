@@ -7,6 +7,7 @@
 #include <sys/session.h>
 #include <sys/poll.h>
 #include <sys/termio.h>
+#include "host.h"
 
 static const struct termios defaults = {
 	.c_iflag = ICRNL, .c_oflag = OPOST | ONLCR, .c_cflag = B9600 | CREAD | CS8,
@@ -72,12 +73,13 @@ console_output(uint32_t addr, uint32_t n)
 int
 console_stat(const char *path, struct stat64_32 *st)
 {
-	if (!strcmp(path, "/dev/null")) {
+	int random = !strcmp(path, "/dev/urandom") || !strcmp(path, "/dev/random");
+	if (random || !strcmp(path, "/dev/null")) {
 		bzero(st, sizeof (*st));
 		st->st_dev = 3;
-		st->st_ino = st->st_rdev = 2;
+		st->st_ino = st->st_rdev = random ? BOOT_RANDOM : 2;
 		st->st_nlink = 1;
-		st->st_mode = S_IFCHR | 0666;
+		st->st_mode = S_IFCHR | (random ? 0444 : 0666);
 		return 1;
 	}
 	if (strcmp(path, "/dev/console") && strcmp(path, "/dev/syscon") &&

@@ -28,6 +28,8 @@
 #include "ports.h"
 
 extern const char *boot_executable(void);
+__attribute__((import_module("user"), import_name("random")))
+extern int random_bytes(uint32_t, unsigned);
 extern int console_input(uint32_t, unsigned);
 extern int console_output(uint32_t, uint32_t);
 extern int console_stat(const char *, struct stat64_32 *);
@@ -173,6 +175,8 @@ poll_files(uint32_t addr, unsigned count, int timed)
 					events &= ~(POLLIN | POLLRDNORM);
 				if (f->event.value == UINT64_MAX - 1)
 					events &= ~POLLOUT;
+			} else if (S_ISCHR(f->st.st_mode) && f->st.st_rdev == BOOT_RANDOM) {
+				events = POLLIN | POLLRDNORM;
 			} else if (console_fd(p->fd) && count == 1 && p->fd == 0) {
 				int n = poll_input(addr);
 				if (n != -EAGAIN || !timed)
@@ -483,6 +487,9 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t hig
 			return error;
 		if (error || console_stat(name, &f->st) || lofi_stat(name, &f->st) ||
 		    datalink_stat(name, &f->st) || counter_stat(name, &f->st)) {
+			if (S_ISCHR(f->st.st_mode) && f->st.st_rdev == BOOT_RANDOM &&
+			    (b & (O_ACCMODE | O_TRUNC)))
+				return -EACCES;
 			if (S_ISBLK(f->st.st_mode) && (b & (O_ACCMODE | O_TRUNC)))
 				return -EROFS;
 			if ((b & O_ACCMODE) > O_RDWR)
@@ -514,7 +521,7 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t hig
 		if (b & ~7)
 			return -EINVAL;
 		if (console_stat(name, &st))
-			return b & 1 ? -EACCES : 0;
+			return (b & 1) || ((b & 2) && st.st_rdev == BOOT_RANDOM) ? -EACCES : 0;
 		if (ram_path(name))
 			error = ram_stat(name, NULL, &st);
 		else
@@ -651,6 +658,8 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t hig
 			return pipe_io(files[a]->pipe, call == SYS_write, b, c);
 		if (files[a]->endpoint || files[a]->door)
 			return -EINVAL;
+		if (S_ISCHR(files[a]->st.st_mode) && files[a]->st.st_rdev == BOOT_RANDOM)
+			return random_bytes(b, c > 4096 ? 4096 : c);
 		if (S_ISCHR(files[a]->st.st_mode) && files[a]->st.st_rdev == 2)
 			return call == SYS_read ? 0 : (c > INT32_MAX ? -EINVAL : (int)c);
 		if (S_ISCHR(files[a]->st.st_mode) &&

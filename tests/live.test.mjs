@@ -1484,6 +1484,31 @@ test('standalone shell mounts /usr for real guest text utilities', pi, async () 
     assert.ok(result.execs.some(e => e.name === '/usr/bin/grep'));
 });
 
+test('guest random devices support nonblocking reads, dup and poll', pi, async () => {
+    const {vm} = guest(cpu);
+    const page = new Uint8Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
+    await run({vm, enter({fileCall: f, pollFiles}) {
+        for (const path of ['/dev/urandom', '/dev/random']) {
+            page.set(new TextEncoder().encode(path + '\0'));
+            assert.equal(f(5, 4096, 1), -13);
+            const fd = f(5, 4096, 0x880);
+            assert.ok(fd >= 3);
+            const other = f(62, fd, 0, 0);
+            assert.ok(other > fd);
+            assert.equal(f(6, fd), 0);
+            const view = new DataView(page.buffer, page.byteOffset);
+            view.setInt32(128, other, true);
+            view.setInt16(132, 1, true);
+            assert.equal(pollFiles(4224, 1, 0), 1);
+            assert.equal(view.getInt16(134, true), 1);
+            assert.equal(f(3, other, 8192, 1), -14);
+            assert.equal(f(3, other, 5120, 64), 64);
+            assert.notDeepEqual(page.slice(1024,1056), page.slice(1056,1088));
+            assert.equal(f(6, other), 0);
+        }
+    }});
+});
+
 test('large guest Node executable and script arguments pass through the PI loader', pi, async () => {
     const shell = guest(cpu, undefined, ['/sbin/sh', '-c', '/usr/node/bin/node --version && dmesg']);
     shell.mountUsr = true;

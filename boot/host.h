@@ -1,6 +1,7 @@
 #pragma once
 
 #include "limits.h"
+#define BOOT_RANDOM 7
 #define BOOT_NFDS 256
 #define BOOT_CHILDREN 6
 

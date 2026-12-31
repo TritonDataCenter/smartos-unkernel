@@ -187,7 +187,7 @@ export function processCall(vm, sys, args, top, size) {
     return true;
 }
 
-function random(vm, ptr, len, flags) {
+export function random(vm, ptr, len, flags) {
     if (flags & ~3) return -22;
     len = Math.min(len, flags & 2 ? 1024 : 0x7fffffff);
     for (let offset = 0; offset < len;) {

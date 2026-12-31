@@ -1,3 +1,4 @@
+import {random} from '../process.mjs';
 import {stacks} from './stacks.mjs';
 
 const realtime = {
@@ -20,6 +21,7 @@ export async function start(module, mib = 128, read, {clock = realtime, guest} =
     const paths = {6: program, 7: '/lib/ld.so.1'};
     const user = {
         load8: addr => guest?.vm?.load8(addr) ?? -1,
+        random: (ptr, len) => random(guest.vm, ptr >>> 0, len >>> 0, 0),
         reg32: i => guest?.vm?.reg32(i) ?? 0,
         store: (addr, b) => guest?.vm?.store(addr, b) ?? -1,
         segment(addr, length, ptr, size, prot) {

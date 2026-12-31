@@ -387,6 +387,10 @@ appends the shell trace and finishes the kernel thread. The original
 boot console output is in Trace. For a fast independent session, use
 **Start shell** at any time during boot.
 
+The read-only /dev/random and /dev/urandom devices use the same browser
+Web Crypto random source as getrandom. Each read returns up to 4096 bytes.
+There is no emulated entropy pool or blocking distinction between devices.
+
 ### Interactive browser shell
 
 Select a trusted PI in the browser, then choose **Start shell** to run
