@@ -1609,3 +1609,12 @@ test('a full transcript leaves room for the next line of input', pi, async () =>
         assert.equal(sys.fileCall(3, 0, 4096, 4096), 4096);
     }});
 });
+
+test('curl loads its large PI shared libraries within the default heap', pi, async () => {
+    const runtime = guest(cpu, undefined, ['/sbin/sh', '-c', 'curl --version']);
+    runtime.mountUsr = true;
+    const {result} = await run(runtime);
+    assert.equal(result.exitCode, 0);
+    assert.match(result.output, /^curl \d+\..*libcurl\//);
+    assert.ok(result.objects.some(path => path?.includes('libcrypto')));
+});

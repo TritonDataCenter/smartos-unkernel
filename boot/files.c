@@ -13,8 +13,6 @@
 #include <sys/fdsync.h>
 #include <sys/syscall.h>
 #include <sys/errno.h>
-#include <sys/vmem.h>
-#include <vm/seg_kmem.h>
 #include "ramfile.h"
 #include "lofi.h"
 #include "datalink.h"
@@ -659,28 +657,17 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d)
 
 /* Reopen by canonical name only on the immutable archive. */
 int
-read_object(unsigned fd, void **data, size_t *len)
+open_object(unsigned fd, size_t *len)
 {
 	if (!valid(fd))
-		return EBADF;
+		return -EBADF;
 	if (files[fd]->ram || !S_ISREG(files[fd]->st.st_mode))
-		return ENOEXEC;
+		return -ENOEXEC;
 	*len = files[fd]->st.st_size;
-	if (!*len || *len > 8 * 1024 * 1024)
-		return ENOEXEC;
+	if (!*len || *len > INT32_MAX)
+		return -ENOEXEC;
 	int file = boot_open_volume(files[fd]->path, files[fd]->st.st_dev);
-	if (file < 0)
-		return EIO;
-	*data = vmem_alloc(heap_arena, *len, VM_NOSLEEP);
-	ssize_t n = *data ? bufs_ops.fsw_read(file, *data, *len) : 0;
-	bufs_ops.fsw_close(file);
-	if (!*data)
-		return ENOMEM;
-	if (n != *len) {
-		vmem_free(heap_arena, *data, *len);
-		return EIO;
-	}
-	return 0;
+	return file < 0 ? -EIO : file;
 }
 
 /* Boot archive offsets fit signed 32 bits, even for SYS_llseek. */

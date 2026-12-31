@@ -188,14 +188,16 @@ sysconfig code. boot/files.c supplies up to 256 file descriptors
 and i386 stat64 metadata. boot/object.c maps ordinary i386 ET_DYN library
 segments from the same archive, returning mmapobj_result32 records. The
 loader adapter uses a reserved address range starting at 0x60000000,
-resident kwemu pages and a maximum of 16 segments per object. It rejects
+resident kwemu pages and a maximum of 16 load segments and 128 program
+headers per object. The loader streams segments through a 128 KiB buffer,
+so a large shared library can exceed the kernel heap size. It rejects
 padding requests, writes and unsupported layouts. This path does not
 provide demand paging or general-purpose mmapobj.
 
 After /usr is mounted, libc can use read-only MAP_PRIVATE or MAP_SHARED mappings of
 immutable regular files for locale tables. Mapping snapshots the file
 without moving the open descriptor offset. The mapping must fit within
-the file and the adapter reads at most 8 MiB per file. Only immutable UFS files qualify, so all shared readers see identical
+the file and the adapter accepts at most 8 MiB per mmap request. Only immutable UFS files qualify, so all shared readers see identical
 content. The i386 mmap64 path checks the seventh argument and rejects
 offsets outside the 32-bit volume range. bootadm uses it to read the 8 KiB
 multiboot header from the PI's amd64 unix. Writable, fixed-address and
