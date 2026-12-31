@@ -1565,6 +1565,15 @@ test('guest random devices support nonblocking reads, dup and poll', pi, async (
     }});
 });
 
+test('guest exec can run both standard shell paths with -c and arguments', pi, async () => {
+    const shell = guest(cpu, undefined, ['/sbin/sh', '-c',
+        `/bin/sh -c 'print "$0 $1"' first 42 && /usr/bin/sh -c 'print "$0 $1"' second 73`]);
+    shell.mountUsr = true;
+    const {result} = await run(shell, 128);
+    assert.equal(result.exitCode, 0, result.output);
+    assert.equal(result.output, 'first 42\nsecond 73\n');
+});
+
 test('large guest Node executable and script arguments pass through the PI loader', pi, async () => {
     const shell = guest(cpu, undefined, ['/sbin/sh', '-c', '/usr/node/bin/node --version && dmesg']);
     shell.mountUsr = true;

@@ -125,6 +125,16 @@ const char *boot_executable(void) { return canonical; }
 static int
 prepare_path(pathname_t *in, char *line)
 {
+	/* The PI's /usr/bin/sh is amd64. Route both exec and #! through
+	 * the i386 recovery shell, preserving the original argument list. */
+	if (!strcmp(in->pn_path, "/usr/bin/sh") || !strcmp(in->pn_path, "/bin/sh")) {
+		const char shell[] = "/sbin/sh";
+		if (in->pn_bufsize < sizeof (shell))
+			return -ENAMETOOLONG;
+		bcopy(shell, in->pn_buf, sizeof (shell));
+		in->pn_path = in->pn_buf;
+		in->pn_pathlen = sizeof (shell) - 1;
+	}
 	pathname_t out = { .pn_buf = candidate, .pn_bufsize = sizeof (candidate) };
 	struct inode *ip;
 	int error = boot_lookup(in, &out, &ip);
@@ -157,9 +167,6 @@ prepare_image(uint32_t addr)
 	char *space = strchr(name, ' ');
 	if (space)
 		*space = 0;
-	/* The PI's /usr/bin/sh is amd64. Use its i386 recovery shell. */
-	if (!strcmp(name, "/usr/bin/sh") || !strcmp(name, "/bin/sh"))
-		name = "/sbin/sh";
 	char path[MAXPATHLEN];
 	bcopy(name, path, strlen(name) + 1);
 	in = (pathname_t){ .pn_buf = path, .pn_bufsize = sizeof (path),

@@ -114,7 +114,8 @@ reader, separate from the kernel VFS and its pathname lookup. The two
 files are limited to 32 MiB each and must fit in the available kernel
 heap. Guest exec and spawn support one level of #! with an absolute
 interpreter and one optional argument. The i386 recovery shell handles
-/bin/sh and /usr/bin/sh scripts. The PI's 32-bit Node interpreter can
+/bin/sh and /usr/bin/sh scripts and direct execs, including the
+child shells used by Node for external commands. The PI's 32-bit Node interpreter can
 run JavaScript such as `/usr/node/bin/node -e 'process.exit(6*7)'`. V8 reserves PROT_NONE memory without consuming user
 frames and commits page-aligned ranges inside that reservation with
 private anonymous MAP_FIXED. Unmapping a page releases the frame while
