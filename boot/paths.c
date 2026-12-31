@@ -12,6 +12,7 @@
 
 devid_t usr_disk;
 static int usr_mounted;
+static int mount_usr(void);
 
 __attribute__((export_name("mountUfs")))
 int
@@ -25,6 +26,21 @@ mount_ufs(uint32_t spec, uint32_t path, unsigned flags, uint32_t type)
 	if (strcmp(fs, "ufs") || strcmp(src, USR_DEVICE) || strcmp(dst, "/usr") ||
 	    !(flags & MS_RDONLY) || flags & ~(MS_RDONLY | MS_OPTIONSTR | MS_DATA))
 		return -ENOTSUP;
+	return mount_usr();
+}
+
+/* A standalone console skips the SMF method that maps /usr.lgz. */
+__attribute__((export_name("shellUsr")))
+int
+shell_usr(void)
+{
+	int err = lofi_map();
+	return err ? -err : mount_usr();
+}
+
+static int
+mount_usr(void)
+{
 	if (usr_mounted)
 		return -EBUSY;
 	struct fs *sb = &usr_disk.un_fs.di_fs;

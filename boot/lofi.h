@@ -5,6 +5,7 @@
 #define LOFI_CONTROL 3
 #define LOFI_VOLUME 4
 
+extern int lofi_map(void);
 extern int lofi_stat(const char *, struct stat64_32 *);
 extern int lofi_ioctl32(unsigned, uint32_t);
 extern int lofi_read(uint32_t, void *, unsigned);

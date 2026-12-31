@@ -67,7 +67,7 @@ function stack(vm, app, linker, program, argv, environment) {
     });
     const args = strings(argv);
     const env = strings(environment ?? (program === '/sbin/init' ? [] :
-        ['PATH=/sbin:/usr/bin', 'HOME=/', 'LOGNAME=root', 'TERM=dumb', 'PS1=smartos# ']));
+        ['PATH=/sbin:/usr/bin:/usr/sbin', 'HOME=/', 'LOGNAME=root', 'TERM=dumb', 'PS1=smartos# ']));
     const path = argv[0] === program ? args[0] : strings([program])[0];
     last.set(new TextEncoder().encode('i86pc\0'), platform % PAGE);
     crypto.getRandomValues(last.subarray(PAGE - 16));

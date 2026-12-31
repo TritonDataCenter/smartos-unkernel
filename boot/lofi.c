@@ -24,9 +24,11 @@ void *kobj_zalloc(size_t n, int flags) { return kmem_zalloc(n, KM_NOSLEEP); }
 void zmemcpy(uint8_t *dst, const uint8_t *src, unsigned n) { bcopy(src, dst, n); }
 void kobj_free(void *p, size_t n) { kmem_free(p, n); }
 
-static int
-map_volume(void)
+int
+lofi_map(void)
 {
+	if (count)
+		return EBUSY;
 	uint32_t hdr[HEADER / 4];
 	if (boot_backing(0, hdr, HEADER))
 		return EIO;
@@ -63,9 +65,7 @@ lofi_ioctl32(unsigned cmd, uint32_t ptr)
 	if (li.li_crypto_enabled || li.li_labeled || li.li_id ||
 	    strncmp(li.li_filename, USR_IMAGE, sizeof (USR_IMAGE)))
 		return -ENOTSUP;
-	if (count)
-		return -EBUSY;
-	int error = map_volume();
+	int error = lofi_map();
 	if (error)
 		return -error;
 	li.li_id = 1;

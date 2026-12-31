@@ -367,6 +367,21 @@ Select a trusted PI in the browser, then choose **Start shell** to run
 `/sbin/sh -i -p` as the worker's only process. The PI resolves that path
 to /usr/bin/i86/ksh93. The -p option skips the normal startup scripts
 and their full-screen editing setup. It grants no host permissions.
+The standalone shell maps /usr.lgz and mounts /usr read-only, independently
+of SMF. The shell path includes /sbin, /usr/bin and /usr/sbin. The boot
+diagnostic shell uses the filesystems already mounted by the guest.
+
+Run the offline command inventory against an unpacked PI with
+
+    PI=/path/to/boot_archive node --experimental-wasm-jspi tests/commands.mjs >build/commands.jsonl
+
+This enumerates executable files in the three shell directories, including
+aliases. Each path runs once without arguments in its own disposable worker
+process, with empty standard input and an eight-second host timeout. List
+absolute guest paths as arguments to test a subset. An exit can be usage
+help or a command error. Check the code and output before counting successes.
+A false exec flag can mean script fallback or image load failure.
+
 Use the up and down arrows to recall previous commands in the current shell.
 JSPI suspends the worker during a blocking console read or a poll for
 standard input. Each submitted line resumes the same guest registers,

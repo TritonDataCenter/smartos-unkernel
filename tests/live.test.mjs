@@ -1471,3 +1471,14 @@ test('pathconf and read-only ACLs expose mode bits for long listings', pi, async
     assert.match(result.output, /^lrwxrwxrwx\s+1\s+root\s+root\s+7 .* bin -> usr\/bin$/m);
     assert.match(result.output, /\nSunOS\n$/);
 });
+
+test('standalone shell mounts /usr for real guest text utilities', pi, async () => {
+    const runtime = guest(cpu, undefined, ['/sbin/sh', '-c',
+        'print $PATH; grep SmartOS /etc/release; /usr/bin/awk \'BEGIN {print 12 * 7}\'']);
+    runtime.mountUsr = true;
+    const {result} = await run(runtime);
+    assert.equal(runtime.usrStatus, 0);
+    assert.equal(result.exitCode, 0);
+    assert.match(result.output, /^\/sbin:\/usr\/bin:\/usr\/sbin\n.*SmartOS .*\n84\n$/);
+    assert.ok(result.execs.some(e => e.name === '/usr/bin/grep'));
+});

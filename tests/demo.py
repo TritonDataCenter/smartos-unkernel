@@ -26,7 +26,7 @@ with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server, sync_playwright()
         assert page.locator('#command').is_visible(), page.locator('#download').inner_text()
         output = page.locator('#output')
         for line, check in [('ls -l', 'bin -> usr/bin'), ('uname -a', 'SunOS unkernel'),
-                            ('cat /etc/release', '20261207T202507Z'),
+                            ('grep SmartOS /etc/release', '20261207T202507Z'),
                             ('print $((6*7))', '42'), ('cd /etc', None), ('pwd', '\n/etc\n'),
                             ('ls sock2path.d', 'driver%2Fnetwork%2Fbpf')]:
             page.locator('#command').fill(line)

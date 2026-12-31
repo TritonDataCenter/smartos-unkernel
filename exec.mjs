@@ -31,6 +31,7 @@ export function guest(cpu, trace, argv = ['/sbin/init'], readLine) {
         async enter(sys, files, events) {
             const interpreter = files.get('/lib/ld.so.1');
             const servers = new Map();
+            if (runtime.mountUsr) runtime.usrStatus = sys.shellUsr();
             const boot = await execute(runtime.vm, sys, files.get(program), interpreter, trace, argv,
                 readLine && (output => readLine(output, events)), runtime, events, servers);
             const input = await runtime.diagnostics?.(boot, events);

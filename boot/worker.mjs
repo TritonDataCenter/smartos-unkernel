@@ -38,6 +38,7 @@ self.onmessage = async ({data: {file, shell, line, inspect, heap = 16}}) => {
         const module = await compile('boot');
         const runtime = file && guest(await compile('cpu'), undefined,
             shell ? ['/sbin/sh', '-i', '-p'] : undefined, shell ? readLine : undefined);
+        if (runtime && shell) runtime.mountUsr = true;
         if (runtime && !shell) {
             runtime.diagnostics = offerDiagnostics;
             runtime.progress = (events, text) => {
@@ -51,6 +52,7 @@ self.onmessage = async ({data: {file, shell, line, inspect, heap = 16}}) => {
         target = 'trace';
         const last = result.shell ?? result;
         const text = (result.shell ? describe(result) + '\n\nDiagnostic shell\n' : '') +
+            (runtime.usrStatus ? 'Could not mount /usr (errno ' + -runtime.usrStatus + ')\n' : '') +
             describe({...last, output: ''});
         const summary = text.split('\n').findLast(line =>
             /^(PID \d+ · |Exited with status |Instructions retired)/.test(line));
