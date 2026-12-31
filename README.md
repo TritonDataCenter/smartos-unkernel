@@ -63,7 +63,7 @@ tail and calls swtch. The common dispatcher chooses the next thread.
 __stack_pointer in the outgoing PCB and restores the incoming C stack.
 `boot/stacks.mjs` uses JSPI to suspend and resume the corresponding wasm
 call frames. Thread numbers in the trace are kernel debugger IDs (t_did).
-The boot thread has ID 0 and owns LWP 1. The worker has ID 1 and no LWP.
+The boot thread has ID 0 and owns LWP 1. The worker has ID 1 and acquires an LWP only during user entry.
 
 The expected sequence is `0 → 1 → 0 → 1 → 0 → 1 → 0`. The boot thread
 checks its stack marker across handoffs. The worker checks boot mutex
@@ -146,7 +146,14 @@ boot.wasm instance. The illumos syscall and pathname routines use a small
 read-only lookuppn adapter in boot/paths.c. It walks absolute paths with
 the boot reader, including dot components and short UFS symlinks. It
 does not implement vnode operations or credential checks. The guest has
-its own page tables. This is still a loader test without a PID 1 process.
+its own page tables. The worker attaches a single ILP32 proc_t and klwp_t
+for the duration of user execution. The child has PID 1, parent 0, a
+bootstrap root credential and a global zone record. The common illumos
+getpid, getuid, getgid, gtime and umask use that state. It has no PID
+hash registration, fork, exit processing or working service manager.
+On PI 20260831T080059Z, init enters main, checks its zone's init PID
+and tries to create /etc/svc/volatile/init.state. These calls can be
+traced with the guest callback in exec.mjs.
 
 The worker answers page-size and tick-frequency requests with the common
 sysconfig code. boot/files.c supplies up to 29 read-only file descriptors

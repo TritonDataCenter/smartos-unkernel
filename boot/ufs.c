@@ -11,8 +11,7 @@
 #include <vm/seg_kmem.h>
 #include "host.h"
 
-__attribute__((import_module("host"), import_name("enter")))
-extern void enter_user(void);
+extern void run_process(void);
 
 extern struct boot_fs_ops bufs_ops;
 int bootrd_debug;
@@ -72,7 +71,7 @@ read_archive(void)
 		__builtin_trap();
 	read_elf("/sbin/init", 6);
 	read_elf("/lib/ld.so.1", 7);
-	enter_user();
+	run_process();
 	if (bufs_ops.fsw_unmountroot())
 		__builtin_trap();
 }

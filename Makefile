@@ -33,7 +33,7 @@ audit: $(HEADERS)
 site: all
 	mkdir -p build/site/boot
 	cp boot/start.mjs boot/stacks.mjs boot/worker.mjs build/site/boot/
-	cp index.html exec.mjs archive.mjs build/cpu.wasm build/kernel.wasm build/boot.wasm build/site/
+	cp index.html process.mjs exec.mjs archive.mjs build/cpu.wasm build/kernel.wasm build/boot.wasm build/site/
 
 serve: site
 	python3 -m http.server 8048 --bind 127.0.0.1 --directory build/site

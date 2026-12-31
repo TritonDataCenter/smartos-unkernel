@@ -32,9 +32,9 @@ STREAMS initialization and the shell.</p>
 <p>Choose a trusted, unpacked <code>boot_archive</code> to restart with the illumos UFS boot reader.
 The image stays on this device.</p>
 <input type="file" aria-label="SmartOS boot archive">
-<h2>x86 runtime linker</h2>
-<p>The kernel worker calls kwemu to run the 32-bit linker
-for <code>/sbin/init</code> until the first unsupported system call.</p>
+<h2>SmartOS init</h2>
+<p>The worker runs the archive’s 32-bit linker, libc and <code>/sbin/init</code>
+as a single process in kwemu. The trace ends at the first unsupported operation.</p>
 <pre id="trace" role="status" aria-label="Linker trace"></pre>
 </main>
 <script type="module">

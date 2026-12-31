@@ -1,0 +1,52 @@
+// Initial LWP calls on the live kernel path. Return false for unsupported
+// operations so the debugger preserves the caller's registers.
+export function processCall(vm, sys, args, top, size) {
+    const [a, b, c] = args;
+    const call = Number(vm.ax());
+    switch (call) {
+        case 13: case 60: case 227:
+            vm.result32(sys.processInfo(call, ...args));
+            break;
+        case 20: case 24: case 47: case 164:
+            vm.pair32(sys.identity(call));
+            break;
+        case 50:
+            if (a !== 41) return false;
+            vm.result32(vm.fpstart(b, c, args[3]));
+            break;
+        case 100:
+            if (![0, 2, 3].includes(a)) return false;
+            vm.result32(sys.context32(a, b, top - size, top));
+            break;
+        case 126:
+            vm.result32(random(vm, a, b, c));
+            break;
+        case 129:
+            if (a !== 3) return false;
+            vm.result32(sys.stackLimit(b, size));
+            break;
+        case 166:
+            if (a !== 0) return false;
+            vm.result32(vm.private32(b, c));
+            break;
+        case 172:
+            vm.result32(sys.broadcast(a));
+            break;
+        default:
+            return false;
+    }
+    return true;
+}
+
+function random(vm, ptr, len, flags) {
+    if (flags & ~3) return -22;
+    len = Math.min(len, flags & 2 ? 1024 : 0x7fffffff);
+    for (let offset = 0; offset < len;) {
+        const bytes = crypto.getRandomValues(new Uint8Array(Math.min(len - offset, 4096)));
+        for (const b of bytes) {
+            if (ptr > 0xffffffff || vm.store(ptr++, b) < 0) return -14;
+            offset++;
+        }
+    }
+    return len;
+}

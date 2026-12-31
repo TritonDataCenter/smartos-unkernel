@@ -120,6 +120,14 @@ realtime(uint32_t seconds, uint32_t nanoseconds)
 	regs.gpr[2] = nanoseconds;
 }
 
+EXPORT(pair32) void
+pair32(uint64_t values)
+{
+	regs.gpr[0] = (uint32_t)values;
+	regs.gpr[2] = values >> 32;
+	regs.rflags &= ~1ULL;
+}
+
 /* User memory belongs to kwemu. Never treat a guest VA as a wasm pointer. */
 EXPORT(store) int
 store(uint32_t va, uint32_t value)
@@ -222,4 +230,19 @@ reg32(unsigned i)
 	case 18: return regs.ss;
 	default: return 0;
 	}
+}
+
+/* SI86FPSTART uses the low byte of fp_kind (FP_387) plus a separate
+ * SSE result. kwemu keeps both control words in the execution state. */
+EXPORT(fpstart) int
+fpstart(uint32_t addr, uint32_t cw, uint32_t mxcsr)
+{
+	if (addr > 0xfffffffc)
+		return -14;
+	for (unsigned i = 0; i < 4; i++)
+		if (store(addr + i, i == 0 ? 3 : 0))
+			return -14;
+	regs.fpu_cw = (uint16_t)cw;
+	regs.mxcsr = mxcsr & 0xffff;
+	return 1;
 }

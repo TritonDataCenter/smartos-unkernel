@@ -1,3 +1,4 @@
+import {processCall} from './process.mjs';
 import {openArchive} from './archive.mjs';
 
 const PAGE = 4096;
@@ -115,7 +116,7 @@ function execute(vm, sys, executable, interpreter, trace) {
         throw Error('Cannot initialize i386 thread pointer');
     if (sys && !sys.initArenas()) throw Error('vmem_init failed');
     const queries = [], mappings = [], paths = [], objects = [];
-    const fds = new Map();
+    const fds = new Map(), opens = [];
     let event, args, clocks = 0;
     for (let step = 0; step <= 512; step++) {
         event = vm.run(1_000_000);
@@ -141,20 +142,19 @@ function execute(vm, sys, executable, interpreter, trace) {
                 page(vm, base + off, flags);
             mappings.push({base, length, prot});
             vm.result32(base);
-        } else if (sys?.context32 && event === 256 && vm.ax() === 100n && [0, 2, 3].includes(args[0])) {
-            vm.result32(sys.context32(args[0], args[1], TOP - STACK, TOP));
-        } else if (sys?.stackLimit && event === 256 && vm.ax() === 129n && args[0] === 3) {
-            vm.result32(sys.stackLimit(args[1], STACK));
-        } else if (sys?.config && event === 256 && vm.ax() === 166n && args[0] === 0) {
-            vm.result32(vm.private32(args[1], args[2]));
+        } else if (sys?.identity && event === 256 && processCall(vm, sys, args, TOP, STACK)) {
+            continue;
         } else if (sys?.mapObject && event === 256 && vm.ax() === 127n) {
             const result = sys.mapObject(...args);
             if (!result) objects.push(fds.get(args[0]));
             vm.result32(result);
         } else if (sys?.fileCall && event === 256 && [5, 6, 215, 217, 225].includes(Number(vm.ax()))) {
             const result = sys.fileCall(Number(vm.ax()), ...args.slice(0, 3));
-            if (result >= 0 && (vm.ax() === 5n || vm.ax() === 225n))
-                fds.set(result, readPath(vm, args[0]));
+            if (vm.ax() === 5n || vm.ax() === 225n) {
+                const path = readPath(vm, args[0]);
+                opens.push({path, result});
+                if (result >= 0) fds.set(result, path);
+            }
             if (result === 0 && vm.ax() === 6n) fds.delete(args[0]);
             vm.result32(result);
         } else if (sys?.config && event === 256 && vm.ax() === 137n) {
@@ -176,7 +176,7 @@ function execute(vm, sys, executable, interpreter, trace) {
         }
     }
     const path = event === 256 && vm.ax() === 209n ? readPath(vm, args[0]) : undefined;
-    return {path, paths, objects, args, queries, mappings, interpreter: app.interp, entry: linker.entry, clocks, event,
+    return {path, paths, opens, objects, args, queries, mappings, interpreter: app.interp, entry: linker.entry, clocks, event,
         pc: Number(vm.pc()), eax: Number(vm.ax()), fault: event === 2 ? Number(vm.fault()) : undefined,
         instructions: Number(vm.count())};
 }
@@ -195,6 +195,7 @@ export function describe(result) {
         ...result.mappings.map(m => 'vmem reserved ' + m.length + ' bytes (rounded to pages) at ' + hex(m.base)),
         ...result.paths.map(p => 'resolvepath(' + p.path + ') returned ' + p.result),
         ...result.objects.map(path => 'mmapobj · ' + path),
+        ...result.opens.map(o => 'open(' + o.path + ') returned ' + o.result),
         'Instructions retired by kwemu · ' + result.instructions,
         stop + ' · stopped at PC ' + hex(result.pc),
         ...(result.path ? ['Requested path · ' + result.path] : [])

@@ -100,3 +100,37 @@ test('initial user stack limit and stack registration share the guest address sp
         assert.equal(data.getUint32(0, true), 4120);
     }});
 });
+
+test('stock init enters main, queries its zone and opens the state file', pi, async () => {
+    const calls = [], times = [];
+    const {result} = await run(guest(cpu, (_, call, args) => {
+        if (call === 13) times.push(args[3]);
+        if (call === 227) calls.push(args.slice(0, 3));
+    }));
+    assert.equal(times[0], 0x80596ff); // main after time@plt
+    assert.ok(calls.some(([op, id, attr]) => op === 2 && id === 0 && attr === 7));
+    assert.ok(result.opens.some(o => o.path === '/etc/svc/volatile/init.state'));
+});
+
+test('the worker exposes one process with its own mask and global zone', pi, async () => {
+    const {vm} = guest(cpu);
+    const page = new Uint8Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
+    await run({vm, enter(sys) {
+        assert.equal(sys.identity(20), 1n);
+        assert.equal(sys.identity(164), 1n);
+        assert.equal(sys.identity(24), 0n);
+        assert.equal(sys.identity(47), 0n);
+        assert.equal(sys.processInfo(60, 0o7777), 0o22);
+        assert.equal(sys.processInfo(60, 0o22), 0o777);
+        assert.equal(sys.processInfo(227, 2, 0, 7, 4096, 4), 4);
+        assert.equal(page[0], 1);
+        assert.equal(sys.processInfo(227, 2, 0, 7, 8192, 4), -14);
+        assert.equal(sys.broadcast(8192), -14);
+        page[3] = 1;
+        assert.equal(sys.broadcast(4096), 0);
+        assert.equal(page[3], 0);
+        assert.equal(vm.fpstart(4096, 0x137f, 0x1f80), 1);
+        assert.equal(page[0], 3);
+        assert.equal(vm.fpstart(8192, 0, 0), -14);
+    }});
+});

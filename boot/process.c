@@ -1,0 +1,114 @@
+/* One resident i386 process during the boot worker's user entry. The worker
+ * owns its LWP until the host returns. No fork, pid hash or reaper yet. */
+#include <sys/param.h>
+#include <sys/systm.h>
+#include <sys/proc.h>
+#include <sys/cred_impl.h>
+#include <sys/syscall.h>
+#include <sys/cpuvar.h>
+#include <sys/zone.h>
+#include <sys/errno.h>
+#include <vm/as.h>
+
+__attribute__((import_module("host"), import_name("enter")))
+extern void enter_user(void);
+extern int64_t getpid(void), getuid(void), getgid(void);
+
+static struct pid parent_id, child_id = { .pid_id = 1, .pid_ref = 1 };
+static struct plock lock;
+static struct as space;
+static zone_t boot_zone = { .zone_id = GLOBAL_ZONEID, .zone_name = "global" };
+static struct cred root = { .cr_ref = 2, .cr_zone = &boot_zone };
+static klwp_t initial;
+static proc_t child;
+
+void
+run_process(void)
+{
+	kthread_t *t = curthread;
+	proc_t *p = &child;
+	if (curproc != &p0 || t->t_lwp || CPU->cpu_lwp || p0.p_child)
+		__builtin_trap();
+	p0.p_pidp = &parent_id;
+	p0.p_child = p;
+	p->p_parent = &p0;
+	p->p_ppid = p0.p_pid;
+	p->p_pidp = &child_id;
+	p->p_lockp = &lock;
+	p->p_zone = &boot_zone;
+	boot_zone.zone_proc_initpid = p->p_pid;
+	PTOU(p)->u_cmask = 022;
+	p->p_model = DATAMODEL_ILP32;
+	p->p_as = &space;
+	p->p_stat = SRUN;
+	p->p_tlist = t;
+	p->p_lwpid = p->p_lwpcnt = p->p_lwprcnt = 1;
+	initial.lwp_thread = t;
+	initial.lwp_procp = p;
+
+	kthread_t *forward = t->t_forw, *back = t->t_back;
+	id_t tid = t->t_tid;
+	cred_t *cred = t->t_cred;
+	t->t_procp = p;
+	t->t_plockp = &p->p_lock;
+	t->t_cred = p->p_cred = &root;
+	t->t_tid = p->p_lwpid;
+	t->t_forw = t->t_back = t;
+	CPU->cpu_lwp = t->t_lwp = &initial;
+	enter_user();
+	if (curthread != t || curproc != p || CPU->cpu_lwp != &initial)
+		__builtin_trap();
+	CPU->cpu_lwp = t->t_lwp = NULL;
+	t->t_forw = forward;
+	t->t_back = back;
+	t->t_tid = tid;
+	t->t_cred = cred;
+	t->t_plockp = &p0.p_lock;
+	t->t_procp = &p0;
+	p0.p_child = NULL;
+	p->p_tlist = NULL;
+	p->p_stat = 0;
+}
+
+__attribute__((export_name("identity")))
+int64_t
+identity(int call)
+{
+	if (curproc != &child)
+		__builtin_trap();
+	switch (call) {
+	case SYS_getpid: return getpid();
+	case SYS_getuid: return getuid();
+	case SYS_getgid: return getgid();
+	case SYS_lwp_self: return curthread->t_tid;
+	default: return -ENOSYS;
+	}
+}
+
+extern int umask(int);
+extern time_t gtime(void);
+
+__attribute__((export_name("processInfo")))
+int
+process_info(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t e)
+{
+	if (curproc != &child)
+		__builtin_trap();
+	switch (call) {
+	case SYS_time:
+		return gtime();
+	case SYS_umask:
+		return umask(a);
+	case SYS_zone:
+		if (a == ZONE_LOOKUP && !b)
+			return boot_zone.zone_id;
+		if (a == ZONE_GETATTR && b == boot_zone.zone_id && c == ZONE_ATTR_INITPID) {
+			pid_t id = boot_zone.zone_proc_initpid;
+			int err = copyout(&id, (void *)(uintptr_t)d, e < sizeof (id) ? e : sizeof (id));
+			return err ? -err : (int)sizeof (id);
+		}
+		return -ENOTSUP;
+	default:
+		return -ENOSYS;
+	}
+}
