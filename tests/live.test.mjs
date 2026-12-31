@@ -93,8 +93,9 @@ test('initial user stack limit and stack registration share the guest address sp
 });
 
 test('stock init launches configd and checkpoints the archive repository byte for byte', pi, async () => {
-    const calls = [], times = [], lwps = [], ports = [];
+    const calls = [], times = [], lwps = [], ports = [], unmaps = [];
     const runtime = guest(cpu, (_, call, args) => {
+        if (call === 117) unmaps.push(args[0]);
         if (call === 182) ports.push(args[0]);
         if (call === 159 || call === 162) lwps.push([call, ...args.slice(0, 2)]);
         if (call === 13) times.push(args[3]);
@@ -155,6 +156,8 @@ test('stock init launches configd and checkpoints the archive repository byte fo
     assert.doesNotMatch(result.output, /Fatal error:|Could not create thread/);
     assert.ok(result.deferred >= 1);
     assert.ok(result.doorCalls > 40000, 'restarter uses the repository session door');
+    assert.ok(unmaps.some(base => base >= 0x60000000), 'linker unloads object pages');
+    assert.ok(result.opens.some(o => o.path?.endsWith('/system-filesystem-root:default.log')));
     assert.equal(ports[0], 0x100);
     assert.ok(result.children.some(child => child.pid === 6 && child.code === 0));
     assert.ok(!result.children.some(child => child.pid === 7));

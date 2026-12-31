@@ -125,6 +125,9 @@ export function processCall(vm, sys, args, top, size) {
         case 107:
             vm.result32(sys.wait32(...args));
             break;
+        case 117:
+            vm.result32(vm.unmap32(a, b));
+            break;
         case 116:
             vm.result32(vm.protect32(a, b, c));
             break;

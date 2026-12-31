@@ -15,8 +15,21 @@ static struct kw_x64_regs regs;
 static _Alignas(PAGE) uint64_t ram[NPAGES][PAGE / 8];
 static unsigned next = 2; /* Reserve frame zero and the root table. */
 
-/* Frames are allocated in increasing order and never recycled. The
- * fresh fork destination already contains zeros in the unused range. */
+/* Recycle leaf frames below the high-water mark. Fork skips only
+ * untouched RAM, preserving the free list stored inside released pages. */
+static unsigned free_frame;
+
+static unsigned
+alloc_frame(void)
+{
+	if (!free_frame)
+		return next < NPAGES ? next++ : 0;
+	unsigned frame = free_frame;
+	free_frame = ram[frame][0];
+	__builtin_memset(ram[frame], 0, PAGE);
+	return frame;
+}
+
 EXPORT(unusedStart) uintptr_t unused_start(void) { return (uintptr_t)(ram + next); }
 EXPORT(unusedEnd) uintptr_t unused_end(void) { return (uintptr_t)(ram + NPAGES); }
 
@@ -31,9 +44,10 @@ walk(uint64_t va, unsigned flags)
 	for (int shift = 39; shift >= 12; shift -= 9) {
 		uint64_t *pte = &table[(va >> shift) & 511];
 		if (!*pte) {
-			if (!flags || next == NPAGES)
+			unsigned frame = flags ? alloc_frame() : 0;
+			if (!frame)
 				return 0;
-			*pte = PTE(next++);
+			*pte = PTE(frame);
 			if (shift == 12) {
 				*pte |= 0xd0 | ((flags & 4) >> 1) |
 				    ((flags & 2) << 1) | ((flags & 1) << 3);
@@ -268,6 +282,27 @@ fpstart(uint32_t addr, uint32_t cw, uint32_t mxcsr)
 	regs.fpu_cw = (uint16_t)cw;
 	regs.mxcsr = mxcsr & 0xffff;
 	return 1;
+}
+
+/* munmap tolerates holes and rounds the last page up. */
+EXPORT(unmap32) int
+unmap32(uint32_t addr, uint32_t len)
+{
+	uint64_t end = (uint64_t)addr + len;
+	if ((addr & (PAGE - 1)) || !len || end > (1ULL << 32))
+		return -22;
+	for (uint64_t va = addr; va < end; va += PAGE) {
+		uint64_t *pte = walk(va, 0);
+		if (!pte)
+			continue;
+		unsigned frame = *pte >> 10;
+		*pte = 0;
+		ram[frame][0] = free_frame;
+		free_frame = frame;
+	}
+	if (cpu->phys_base)
+		kw_flush_tlb_all(cpu);
+	return 0;
 }
 
 /* mprotect uses illumos PROT_READ/WRITE/EXEC in Sv48 permission order. */

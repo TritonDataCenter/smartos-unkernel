@@ -236,9 +236,10 @@ separate 4 MiB virtual address arena starting at 0x40000000. The loader
 test uses that arena for private anonymous mappings only. Each request
 gets fresh, resident 4 KiB frames in the CPU module. A mapping failure
 aborts the entire instance. The test exercises vmem_free separately.
-The guest cannot unmap pages yet. This is a narrow adapter for the loader,
-not the full smmap32, as_map and segvn path. The next filesystem request
-needs kernel pathname lookup and VFS support.
+The live i386 worker handles munmap for runtime linker unloads. It drops
+page table entries, flushes kwemu translations and zeroes recycled frames
+before reuse. Anonymous virtual reservations stay allocated until exec or
+exit. Full smmap32, as_map and segvn integration remains pending.
 
 early.c assumes one CPU with cooperative switching. Mutexes check ownership.
 There is no periodic interrupt, background reclamation or kstats.
@@ -348,8 +349,8 @@ The bootstrap fork adapter supports one foreground child per parent and four
 child slots per worker, including waiting servers. At forksys, the
 worker copies the stopped kwemu instance into a second instance. Like
 Unkernel's snapshot handling of free pages, it skips untouched RAM.
-The frame allocator grows monotonically, so the unused region is one
-interval. The copy includes the CPU data on both sides. It runs
+The allocator keeps recycled frames below its high-water mark, so
+the untouched region is one interval. The copy includes the CPU data on both sides. It runs
 the child first with its own proc_t, LWP, memory and descriptor table.
 Open file descriptions, including offsets, are shared. A successful exec
 replaces the guest CPU and image, resets caught signals and closes marked

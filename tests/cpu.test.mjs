@@ -51,6 +51,31 @@ test('i386 GS accesses the thread descriptor and exposes the illumos selector', 
     assert.equal(vm.reg32(17), 0x2ff0);
 });
 
+test('munmap flushes cached code and recycles clean frames across holes', () => {
+    const vm = cpu();
+    const code = vm.map(4096n, 5);
+    new Uint8Array(vm.memory.buffer, Number(code), 4).set([0xcd, 0x91, 0xcd, 0x91]);
+    vm.map(12288n, 6);
+    vm.map(16384n, 6);
+    vm.store(16384, 23);
+    assert.equal(vm.start(4096n, 0n, 32), 1);
+    assert.equal(vm.run(10), 256);
+    for (const [addr, len] of [[4097, 1], [4096, 0], [0xfffff000, 4097]])
+        assert.equal(vm.unmap32(addr, len), -22);
+    assert.equal(vm.load8(4096), 0xcd);
+    assert.equal(vm.unmap32(4096, 8193), 0);
+    assert.equal(vm.unmap32(4096, 1), 0);
+    assert.equal(vm.load8(12288), -1);
+    assert.equal(vm.load8(16384), 23);
+    assert.equal(vm.run(10), 2);
+    const high = vm.unusedStart();
+    assert.ok(vm.map(8192n, 6));
+    assert.equal(vm.map(4096n, 6), code);
+    assert.equal(vm.unusedStart(), high);
+    assert.equal(vm.load8(4098), 0);
+    assert.equal(vm.load8(8192), 0);
+});
+
 test('mprotect checks every page before changing write access', () => {
     const vm = cpu();
     vm.map(4096n, 5);
