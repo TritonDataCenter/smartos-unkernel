@@ -1,9 +1,10 @@
 # Link only services reachable from the early boot entry. Missing services
 # referenced before our explicit halt are fatal link errors.
 BOOT_LOCAL = boot/entry.c boot/platform.c boot/heap.c boot/cache.c \
-    boot/threads.c boot/switch.c boot/sched_support.c boot/ufs.c boot/support.c early.c
+    boot/threads.c boot/switch.c boot/sched_support.c boot/clock.c boot/ufs.c boot/support.c early.c
 BOOT_SRC = $(BOOT_LOCAL) \
     $(addprefix $(UTS)/common/os/,cpu.c lgrp_topo.c vmem.c strext.c bitmap.c project.c) \
+    $(UTS)/common/os/condvar.c $(UTS)/common/os/sleepq.c \
     $(UTS)/common/syscall/lgrpsys.c \
     $(UTS)/common/disp/disp.c $(UTS)/common/disp/disp_lock.c $(UTS)/common/disp/sysclass.c \
     $(UTS)/../common/avl/avl.c \

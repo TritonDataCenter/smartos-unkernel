@@ -32,7 +32,13 @@ handoff(void)
 		__builtin_trap();
 }
 
-static unsigned progress;
+static kmutex_t gate;
+static kcondvar_t ready;
+extern void idle_until_timeout(void);
+
+/* sys_nullsys has no parameters. Wasm checks indirect call signatures. */
+static void sys_sleep(kthread_t *t) {}
+
 
 static void
 worker(void)
@@ -40,13 +46,29 @@ worker(void)
 	if (curthread == &t0 || curproc != &p0 || curthread->t_lwp != NULL ||
 	    mutex_owner(&ualock) != &t0 || mutex_tryenter(&ualock))
 		__builtin_trap();
-	progress = 1;
-	handoff();
-	if (progress != 2)
+	mutex_enter(&gate);
+	clock_t left = cv_timedwait(&ready, &gate, ddi_get_lbolt() + 6000);
+	if (left <= 0 || !mutex_owned(&gate) || curthread->t_sleepq)
 		__builtin_trap();
+	report(10, curthread->t_did, left);
+	hrtime_t then = gethrtime();
+	left = cv_timedwait_hires(&ready, &gate, nsec_per_tick, nsec_per_tick, 0);
+	hrtime_t elapsed = gethrtime() - then;
+	if (left != -1 || elapsed < nsec_per_tick || !mutex_owned(&gate) ||
+	    curthread->t_sleepq || curthread->t_wchan)
+		__builtin_trap();
+	mutex_exit(&gate);
+	report(11, curthread->t_did, elapsed / 1000000);
 	if (use_archive)
 		read_archive();
-	progress = 3;
+}
+
+static void
+check_asleep(kthread_t *t)
+{
+	if (t->t_state != TS_SLEEP || !t->t_sleepq || t->t_wchan != (caddr_t)&ready ||
+	    mutex_owner(&gate) || CPU->cpu_disp->disp_nrunnable)
+		__builtin_trap();
 }
 
 _Noreturn void
@@ -56,6 +78,9 @@ threads_ready(void)
 	caddr_t stack = vmem_alloc(heap_arena, size, VM_NOSLEEP);
 	if (!stack)
 		__builtin_trap();
+	cv_init(&ready, NULL, CV_DEFAULT, NULL);
+	mutex_init(&gate, NULL, MUTEX_DEFAULT, NULL);
+	sys_classfuncs.thread.cl_sleep = sys_sleep;
 	t0.t_clfuncs = &sys_classfuncs.thread;
 	t0.t_cid = syscid;
 	t0.t_proj = project_hold(proj0p);
@@ -70,11 +95,17 @@ threads_ready(void)
 	    t->t_clfuncs != t0.t_clfuncs)
 		__builtin_trap();
 	handoff();
-	if (progress != 1 || t->t_state != TS_RUN)
-		__builtin_trap();
-	progress = 2;
+	check_asleep(t);
+	mutex_enter(&gate);
+	cv_signal(&ready);
+	mutex_exit(&gate);
 	handoff();
-	if (progress != 3 || t->t_state != TS_STOPPED || t->t_lockp != &stop_lock ||
+	check_asleep(t);
+	idle_until_timeout();
+	handoff();
+	cv_destroy(&ready);
+	mutex_destroy(&gate);
+	if (t->t_state != TS_STOPPED || t->t_lockp != &stop_lock ||
 	    CPU->cpu_disp->disp_nrunnable || CPU->cpu_disp->disp_maxrunpri != -1 ||
 	    !mutex_owned(&ualock))
 		__builtin_trap();

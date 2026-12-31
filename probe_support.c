@@ -7,6 +7,12 @@
 
 kthread_t *threadp(void) { return &t0; }
 
+hrtime_t gethrtime(void) { return 0; }
+void cv_init(kcondvar_t *c, char *s, kcv_type_t kind, void *arg) { bzero(c, sizeof (*c)); }
+void cv_broadcast(kcondvar_t *c) {}
+void cv_destroy(kcondvar_t *c) {}
+void cv_wait(kcondvar_t *c, kmutex_t *m) { __builtin_trap(); }
+
 void kmem_reap(void) {}
 void kmem_reap_idspace(void) {}
 void *kmem_cache_alloc(kmem_cache_t *c, int flags) { __builtin_trap(); }

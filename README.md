@@ -47,8 +47,8 @@ The build in boot.mk uses link-time optimization. The declaration of
 startup as noreturn drops the unreachable remainder of main, and inlining
 the two lgroup stages drops the unused NUMA and later boot paths.
 There are no unresolved kernel imports in this module. The only host
-callbacks are reporting, halt, a synchronous read-only block device and
-stack suspension. The partial object link below is still incomplete.
+callbacks are reporting, halt, synchronous block reads, clocks, timer
+suspension and stack suspension. The partial object link below is still incomplete.
 
 ### Two kernel threads
 
@@ -65,16 +65,27 @@ __stack_pointer in the outgoing PCB and restores the incoming C stack.
 call frames. Thread numbers in the trace are kernel debugger IDs (t_did).
 The boot thread has ID 0 and owns LWP 1. The worker has ID 1 and no LWP.
 
-The expected sequence is `0 → 1 → 0 → 1 → 0`. Each thread checks a local
-marker across suspension. The worker checks boot mutex ownership, yields,
-then reads the optional archive on its own stack. On return, thread_stop
+The expected sequence is `0 → 1 → 0 → 1 → 0 → 1 → 0`. The boot thread
+checks its stack marker across handoffs. The worker checks boot mutex
+ownership and sleeps twice using illumos condvar.c and sleepq.c.
+The first cv_timedwait wakes via cv_signal and cancels its deadline.
+The second wait expires after one tick (10 ms). The worker verifies
+mutex reacquisition and sleep queue removal before reading the optional
+archive on its own stack. On return, thread_stop
 leaves it stopped and swtch resumes the boot thread. The last line reads
 the CPU switch counter and queue depth. A worker error rejects the run.
+
+The platform clock in boot/clock.c uses monotonic time for lbolt and
+deadlines, and wall time for thread creation. It supports one outstanding
+relative realtime callout at tick resolution. With no queued work the
+boot thread suspends via JSPI, rechecks the deadline on return and runs
+the cv_wakeup callback. The normal setrun path makes the worker runnable.
+The SYS sleep hook has a typed no-op to satisfy wasm indirect calls.
 
 Only this pair runs. There is no preemption, interrupt delivery, blocking
 on contended locks, idle loop or reaper. The thread, turnstile and stack
 live until the instance is discarded. Early scheduler support in
-`boot/sched_support.c` assumes one CPU, zero ticks and no microstate
+`boot/sched_support.c` assumes one CPU and no microstate
 accounting, processor groups or tracing. This test bypasses the rest of
 thread_init, including credentials, zones and resource controls.
 
@@ -183,9 +194,9 @@ not the full smmap32, as_map and segvn path. The next filesystem request
 needs kernel pathname lookup and VFS support.
 
 early.c assumes one CPU with cooperative switching. Mutexes check ownership.
-There are no clock ticks, waiters, background reclamation or kstats.
+There is no periodic interrupt, background reclamation or kstats.
 Only the separate linker test uses probe_support.c in place of kmem.
-Unsupported waits and probe cache allocations trap. Replace this support
+The separate probe still traps on waits and cache allocations. Replace this support
 before enabling preemption. Tests cover arena exhaustion, reuse, coalescing and
 access across a page boundary.
 

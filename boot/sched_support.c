@@ -41,10 +41,7 @@ void membar_enter(void) { __atomic_signal_fence(__ATOMIC_SEQ_CST); }
 void membar_producer(void) { __atomic_signal_fence(__ATOMIC_RELEASE); }
 void atomic_add_64(volatile uint64_t *p, int64_t n) { *p += n; }
 
-/* No ticks, per-zone microstate accounting or processor groups yet. */
-clock_t ddi_get_lbolt(void) { return 0; }
-time_t gethrestime_sec(void) { return 0; }
-hrtime_t gethrtime_unscaled(void) { return 0; }
+/* No per-zone microstate accounting or processor groups yet. */
 uint_t cpu_update_pct(kthread_t *t, hrtime_t now) { return t->t_pctcpu; }
 void restore_mstate(kthread_t *t) { t->t_waitrq = 0; }
 void pg_ev_thread_swtch(cpu_t *cp, hrtime_t now, kthread_t *a, kthread_t *b) {}
@@ -67,5 +64,9 @@ void __dtrace_probe___cpu_sysinfo_intrblk(uint_t n, uint64_t *p, cpu_t *cp)
 void poke_cpu(int id) { __builtin_trap(); }
 pri_t smt_adjust_cpu_score(kthread_t *t, cpu_t *cpu, pri_t pri) { __builtin_trap(); }
 int pg_cmt_can_migrate(cpu_t *a, cpu_t *b) { __builtin_trap(); }
-void scalehrtime(hrtime_t *t) { __builtin_trap(); }
+
 void __dtrace_probe_steal(uintptr_t t, uintptr_t a, uintptr_t b) { __builtin_trap(); }
+void __dtrace_probe___sched_sleep(void) {}
+void __dtrace_probe___sched_wakeup(uintptr_t t) {}
+int new_mstate(kthread_t *t, int state) { __builtin_trap(); }
+void waitq_setrun(kthread_t *t) { __builtin_trap(); }

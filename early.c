@@ -47,10 +47,6 @@ mutex_exit(kmutex_t *m)
 }
 
 void mutex_destroy(kmutex_t *m) { if (mutex_owner(m)) __builtin_trap(); }
-void cv_init(kcondvar_t *c, char *s, kcv_type_t kind, void *arg) { bzero(c, sizeof (*c)); }
-void cv_broadcast(kcondvar_t *c) {}
-void cv_destroy(kcondvar_t *c) {}
-void cv_wait(kcondvar_t *c, kmutex_t *m) { __builtin_trap(); }
 
 /* No kernel statistics or stack tracing at this stage. */
 kstat_t *
@@ -63,7 +59,6 @@ kstat_create(const char *m, int i, const char *n, const char *cl,
 void kstat_install(kstat_t *k) { __builtin_trap(); }
 void kstat_delete(kstat_t *k) { if (k) __builtin_trap(); }
 int getpcstack(pc_t *stack, int n) { return 0; }
-hrtime_t gethrtime(void) { return 0; }
 void panic(const char *fmt, ...) { __builtin_trap(); }
 void cmn_err(int level, const char *fmt, ...) { __builtin_trap(); }
 

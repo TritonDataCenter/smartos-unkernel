@@ -6,9 +6,12 @@ import {openArchive} from '../archive.mjs';
 
 const module = new WebAssembly.Module(readFileSync('build/boot.wasm'));
 
-test('early startup imports only block reads, stack switching, reporting and halt', () => {
+const rawClock = {now: () => 0n, seconds: () => 0n, idle() { assert.fail('unexpected idle'); }};
+
+test('early startup imports only clock, disk, suspension, reporting and halt', () => {
     const imports = WebAssembly.Module.imports(module).map(x => x.module + '.' + x.name);
-    assert.deepEqual(imports.sort(), ['host.park', 'host.read', 'host.report', 'host.stop']);
+    assert.deepEqual(imports.sort(), ['host.idle', 'host.now', 'host.park', 'host.read',
+        'host.report', 'host.seconds', 'host.stop']);
 });
 
 test('fresh instances run main and initialize independent kernel heaps', async () => {
@@ -16,7 +19,7 @@ test('fresh instances run main and initialize independent kernel heaps', async (
         const {events, files} = await start(module, mib);
         assert.equal(files.size, 0);
         assert.deepEqual(events.slice(0, 3), [[1, 0, 1], [2, 0, 1], [3, mib * 256, mib * 1048576]]);
-        assert.equal(events.length, 10);
+        assert.equal(events.length, 14);
         assert.equal(events[3][0], 4);
         assert.equal(events[3][1], 66);
         assert.ok(events[3][2] > 0 && events[3][2] < mib * 1048576);
@@ -28,22 +31,39 @@ test('fresh instances run main and initialize independent kernel heaps', async (
 test('each instance resumes the same two kthreads, then drains the queue', async () => {
     const runs = await Promise.all([start(module, 4), start(module, 16)]);
     for (const {events} of runs) {
-        assert.deepEqual(events.slice(5), [
-            [8, 0, 1], [8, 1, 0], [8, 0, 1], [8, 1, 0], [9, 4, 0]
+        assert.deepEqual(events.slice(5).filter(e => e[0] === 8 || e[0] === 9), [
+            [8, 0, 1], [8, 1, 0], [8, 0, 1], [8, 1, 0], [8, 0, 1], [8, 1, 0], [9, 6, 0]
         ]);
-        assert.match(formatBoot(events), /4 context switches · 0 queued/);
+        assert.match(formatBoot(events), /6 context switches · 0 queued/);
     }
+});
+
+test('signal cancels the first deadline and early timer delivery retries the remainder', async () => {
+    const waits = [];
+    let ms = 0;
+    const clock = {
+        now: () => ms,
+        async idle(ns) {
+            waits.push(ns);
+            ms += waits.length === 1 ? 4 : 6;
+        }
+    };
+    const {events} = await start(module, 4, undefined, clock);
+    assert.deepEqual(waits, [10000000n, 6000000n]);
+    assert.deepEqual(events.filter(([stage]) => stage >= 10), [[10, 1, 6000], [11, 1, 10]]);
+    assert.deepEqual(events.at(-1), [9, 6, 0]);
 });
 
 test('worker exceptions reach the suspended boot thread', async () => {
     const failure = new Error('disk offline');
     await assert.rejects(start(module, 16, () => { throw failure; }), e => e === failure);
-    assert.deepEqual((await start(module)).events.at(-1), [9, 4, 0]);
+    assert.deepEqual((await start(module)).events.at(-1), [9, 6, 0]);
 });
 
 test('returning immediately on the outgoing stack fails the resume checks', () => {
     const calls = [];
     const {exports: kernel} = new WebAssembly.Instance(module, {host: {
+        ...rawClock,
         park(...args) { calls.push(args); },
         read() { assert.fail('unexpected disk read'); },
         report() {},
@@ -56,6 +76,7 @@ test('returning immediately on the outgoing stack fails the resume checks', () =
 test('a bad heap request cannot report a successful halt', async () => {
     for (const size of [0, 3, 129, 4.5]) await assert.rejects(start(module, size), RangeError);
     const {exports: kernel} = new WebAssembly.Instance(module, {host: {
+        ...rawClock,
         park() { assert.fail('unexpected context switch'); },
         read() { assert.fail('unexpected disk read'); },
         report() {},
@@ -81,10 +102,10 @@ test('boot_ufs reads both PI executables byte for byte', {skip: !process.env.PI}
             total += dst.length;
             return readSync(fd, dst, 0, dst.length, offset);
         });
-        assert.deepEqual(events.slice(5).map(e => e[0]), [8, 8, 8, 6, 7, 8, 9]);
-        assert.deepEqual(events[7], [8, 0, 1]);
-        assert.deepEqual(events[10], [8, 1, 0]);
-        assert.deepEqual(events.at(-1), [9, 4, 0]);
+        assert.deepEqual(events.slice(5).map(e => e[0]), [8, 8, 8, 10, 8, 8, 11, 6, 7, 8, 9]);
+        assert.deepEqual(events[10], [8, 0, 1]);
+        assert.deepEqual(events[14], [8, 1, 0]);
+        assert.deepEqual(events.at(-1), [9, 6, 0]);
         assert.deepEqual([...files.keys()], ['/sbin/init', '/lib/ld.so.1']);
         for (const [path, bytes] of files)
             assert.deepEqual(bytes, await reference(path));

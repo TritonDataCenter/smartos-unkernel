@@ -2,17 +2,26 @@ import {stacks} from './stacks.mjs';
 
 const paths = {6: '/sbin/init', 7: '/lib/ld.so.1'};
 
+const realtime = {
+    now: () => performance.now(),
+    idle: ns => new Promise(resolve => setTimeout(resolve, Math.ceil(Number(ns) / 1e6)))
+};
+
 // A completed early boot deliberately exits inside startup. Propagate traps
 // and unexpected returns separately so they cannot look like success.
-export async function start(module, mib = 16, read) {
+export async function start(module, mib = 16, read, clock = realtime) {
     if (!Number.isInteger(mib) || mib < 4 || mib > 128)
         throw new RangeError('Choose 4 to 128 MiB of heap');
     const threads = stacks();
+    const origin = clock.now();
     const halt = Symbol('early boot halt');
     const events = [];
     const files = new Map();
     const {exports: kernel} = new WebAssembly.Instance(module, {host: {
         park: threads.park,
+        now: () => BigInt(Math.trunc((clock.now() - origin) * 1e6)),
+        seconds: () => BigInt(Math.floor(Date.now() / 1000)),
+        idle: new WebAssembly.Suspending(ns => clock.idle(ns)),
         read(offset, ptr, size) {
             const dst = new Uint8Array(kernel.memory.buffer, Number(ptr), size);
             if (!read || read(offset >>> 0, dst) !== size)
@@ -47,6 +56,8 @@ export function formatBoot(events) {
             case 7: return 'boot_ufs · ' + paths[stage] + ' · ' + b + ' bytes';
             case 8: return 'swtch · kthread ' + a + ' → ' + b;
             case 9: return 'CPU 0 · ' + a + ' context switches · ' + b + ' queued';
+            case 10: return 'cv_signal · kthread ' + a + ' woke with ' + b + ' ticks left';
+            case 11: return 'Timer · kthread ' + a + ' woke after ' + b + ' ms';
             default: throw Error('Unknown boot stage ' + stage);
         }
     }).join('\n');

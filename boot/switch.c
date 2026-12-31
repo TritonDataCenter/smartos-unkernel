@@ -38,7 +38,8 @@ resume(kthread_t *next)
 	cpu_t *cp = CPU;
 	if (next == old || next != cp->cpu_dispthread ||
 	    next->t_cpu != cp || next->t_state != TS_ONPROC ||
-	    (old->t_state != TS_RUN && old->t_state != TS_STOPPED) ||
+	    (old->t_state != TS_RUN && old->t_state != TS_SLEEP &&
+	    old->t_state != TS_STOPPED) ||
 	    next->t_sp <= (long)next->t_stkbase || next->t_sp > (long)next->t_stk ||
 	    (next->t_sp & 15))
 		__builtin_trap();
