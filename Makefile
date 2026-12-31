@@ -25,7 +25,7 @@ audit: $(HEADERS)
 	test "$$(git -C "$(KW)" rev-parse HEAD)" = "$(REV)"
 	git -C "$(KW)" diff --exit-code HEAD -- src include build.zig build.zig.zon
 	$(CLANG) $(CFLAGS) --analyze -Xanalyzer -analyzer-output=text cpu.c
-	$(CLANG) $(KFLAGS) --analyze -Xanalyzer -analyzer-output=text kernel.c arena.c early.c
+	$(CLANG) $(KFLAGS) --analyze -Xanalyzer -analyzer-output=text kernel.c arena.c early.c probe_support.c
 	$(CLANG) $(CORE_FLAGS) --analyze -Xanalyzer -analyzer-output=text $(BOOT_LOCAL)
 
 .PHONY: site serve probe
@@ -45,7 +45,7 @@ KFLAGS = --target=wasm64-unknown-unknown -mbulk-memory -nostdinc -ffreestanding 
     -D_SYSCALL32 -D_SYSCALL32_IMPL -I$(UTS)/intel -I$(UTS)/i86pc -I$(UTS)/common \
     -I$(UTS)/common/inet -I$(UTS)/common/io
 
-KOBJS = build/kernel.o build/arena.o build/early.o build/vmem.o
+KOBJS = build/probe_support.o build/kernel.o build/arena.o build/early.o build/vmem.o
 build/kernel.wasm: $(KOBJS)
 	$(LDWASM) -mwasm64 --fatal-warnings --no-entry --export-memory $(KOBJS) -o $@
 

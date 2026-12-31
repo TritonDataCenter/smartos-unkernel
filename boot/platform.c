@@ -26,11 +26,9 @@ void lgrp_plat_config(lgrp_config_flag_t event, uintptr_t resource)
 		__builtin_trap();
 }
 
-__attribute__((import_module("host"), import_name("stop"), noreturn))
-extern void host_stop(void);
-__attribute__((import_module("host"), import_name("report")))
-extern void report(unsigned, unsigned, unsigned);
+#include "host.h"
 extern int boot_heap(unsigned);
+extern void kmem_init(void);
 unsigned heap_mib;
 
 _Noreturn void
@@ -49,7 +47,8 @@ startup(void)
 	if (!boot_heap(heap_mib))
 		__builtin_trap();
 	report(3, physmem, vmem_size(heap_arena, VMEM_FREE));
-	host_stop();
+	kmem_init();
+	__builtin_trap();
 }
 
 struct lgrp_stats lgrp_stats[1];

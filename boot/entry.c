@@ -20,7 +20,7 @@ __attribute__((always_inline)) void lgrp_config(lgrp_config_flag_t, uintptr_t, u
 static cpu_t boot_cpu;
 cpu_t *cpu[NCPU] = { &boot_cpu };
 cpupart_t cp_default;
-disp_t cpu0_disp;
+extern disp_t cpu0_disp;
 proc_t p0;
 struct plock p0lock;
 klwp_t lwp0;
@@ -46,6 +46,7 @@ boot(unsigned mib)
 	t0.t_stkbase = __stack_low;
 	t0.t_stk = __stack_high;
 	t0.t_cpu = cp;
+	t0.t_pri = cp->cpu_dispatch_pri = MAXCLSYSPRI - 3;
 	t0.t_disp_queue = cp->cpu_disp;
 	t0.t_cpupart = &cp_default;
 	t0.t_schedflag = TS_LOAD | TS_DONT_SWAP;

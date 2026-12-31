@@ -26,6 +26,16 @@ uses the common cpu_list_init, lgrp_init stages 1 and 2, and main from
 illumos. The wasm startup checks the global update lock, thread links,
 CPU membership and locality group before it grows the linear heap.
 It runs vmem_init and checks a page allocation, write and free.
+Then kmem_init constructs both generations of kernel caches using the
+illumos list, AVL, formatting and slab code. The platform uses resident
+memory, no large pages, no kstats and no /etc/system overrides.
+
+The checkpoint at the call to streams_msg_init counts live caches, then
+calls disp_cpu_init under cpu_lock. The test uses the system priority range
+plus interrupt levels and checks every queue and bitmap entry. At the
+tested revision there are 66 caches and 110 priorities. This is an
+isolated dispatcher test inside startup. STREAMS, the rest of kmem_init,
+scheduling classes and context switching have not run.
 Each instance has a fresh heap (16 MiB by default). Discard the instance
 after the host receives the intentional stop. A trap is a test failure.
 
@@ -120,7 +130,8 @@ not the full smmap32, as_map and segvn path. The next filesystem request
 needs kernel pathname lookup and VFS support.
 
 early.c assumes one non-preemptible boot thread. Mutexes check ownership.
-No caches, clock ticks, waiters, background reclamation or kstats exist.
+There are no clock ticks, waiters, background reclamation or kstats.
+Only the separate linker test uses probe_support.c in place of kmem.
 Unsupported waits and cache allocations trap. Replace this support before
 adding other threads. Tests cover arena exhaustion, reuse, coalescing and
 access across a page boundary.

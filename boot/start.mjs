@@ -24,6 +24,8 @@ export function formatBoot(events) {
             case 1: return 'illumos main → startup · CPU ' + a + ' · thread ' + b;
             case 2: return 'Locality group ' + a + ' · ' + b + ' CPU online';
             case 3: return 'vmem · ' + a + ' pages · ' + b + ' bytes free';
+            case 4: return 'kmem · ' + a + ' caches · ' + b + ' heap bytes in use';
+            case 5: return 'CPU 0 dispatcher · ' + a + ' priority levels · ' + b + ' queued';
             default: throw Error('Unknown boot stage ' + stage);
         }
     }).join('\n');

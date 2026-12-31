@@ -13,7 +13,12 @@ test('early startup has no host services beyond reporting and halt', () => {
 test('fresh instances run main and initialize independent kernel heaps', () => {
     for (const mib of [4, 16, 32, 4]) {
         const events = start(module, mib);
-        assert.deepEqual(events, [[1, 0, 1], [2, 0, 1], [3, mib * 256, mib * 1048576]]);
+        assert.deepEqual(events.slice(0, 3), [[1, 0, 1], [2, 0, 1], [3, mib * 256, mib * 1048576]]);
+        assert.equal(events.length, 5);
+        assert.equal(events[3][0], 4);
+        assert.equal(events[3][1], 66);
+        assert.ok(events[3][2] > 0 && events[3][2] < mib * 1048576);
+        assert.deepEqual(events[4], [5, 110, 0]);
         assert.match(formatBoot(events), /illumos main → startup/);
     }
 });
