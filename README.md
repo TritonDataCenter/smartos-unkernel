@@ -39,3 +39,32 @@ distributing a combined build.
    and verify the CLI after restart. Measure memory for both pairs live
    at once before assuming the browser can host them. Hardware guests and
    multi-node convergence are outside this first target.
+
+## Boot archive test
+
+    export PI=/absolute/path/to/i86pc/amd64/boot_archive
+    make probe test audit
+    make serve
+
+Go to http://127.0.0.1:8048/ and choose that file. The page reads only
+the UFS blocks it needs using the browser File API. The server exposes
+only build/site. For automated verification with Python Playwright and
+Chromium installed, run `make site && python3 tests/browser.py`.
+The PI integration test is skipped when PI is unset.
+
+The reference PI is 20260831T080059Z. The reader supports its UFS1
+layout, direct and single-indirect blocks and ordinary files. It maps
+the i386 executable and interpreter, builds a minimal initial stack,
+then enters the interpreter. One T_GETHRESTIME request is served with
+millisecond resolution. The test stops at SYS_systeminfo (139), before
+control reaches init. Newer images may use different call sequences.
+The clock response is test scaffolding. No kernel image is loaded here.
+
+## Future full-system emulation
+
+The illumos rshyve implementation calls VM_RUN from
+`crates/vmm-core/src/hdl/vcpu.rs`. A software backend would need
+privileged instructions, address translation, interrupts and timers,
+plus integration with memory and device exits. The user-mode kwemu
+frontend used here does not implement that contract. Native zones are
+the first target for the control plane.

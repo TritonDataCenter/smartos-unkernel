@@ -25,3 +25,14 @@ audit:
 	test "$$(git -C "$(KW)" rev-parse HEAD)" = "$(REV)"
 	git -C "$(KW)" diff --exit-code HEAD -- src include build.zig build.zig.zon
 	$(CLANG) $(CFLAGS) --analyze -Xanalyzer -analyzer-output=text cpu.c
+
+.PHONY: site serve probe
+site: all
+	mkdir -p build/site
+	cp index.html exec.mjs archive.mjs build/cpu.wasm build/site/
+
+serve: site
+	python3 -m http.server 8048 --bind 127.0.0.1 --directory build/site
+
+probe: all
+	node probe.mjs "$(PI)"

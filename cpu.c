@@ -111,3 +111,11 @@ EXPORT(pc) uint64_t pc(void) { return regs.rip; }
 EXPORT(ax) uint64_t ax(void) { return regs.gpr[0]; }
 EXPORT(fault) uint64_t fault(void) { return cpu->ev.addr; }
 EXPORT(count) uint64_t count(void) { return cpu->icount; }
+
+/* T_GETHRESTIME returns seconds and nanoseconds in eax and edx. */
+EXPORT(realtime) void
+realtime(uint32_t seconds, uint32_t nanoseconds)
+{
+	regs.gpr[0] = seconds;
+	regs.gpr[2] = nanoseconds;
+}

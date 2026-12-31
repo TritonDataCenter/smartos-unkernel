@@ -1,0 +1,103 @@
+import {openArchive} from './archive.mjs';
+
+const PAGE = 4096;
+const BASE = 0xd0000000;
+const TOP = 0xe0000000;
+
+function page(vm, va, flags) {
+    const ptr = vm.map(BigInt(va), flags);
+    if (!ptr) throw Error('Cannot map page at 0x' + va.toString(16));
+    return new Uint8Array(vm.memory.buffer, Number(ptr), PAGE);
+}
+
+// Load the two ELF32 objects the kernel maps for a dynamic exec.
+export function load(vm, bytes, base) {
+    const elf = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
+    const u16 = i => elf.getUint16(i, true);
+    const u32 = i => elf.getUint32(i, true);
+    if (u32(0) !== 0x464c457f || u16(4) !== 0x0101 ||
+        u16(16) !== (base ? 3 : 2) || u16(18) !== 3 || u16(42) !== 32)
+        throw Error('Expected an i386 ELF executable and interpreter');
+    const image = {entry: base + u32(24), count: u16(44)};
+    let executable = false;
+    for (let i = 0; i < image.count; i++) {
+        const p = u32(28) + 32 * i;
+        const type = u32(p), offset = u32(p + 4), va = base + u32(p + 8);
+        const size = u32(p + 16), length = u32(p + 20), flags = u32(p + 24) & 7;
+        if (type === 6) image.phdr = va;
+        if (type === 3) {
+            if (!size || bytes[offset + size - 1] !== 0) throw Error('Invalid PT_INTERP');
+            image.interp = new TextDecoder().decode(bytes.subarray(offset, offset + size - 1));
+        }
+        if (type !== 1) continue;
+        if (size > length || size + offset > bytes.length || va + length > TOP ||
+            va % PAGE !== offset % PAGE)
+            throw Error('Invalid PT_LOAD');
+        if (flags & 2) image.data ??= va;
+        if ((flags & 1) && image.entry >= va && image.entry < va + size)
+            executable = true;
+        for (let pos = -(va % PAGE); pos < length; pos += PAGE) {
+            const dest = page(vm, va + pos, flags);
+            if (pos < size)
+                dest.set(bytes.subarray(offset + pos, offset + Math.min(size, pos + PAGE)));
+        }
+    }
+    if (!executable) throw Error('Invalid entry point');
+    return image;
+}
+
+// Initial stack consumed by usr/src/cmd/sgs/rtld/i386/boot.S.
+function stack(vm, app, linker) {
+    for (let i = 16; i > 1; i--) page(vm, TOP - i * PAGE, 6);
+    const last = page(vm, TOP - PAGE, 6);
+    const path = TOP - 64, platform = TOP - 32, random = TOP - 16;
+    last.set(new TextEncoder().encode('/sbin/init\0'), path % PAGE);
+    last.set(new TextEncoder().encode('i86pc\0'), platform % PAGE);
+    crypto.getRandomValues(last.subarray(PAGE - 16));
+    const words = [
+        1, path, 0, 0, // argc, argv, empty environment
+        3, app.phdr, 4, 32, 5, app.count, 6, PAGE, 7, BASE, 8, 0, 9, app.entry,
+        25, random, 2000, 0, 2001, 0, 2002, 0, 2003, 0, 2008, platform,
+        2009, 0, 2014, path, 2016, linker.data, 2017, 0, 0, 0
+    ];
+    const sp = path - Math.ceil(words.length / 4) * 16;
+    const data = new DataView(last.buffer, last.byteOffset + sp % PAGE);
+    words.forEach((word, i) => data.setUint32(i * 4, word, true));
+    return sp;
+}
+
+export async function probe(module, archive) {
+    const read = await openArchive(archive);
+    const vm = new WebAssembly.Instance(module).exports;
+    const app = load(vm, await read('/sbin/init'), 0);
+    if (!app.phdr || app.interp !== '/lib/ld.so.1')
+        throw Error('Unsupported init interpreter or missing PT_PHDR');
+    const linker = load(vm, await read(app.interp), BASE);
+    if (!linker.data || !vm.start(BigInt(linker.entry), BigInt(stack(vm, app, linker)), 32))
+        throw Error('Cannot initialize i386');
+    let event = vm.run(1_000_000);
+    let clocks = 0;
+    while (event === 257 && vm.ax() === 5n && clocks < 16) {
+        const ms = Date.now();
+        vm.realtime(Math.floor(ms / 1000), (ms % 1000) * 1_000_000);
+        clocks++;
+        event = vm.run(1_000_000);
+    }
+    return {interpreter: app.interp, entry: linker.entry, clocks, event,
+        pc: Number(vm.pc()), eax: Number(vm.ax()), fault: event === 2 ? Number(vm.fault()) : undefined,
+        instructions: Number(vm.count())};
+}
+
+export function describe(result) {
+    const hex = n => '0x' + n.toString(16);
+    const stop = result.event === 256
+        ? 'System call ' + result.eax + (result.eax === 139 ? ' (systeminfo)' : '')
+        : 'kwemu event ' + result.event + (result.fault == null ? '' : ' at ' + hex(result.fault));
+    return [
+        'Mapped /sbin/init and ' + result.interpreter,
+        'Entered i386 runtime linker at ' + hex(result.entry),
+        'Clock requests served · ' + result.clocks,
+        'Instructions retired by kwemu · ' + result.instructions,
+        stop + ' · stopped at PC ' + hex(result.pc)
+    ].join('\n');
+}
