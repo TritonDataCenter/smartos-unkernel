@@ -17,13 +17,24 @@ async function verifiedDownload(signal, report, request) {
     }
     const buffer = new Uint8Array(size);
     let position = 0, percent = -1;
-    for await (const bytes of response.body) {
-        if (bytes.length > size - position) throw Error('Download too large');
-        buffer.set(bytes, position);
-        position += bytes.length;
-        const progress = Math.floor(position * 100 / size);
-        if (progress !== percent) report('Downloading SmartOS · ' + progress + '%');
-        percent = progress;
+    // Some WebKit versions expose a reader without an async iterator.
+    const reader = response.body.getReader();
+    try {
+        for (;;) {
+            const {done, value: bytes} = await reader.read();
+            if (done) break;
+            if (bytes.length > size - position) {
+                await reader.cancel();
+                throw Error('Download too large');
+            }
+            buffer.set(bytes, position);
+            position += bytes.length;
+            const progress = Math.floor(position * 100 / size);
+            if (progress !== percent) report('Downloading SmartOS · ' + progress + '%');
+            percent = progress;
+        }
+    } finally {
+        reader.releaseLock();
     }
     if (position !== size) throw Error('Incomplete download');
     report('Checking SHA-256…');

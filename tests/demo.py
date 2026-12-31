@@ -1,4 +1,5 @@
 """Opt-in network test for the pinned public image. Run after make site."""
+import os
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
@@ -8,7 +9,8 @@ handler = partial(SimpleHTTPRequestHandler, directory="build/site")
 with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server, sync_playwright() as playwright:
     Thread(target=server.serve_forever, daemon=True).start()
     try:
-        browser = playwright.chromium.launch()
+        engine = os.environ.get('BROWSER', 'chromium')
+        browser = playwright[engine].launch()
         page = browser.new_page(viewport={"width": 375, "height": 740})
         requests = []
         page.on("request", lambda request: requests.append(request))
@@ -71,7 +73,9 @@ with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server, sync_playwright()
         command.fill("print import-status=$?")
         command.press("Enter")
         expect(output).to_contain_text("import-status=1")
-        external = [r for r in requests if not r.url.startswith(page.url)]
+        # WebKit reports FileReaderSync reads from the local archive as blob URLs.
+        local = (page.url, 'blob:' + page.url)
+        external = [r for r in requests if not r.url.startswith(local)]
         assert external and all(r.method == 'GET' and r.url ==
             'https://us-central.manta.mnx.io/Joyent_Dev/public/SmartOS/20261207T202507Z/'
             'platform-release-20261207-20261207T202507Z.tgz' for r in external)

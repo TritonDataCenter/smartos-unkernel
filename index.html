@@ -85,6 +85,7 @@
 <input id="heap" type="range" min="0" max="9" value="3" aria-label="Kernel heap">
 <div class="marks"><span>16 MiB</span><span>128 MiB</span><span>1 GiB</span><span>8 GiB</span></div>
 <p>128 MiB by default. Larger heaps require browser support. Each x86 process has a separate 288 MiB memory limit.</p>
+<p id="compat" hidden>Compatibility mode supports up to 2 GiB of kernel heap. The guest still supports amd64.</p>
 <h3>Startup</h3>
 <label><input type="radio" name="mode" value="shell" checked> Open Korn shell directly</label>
 <p>Start the amd64 shell without starting services. Images without the amd64 shell use the i386 recovery shell.</p>

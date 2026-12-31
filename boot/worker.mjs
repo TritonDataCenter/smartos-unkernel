@@ -1,8 +1,11 @@
 import {start, formatBoot, cachedDisk} from './start.mjs';
 import {complete} from './complete.mjs';
+import {nativeSupport} from './continuations.mjs';
 import {guest, describe} from '../exec.mjs';
 
-const compile = name => WebAssembly.compileStreaming(fetch('../' + name + '.wasm'));
+const native = nativeSupport();
+const suffix = native ? '.wasm' : '32.wasm';
+const compile = name => WebAssembly.compileStreaming(fetch('../' + name + suffix));
 
 function disk(file) {
     const reader = new FileReaderSync();
@@ -65,6 +68,7 @@ self.onmessage = async ({data: {file, shell, line, inspect, completion, heap, in
     }
     let target = 'boot';
     try {
+        if (!native) postMessage({compat: true});
         const module = await compile('boot');
         runtime = file && guest(await compile('cpu'), undefined,
             shell ? ['/sbin/sh', '-i', '-p'] : undefined, shell ? readLine : undefined);

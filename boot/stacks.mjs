@@ -1,8 +1,6 @@
 // One CPU, one boot thread and one worker. The kernel chooses who runs.
-// JSPI retains their call frames while context.S saves the C stack pointers.
-export function stacks() {
-    if (!WebAssembly.Suspending || !WebAssembly.promising)
-        throw Error('WebAssembly JSPI required. Use Chromium or Node 24 with --experimental-wasm-jspi.');
+// JSPI or Asyncify retains wasm frames. context.S saves the C stack pointers.
+export function stacks({suspend, promising}) {
     const stopped = Symbol('worker stopped');
     let enter, parked, active = 0;
 
@@ -18,7 +16,7 @@ export function stacks() {
         }
     }
 
-    const park = new WebAssembly.Suspending((from, to, done) => {
+    const park = suspend((from, to, done) => {
         if (from !== active || to === from || to !== (parked?.id ?? 1))
             throw Error('Unexpected kernel thread handoff');
         active = to;
@@ -36,8 +34,8 @@ export function stacks() {
     return {
         park,
         async run(kernel, ...args) {
-            enter = WebAssembly.promising(kernel.enterThread);
-            await WebAssembly.promising(kernel.boot)(...args);
+            enter = promising(kernel.enterThread);
+            await promising(kernel.boot)(...args);
         }
     };
 }

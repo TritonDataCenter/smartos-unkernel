@@ -28,7 +28,8 @@ export function guest(cpu, trace, argv = ['/sbin/init'], readLine) {
     const runtime = {
         vm: create(), program, create,
         segment: (...args) => segment(runtime.vm, ...args),
-        async enter(sys, files, events) {
+        async enter(sys, files, events, promising) {
+            runtime.promising = promising;
             const interpreter = files.get('/lib/ld.so.1');
             runtime.kernel = sys;
             const servers = new Map();
@@ -99,9 +100,10 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
     const opens = [], children = [], execs = [], attachments = [];
     let socketRequests = 0;
     let event, args, exitCode, limit, clocks = 0, origin = 0n, instructions = 0n;
-    const clockCall = sys?.clockCall && WebAssembly.promising(sys.clockCall);
-    const waitTimer = sys?.waitTimer && WebAssembly.promising(sys.waitTimer);
-    const park = sys?.park && WebAssembly.promising(sys.park);
+    const promising = runtime?.promising ?? WebAssembly.promising;
+    const clockCall = sys?.clockCall && promising(sys.clockCall);
+    const waitTimer = sys?.waitTimer && promising(sys.waitTimer);
+    const park = sys?.park && promising(sys.park);
     const failures = [];
     function exitChild(code) {
         children.push({pid: parent.pid, code});

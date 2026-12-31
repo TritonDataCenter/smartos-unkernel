@@ -1,4 +1,5 @@
 import {random} from '../process.mjs';
+import {continuations} from './continuations.mjs';
 import {stacks} from './stacks.mjs';
 
 const realtime = {
@@ -11,7 +12,10 @@ const realtime = {
 export async function start(module, mib = 128, read, {clock = realtime, guest} = {}) {
     if (!Number.isInteger(mib) || mib < 4 || mib > 8192)
         throw new RangeError('Choose 4 to 8192 MiB of heap');
-    const threads = stacks();
+    const bridge = continuations(module);
+    if (mib > (bridge.maxMiB ?? 8192))
+        throw new RangeError('Compatibility mode supports up to 2 GiB of kernel heap.');
+    const threads = stacks(bridge);
     const origin = clock.now();
     const halt = Symbol('early boot halt');
     const events = [];
@@ -30,12 +34,14 @@ export async function start(module, mib = 128, read, {clock = realtime, guest} =
         }
     };
     const {exports: kernel} = new WebAssembly.Instance(module, {user, host: {
-        enter: new WebAssembly.Suspending(async () => { result = await guest?.enter(kernel, files, events); }),
+        enter: bridge.suspend(async () => {
+            result = await guest?.enter(kernel, files, events, bridge.promising);
+        }),
         park: threads.park,
         now: () => BigInt(Math.trunc((clock.now() - origin) * 1e6)),
         seconds: () => BigInt(Math.floor(Date.now() / 1000)),
         wallMillis: () => BigInt(Date.now()),
-        idle: new WebAssembly.Suspending(async ns => {
+        idle: bridge.suspend(async ns => {
             if (guest?.pause && guest.canStop) return guest.pause(ns);
             await clock.idle(ns);
             return 0;
@@ -70,6 +76,7 @@ export async function start(module, mib = 128, read, {clock = realtime, guest} =
         },
         stop() { throw halt; }
     }});
+    bridge.setup?.(kernel);
     const name = new TextEncoder().encode(program + '\0');
     if (!program.startsWith('/') || program.includes('\0') || name.length > 1024)
         throw RangeError('Invalid guest executable path');

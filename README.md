@@ -5,7 +5,7 @@ Run the commands below from `smartos/`. Use Zig 0.16.0, LLVM 22 with
 wasm-ld, make and Node 24 with WebAssembly memory64 and JSPI enabled.
 The boot and test targets pass `--experimental-wasm-jspi` to Node 24.
 Set `JSPI_FLAGS=` for a runtime with JSPI enabled by default. The browser
-demo also requires JSPI and memory64 (tested in Chromium 145). Set UTS
+build also needs npm for the pinned Binaryen build tool. Set UTS
 to the path of illumos-joyent's usr/src/uts directory if it is not at
 ../../illumos-joyent/usr/src/uts. Tested with e59aad51d0.
 
@@ -16,7 +16,25 @@ Set KW to an existing checkout at the revision in Makefile to reuse it.
 The stock kwemu library has no external Zig package dependencies.
 The audit checks the tracked emulator inputs and runs Clang's static
 analyzer. It does not check for published vulnerabilities in upstream
-source. There is no npm dependency tree.
+source. Run `npm audit --prefix compat` to check the browser build dependency.
+
+### Browser compatibility
+
+`make site` builds two pairs of modules. The worker probes for 64-bit
+tables, memory64 and JavaScript Promise Integration (JSPI). When all three
+are present it loads boot.wasm and cpu.wasm, with up to 8 GiB of kernel heap.
+
+Other engines, including WebKit 26, load boot32.wasm and cpu32.wasm.
+Binaryen lowers the WebAssembly table and memory indices. The guest keeps
+its 64-bit pointers and amd64 shell. The compatibility heap tops out at
+2 GiB so the module and kernel allocations fit alongside it. Both paths
+default to 128 MiB. For asynchronous imports, Asyncify saves wasm frames
+in three separate 64 KiB pages for boot, the worker thread and a guest
+system call. The browser fetches only the pair it uses.
+
+Run `make test-compat` for local boot tests without JSPI. For a browser
+test with a real download, install Playwright WebKit and run
+`BROWSER=webkit python3 tests/demo.py` after `make site`.
 
 ## Early kernel execution
 
@@ -41,8 +59,8 @@ tested revision there are 66 caches before thread_init and 110 priorities.
 STREAMS and the rest of kmem_init have not run. The cooperative dispatch
 test runs at this checkpoint inside startup.
 Each instance has a fresh heap (128 MiB by default). Machine settings
-offer powers of two from 16 MiB through 8 GiB. The browser must be
-able to reserve the selected memory64 range. This setting sizes the
+offer powers of two from 16 MiB through 8 GiB (2 GiB in compatibility
+mode). The browser must be able to reserve the selected range. This setting sizes the
 kernel heap only. The separate 288 MiB x86 process limit is unchanged. Discard the instance
 after the host receives the intentional stop. A trap is a test failure.
 
@@ -64,7 +82,7 @@ tail and calls swtch. The common dispatcher chooses the next thread.
 
 `boot/switch.c` implements resume on CPU 0. `boot/context.S` saves
 __stack_pointer in the outgoing PCB and restores the incoming C stack.
-`boot/stacks.mjs` uses JSPI to suspend and resume the corresponding wasm
+`boot/stacks.mjs` uses JSPI or Asyncify to suspend and resume the corresponding wasm
 call frames. Thread numbers in the trace are kernel debugger IDs (t_did).
 The boot thread has ID 0 and owns LWP 1. The worker has ID 1 and acquires an LWP only during user entry.
 

@@ -1,4 +1,4 @@
-import {directShell, heapSize, show, verbose} from './desktop/window.mjs';
+import {limitHeap, directShell, heapSize, show, verbose} from './desktop/window.mjs';
 
 import {downloadRelease} from './release.mjs';
 
@@ -128,6 +128,7 @@ function run(interactive = false) {
     };
     worker.onerror = event => fail(event.message || 'Could not load the startup worker.');
     worker.onmessage = ({data}) => {
+        if (data.compat) return limitHeap();
         if (data.live || data.instructions) {
             if (commandDeadline) {
                 interrupt.hidden = !data.live;

@@ -33,8 +33,8 @@ audit: $(HEADERS)
 site: all
 	mkdir -p build/site/boot build/site/desktop
 	cp desktop/coast.jpg desktop/screen.css desktop/window.mjs build/site/desktop/
-	cp boot/start.mjs boot/stacks.mjs boot/worker.mjs boot/complete.mjs build/site/boot/
-	cp index.html release.mjs image.mjs spawn.mjs console.mjs process.mjs exec.mjs archive.mjs build/cpu.wasm build/kernel.wasm build/boot.wasm build/site/
+	cp boot/start.mjs boot/continuations.mjs boot/stacks.mjs boot/worker.mjs boot/complete.mjs build/site/boot/
+	cp index.html release.mjs image.mjs spawn.mjs console.mjs process.mjs exec.mjs archive.mjs build/cpu.wasm build/kernel.wasm build/boot.wasm build/boot32.wasm build/cpu32.wasm build/site/
 
 serve: site
 	python3 -m http.server 8048 --bind 127.0.0.1 --directory build/site
@@ -65,3 +65,4 @@ build/vmem.o: $(UTS)/common/os/vmem.c Makefile
 
 include core.mk
 include boot.mk
+include compat.mk

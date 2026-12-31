@@ -13,5 +13,9 @@ test('public SmartOS download uses a pinned HTTPS release and rejects unexpected
     });
     await assert.rejects(get(new Response(null, {status: 404})), /404/);
     await assert.rejects(get(new Response('x', {headers:{'content-length':'1'}})), /size/);
-    await assert.rejects(get(new Response('short')), /Incomplete/);
+    const short = new Response('short');
+    // Safari 26 has getReader() but no async iterator on response bodies.
+    Object.defineProperty(short.body, Symbol.asyncIterator, {value: undefined});
+    await assert.rejects(get(short), /Incomplete/);
+    assert.equal(short.body.locked, false);
 });

@@ -1,4 +1,6 @@
 // Window controls and local preferences stay independent of the running guest.
+import {compatMaxMiB} from '../boot/continuations.mjs';
+
 const $ = id => document.getElementById(id);
 const dialog = document.querySelector('dialog');
 const win = $('window');
@@ -17,6 +19,13 @@ function apply() {
     document.body.classList.toggle('glass', $('glass').checked);
     document.body.classList.toggle('plain', !$('photo').checked);
     document.body.classList.toggle('dark', modes('theme') === 'dark');
+}
+
+export function limitHeap() {
+    $('heap').max = Math.log2(compatMaxMiB / 16);
+    document.querySelector('.marks span:last-child').textContent = compatMaxMiB / 1024 + ' GiB';
+    $('compat').hidden = false;
+    apply();
 }
 
 function preferences(id) {
