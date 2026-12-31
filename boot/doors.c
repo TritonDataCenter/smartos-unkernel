@@ -1,0 +1,177 @@
+/* Local door descriptors and namefs attachments for bootstrap servers. */
+#include <sys/param.h>
+#include <sys/systm.h>
+#include <sys/door.h>
+#include <sys/fcntl.h>
+#include <sys/errno.h>
+#include <sys/mount.h>
+#include <sys/syscall.h>
+#include "doors.h"
+#include "ramfile.h"
+
+extern int file_call(int, uint32_t, uint32_t, uint32_t);
+
+#define DOOR_COUNT 32
+static struct boot_door {
+	unsigned refs, id;
+	pid_t owner;
+	uint32_t pc, cookie, flags;
+	uint32_t params[4];
+	char path[MAXPATHLEN];
+} doors[DOOR_COUNT];
+static unsigned serial;
+
+void
+boot_door_close(struct boot_door *d)
+{
+	if (--d->refs == 0)
+		bzero(d, sizeof (*d));
+}
+
+void
+boot_doors_exit(void)
+{
+	for (struct boot_door *d = doors; d < doors + DOOR_COUNT; d++) {
+		if (!d->refs || d->owner != curproc->p_pid)
+			continue;
+		d->flags |= DOOR_REVOKED;
+		d->owner = -1;
+		if (d->path[0]) {
+			d->path[0] = 0;
+			boot_door_close(d);
+		}
+	}
+}
+
+struct boot_door *
+named_door(const char *path)
+{
+	for (struct boot_door *d = doors; d < doors + DOOR_COUNT; d++)
+		if (d->path[0] && !strcmp(path, d->path))
+			return d;
+	return NULL;
+}
+
+void
+door_stat(struct boot_door *d, struct stat64_32 *st)
+{
+	bzero(st, sizeof (*st));
+	st->st_mode = S_IFDOOR | 0600;
+	st->st_dev = 6;
+	st->st_ino = d->id;
+	st->st_nlink = 1;
+	bcopy("doorfs", st->st_fstype, 7);
+}
+
+int
+open_door(struct boot_door *d, unsigned flags)
+{
+	if ((flags & (O_CREAT | O_EXCL)) == (O_CREAT | O_EXCL))
+		return -EEXIST;
+	if (flags & O_DIRECTORY)
+		return -ENOTDIR;
+	int fd = new_door_fd(d);
+	if (fd >= 0)
+		d->refs++;
+	return fd;
+}
+
+static int
+create(uint32_t pc, uint32_t cookie, unsigned flags)
+{
+	if ((flags & ~DOOR_CREATE_MASK) ||
+	    ((flags & DOOR_UNREF) && (flags & DOOR_UNREF_MULTI)))
+		return -EINVAL;
+	if (flags & (DOOR_PRIVATE | DOOR_PRIVCREATE | DOOR_KERNEL_ONLY))
+		return -ENOTSUP;
+	struct boot_door *d = doors;
+	while (d != doors + DOOR_COUNT && d->refs)
+		d++;
+	if (d == doors + DOOR_COUNT)
+		return -ENFILE;
+	d->id = ++serial;
+	d->owner = curproc->p_pid;
+	d->pc = pc;
+	d->cookie = cookie;
+	d->flags = flags;
+	d->params[DOOR_PARAM_DATA_MAX] = UINT32_MAX;
+	d->params[DOOR_PARAM_DESC_MAX] = (flags & DOOR_REFUSE_DESC) ? 0 : INT32_MAX;
+	return open_door(d, 0);
+}
+
+__attribute__((export_name("doorControl")))
+int
+door_control(unsigned op, unsigned a, uint32_t b, uint32_t c)
+{
+	if (op == DOOR_CREATE)
+		return create(a, b, c);
+	struct boot_door *d = fd_door(a);
+	if (!d)
+		return -EBADF;
+	int local = d->owner == curproc->p_pid;
+	if (op == DOOR_INFO) {
+		door_info_t info = {0};
+		info.di_target = d->owner;
+		info.di_proc = d->pc;
+		info.di_data = d->cookie;
+		info.di_uniquifier = d->id;
+		info.di_attributes = d->flags | (local ? DOOR_LOCAL : 0);
+		return -copyout(&info, (void *)(uintptr_t)b, sizeof (info));
+	}
+	if (d->flags & DOOR_REVOKED)
+		return -EBADF;
+	if (!local && op != DOOR_GETPARAM)
+		return -EPERM;
+	if (op == DOOR_REVOKE) {
+		d->flags |= DOOR_REVOKED;
+		return file_call(SYS_close, a, 0, 0);
+	}
+	if (b < DOOR_PARAM_DESC_MAX || b > DOOR_PARAM_DATA_MIN)
+		return -EINVAL;
+	if (op == DOOR_GETPARAM)
+		return -copyout(&d->params[b], (void *)(uintptr_t)c, sizeof (uint32_t));
+	if (op != DOOR_SETPARAM)
+		return -ENOTSUP;
+	if (b == DOOR_PARAM_DESC_MAX) {
+		if (c > INT32_MAX)
+			return -ERANGE;
+		if ((d->flags & DOOR_REFUSE_DESC) && c)
+			return -ENOTSUP;
+	}
+	if ((b == DOOR_PARAM_DATA_MIN && c > d->params[DOOR_PARAM_DATA_MAX]) ||
+	    (b == DOOR_PARAM_DATA_MAX && c < d->params[DOOR_PARAM_DATA_MIN]))
+		return -EINVAL;
+	d->params[b] = c;
+	return 0;
+}
+
+__attribute__((export_name("attachDoor")))
+int
+attach_door(uint32_t spec, uint32_t path, unsigned flags, uint32_t type,
+    uint32_t data, unsigned len)
+{
+	char fs[16], name[MAXPATHLEN];
+	struct stat64_32 st;
+	int fd;
+	if (spec || flags != (MS_DATA | MS_NOMNTTAB) || len != sizeof (fd))
+		return -ENOTSUP;
+	if (copyinstr((void *)(uintptr_t)type, fs, sizeof (fs), NULL) ||
+	    copyinstr((void *)(uintptr_t)path, name, sizeof (name), NULL) ||
+	    copyin((void *)(uintptr_t)data, &fd, sizeof (fd)))
+		return -EFAULT;
+	if (strcmp(fs, "namefs") || !ram_path(name))
+		return -ENOTSUP;
+	struct boot_door *d = fd_door(fd);
+	if (!d || (d->flags & DOOR_REVOKED))
+		return -EBADF;
+	if (d->owner != curproc->p_pid)
+		return -EPERM;
+	if (d->path[0] || named_door(name))
+		return -EBUSY;
+	int error = ram_stat(name, NULL, &st);
+	if (error)
+		return -error;
+	bcopy(name, d->path, strlen(name) + 1);
+	d->refs++;
+	return 0;
+}

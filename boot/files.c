@@ -17,6 +17,7 @@
 #include "host.h"
 #include "contracts.h"
 #include "pipe.h"
+#include "doors.h"
 
 extern const char *boot_executable(void);
 extern int console_input(uint32_t, unsigned);
@@ -35,6 +36,7 @@ static struct description {
 	ramfile_t *ram;
 	struct endpoint *endpoint;
 	struct pipe_end *pipe;
+	struct boot_door *door;
 	size_t offset;
 	int access, refs, append;
 	struct stat64_32 st;
@@ -61,6 +63,8 @@ close_file(unsigned fd)
 		if (f->ram)
 			ram_close(f->ram);
 		boot_ct_close(f->endpoint);
+		if (f->door)
+			boot_door_close(f->door);
 		if (f->pipe)
 			pipe_close(f->pipe);
 	}
@@ -122,6 +126,32 @@ int
 console_fd(unsigned fd)
 {
 	return valid(fd) && S_ISCHR(files[fd]->st.st_mode) && files[fd]->st.st_rdev == 1;
+}
+
+struct boot_door *
+fd_door(unsigned fd)
+{
+	return valid(fd) ? files[fd]->door : NULL;
+}
+
+int
+new_door_fd(struct boot_door *door)
+{
+	unsigned fd = 0;
+	while (valid(fd))
+		fd++;
+	if (fd == BOOT_NFDS)
+		return -EMFILE;
+	struct description *f = allocate_file();
+	if (!f)
+		return -ENFILE;
+	f->door = door;
+	f->access = O_RDWR;
+	f->refs = 1;
+	door_stat(door, &f->st);
+	files[fd] = f;
+	fdflags[fd] = FD_CLOEXEC;
+	return fd;
 }
 
 static int
@@ -218,6 +248,9 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c)
 			;
 		if (fd == BOOT_NFDS)
 			return -EMFILE;
+		struct boot_door *door = named_door(name);
+		if (door)
+			return open_door(door, b);
 		struct description *f = allocate_file();
 		if (!f)
 			return -ENFILE;
@@ -279,14 +312,17 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c)
 		return copyout(path, (void *)(uintptr_t)b, n) ? -EFAULT : (int)n;
 	}
 	case SYS_unlink:
+		if (named_door(name)) return -EBUSY;
 		return -ram_remove(name, NULL);
 	case SYS_rename:
 		error = copyinstr((char *)(uintptr_t)b, dest, sizeof (dest), NULL);
+		if (!error && (named_door(name) || named_door(dest))) return -EBUSY;
 		return error ? -error : -ram_remove(name, dest);
 	case SYS_fcntl:
 		if (!valid(a))
 			return -EBADF;
 		switch (b) {
+		case F_ISSTREAM: return 0;
 		case F_SETLK64:
 		case F_GETLK64:
 		case F_SETLKW64:
@@ -355,7 +391,7 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c)
 			return -EBADF;
 		if (files[a]->pipe)
 			return pipe_io(files[a]->pipe, call == SYS_write, b, c);
-		if (files[a]->endpoint)
+		if (files[a]->endpoint || files[a]->door)
 			return -EINVAL;
 		if (S_ISCHR(files[a]->st.st_mode) && files[a]->st.st_rdev == 2)
 			return call == SYS_read ? 0 : (c > INT32_MAX ? -EINVAL : (int)c);
@@ -381,6 +417,10 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c)
 	case SYS_stat64:
 		if (console_stat(name, &st))
 			break;
+		if (named_door(name)) {
+			door_stat(named_door(name), &st);
+			break;
+		}
 		error = ram_path(name) ? ram_stat(name, NULL, &st) : lookup(a, name, &st,
 		    call != SYS_lstat && call != SYS_lstat64);
 		if (error)

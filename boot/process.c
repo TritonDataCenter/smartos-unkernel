@@ -44,6 +44,8 @@ run_process(void)
 	p->p_lockp = &lock;
 	p->p_zone = &boot_zone;
 	boot_zone.zone_proc_initpid = p->p_pid;
+	priv_fillset(&priv_fullset);
+	boot_zone.zone_privset = &priv_fullset;
 	PTOU(p)->u_cmask = 022;
 	p->p_model = DATAMODEL_ILP32;
 	p->p_as = &space;
@@ -122,12 +124,22 @@ process_info(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t 
 	case SYS_time:
 		return gtime();
 	case SYS_privsys:
+		if (a == PRIVSYS_GETIMPLINFO)
+			return -copyout(priv_info, (void *)(uintptr_t)d,
+			    e < privinfosize ? e : privinfosize);
 		return a == PRIVSYS_ISSETUGID ? ((curproc->p_flag & SUGID) != 0) : -ENOTSUP;
 	case SYS_umask:
 		return umask(a);
 	case SYS_zone:
 		if (a == ZONE_LOOKUP && !b)
 			return boot_zone.zone_id;
+		if (a == ZONE_GETATTR && b == boot_zone.zone_id && c == ZONE_ATTR_PRIVSET) {
+			size_t size = sizeof (priv_set_t);
+			if (d && copyout(boot_zone.zone_privset, (void *)(uintptr_t)d,
+			    e < size ? e : size))
+				return -EFAULT;
+			return size;
+		}
 		if (a == ZONE_GETATTR && b == boot_zone.zone_id && c == ZONE_ATTR_INITPID) {
 			pid_t id = boot_zone.zone_proc_initpid;
 			int err = copyout(&id, (void *)(uintptr_t)d, e < sizeof (id) ? e : sizeof (id));

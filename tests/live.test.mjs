@@ -145,6 +145,8 @@ test('stock init launches configd and checkpoints the archive repository byte fo
     assert.ok(result.opens.some(o => o.path === '/etc/svc/repository.db' && o.result >= 0));
     assert.ok(result.opens.some(o => o.path === '/etc/svc/volatile/svc_nonpersist.db' && o.result >= 0));
     assert.ok(!result.opens.some(o => o.path === '/etc/svc/volatile/db_errors'));
+    assert.deepEqual(result.attachments[0], {pid: 7, path: '/etc/svc/volatile/repository_door'});
+    assert.doesNotMatch(result.output, /Backend copy failed|unable to create checkpoint/);
     assert.equal(result.limit, undefined);
     assert.equal(result.socketRequests, 22);
     assert.ok(result.opens.some(o => o.path === '/etc/svc/volatile/init-next.state' && o.result >= 0));
@@ -606,5 +608,62 @@ test('whole-file locks are process-owned and close releases the lock', pi, async
         data.setUint16(256, 2, true);
         assert.equal(file(62, newfd, 33, 4352), 0);
         assert.equal(data.getUint16(256, true), 3);
+    }});
+});
+
+test('libc can size credentials from the generated privilege tables', pi, async () => {
+    const {vm} = guest(cpu);
+    const page = new Uint8Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
+    const data = new DataView(page.buffer, page.byteOffset, page.length);
+    await run({vm, enter(sys) {
+        assert.equal(sys.processInfo(82, 2, 0, 0, 4096, 4096), 0);
+        assert.equal(data.getUint32(0, true), 28);
+        assert.equal(data.getUint32(8, true), 4);
+        assert.equal(data.getUint32(12, true), 4);
+        assert.ok(new TextDecoder().decode(page).includes('file_read'));
+        assert.equal(sys.processInfo(227, 2, 0, 4, 4096, 8), 16);
+        assert.equal(data.getBigUint64(0, true), 0xffffffffffffffffn);
+        assert.equal(data.getUint32(8, true), 4);
+    }});
+});
+
+test('door controls and namefs attachments share descriptor identity', pi, async () => {
+    const {vm} = guest(cpu);
+    const page = new Uint8Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
+    const data = new DataView(page.buffer, page.byteOffset, page.length);
+    page.set(new TextEncoder().encode('/etc/svc/volatile/server\0'));
+    page.set(new TextEncoder().encode('namefs\0'), 128);
+    await run({vm, enter(sys) {
+        const file = sys.fileCall, ctl = sys.doorControl;
+        assert.equal(ctl(0, 42, 7, 0x11), -22);
+        const fd = ctl(0, 42, 7, 0xc1);
+        assert.equal(file(62, fd, 1), 1);
+        assert.equal(ctl(12, fd, 3, 8), 0);
+        assert.equal(ctl(12, fd, 2, 7), -22);
+        assert.equal(ctl(12, fd, 2, 16), 0);
+        assert.equal(ctl(12, fd, 1, 1), -48);
+        assert.equal(ctl(11, fd, 2, 4352), 0);
+        assert.equal(data.getUint32(256, true), 16);
+        data.setInt32(256, fd, true);
+        const attach = () => sys.attachDoor(0, 4096, 0x804, 4224, 4352, 4);
+        assert.equal(attach(), -2);
+        const node = file(5, 4096, 0x502, 0o644);
+        assert.equal(file(6, node), 0);
+        assert.equal(attach(), 0);
+        assert.equal(attach(), -16);
+        const client = file(5, 4096, 0);
+        assert.equal(file(215, 4096, 4608), 0);
+        assert.equal(data.getUint32(536, true) & 0xf000, 0xd000);
+        assert.equal(ctl(2, client, 4608), 0);
+        assert.equal(data.getUint32(512, true), 1);
+        assert.equal(data.getBigUint64(516, true), 42n);
+        assert.equal(data.getBigUint64(524, true), 7n);
+        assert.equal(sys.fork32(0, 0), 2);
+        assert.equal(ctl(1, client), -1);
+        sys.finishChild(0);
+        assert.equal(ctl(1, fd), 0);
+        assert.equal(ctl(2, fd, 4608), -9);
+        assert.equal(ctl(2, client, 4608), 0);
+        assert.ok(data.getUint32(532, true) & 8);
     }});
 });

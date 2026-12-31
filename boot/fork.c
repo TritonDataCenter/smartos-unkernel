@@ -13,6 +13,7 @@
 
 #include "host.h"
 #include "contracts.h"
+#include "doors.h"
 extern void fork_files(unsigned), restore_files(unsigned);
 extern char canonical[MAXPATHLEN];
 extern caddr32_t user_stack;
@@ -107,6 +108,7 @@ finish_child(int code)
 	proc_t *p = curproc;
 	if (!boot_depth)
 		__builtin_trap();
+	boot_doors_exit();
 	boot_ct_exit();
 	struct child_slot *slot = &slots[--boot_depth];
 	if (p != &slot->process || !slot->saved_lwp)
@@ -164,6 +166,7 @@ commit_exec(void)
 {
 	proc_t *p = curproc;
 	p->p_flag |= SEXECED;
+	boot_doors_exit();
 	boot_ct_exec();
 	lwp_reset();
 	commit_image();

@@ -44,7 +44,7 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
     if (sys && !sys.initArenas()) throw Error('vmem_init failed');
     const queries = [], mappings = [], paths = [], objects = [];
     let fds = new Map(), parent;
-    const opens = [], children = [], execs = [];
+    const opens = [], children = [], execs = [], attachments = [];
     let socketRequests = 0;
     let event, args, exitCode, limit, clocks = 0, origin = 0n, instructions = 0n;
     const dispatchLimit = 262144;
@@ -147,6 +147,10 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
             vm.result32(base);
         } else if (sys?.brk32 && event === 256 && vm.ax() === 17n) {
             vm.result32(sys.brk32(app.end, args[0]));
+        } else if (sys?.attachDoor && event === 256 && vm.ax() === 21n) {
+            const rc = sys.attachDoor(...args);
+            if (!rc) attachments.push({pid: parent?.pid ?? 1, path: readPath(vm, args[1])});
+            vm.result32(rc);
         } else if (sys?.identity && event === 256 && processCall(vm, sys, args, TOP, STACK)) {
             continue;
         } else if (sys?.mapObject && event === 256 && vm.ax() === 127n) {
@@ -216,14 +220,14 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
         runtime.vm = saved.vm;
     }
     const output = consoleText(sys);
-    return {program: argv[0], limit, pid: parent?.pid ?? 1, children, execs, socketRequests, exitCode, output, path, paths, opens, objects, args, queries, mappings, interpreter: app.interp, entry: linker.entry, clocks, event,
+    return {program: argv[0], limit, pid: parent?.pid ?? 1, children, execs, attachments, socketRequests, exitCode, output, path, paths, opens, objects, args, queries, mappings, interpreter: app.interp, entry: linker.entry, clocks, event,
         pc: Number(vm.pc()), eax: Number(vm.ax()), fault: event === 2 ? Number(vm.fault()) : undefined,
         instructions: Number(instructions)};
 }
 
 export function describe(result) {
     const hex = n => '0x' + n.toString(16);
-    const names = {142: 'forksys', 115: 'mmap', 131: 'memcntl', 137: 'sysconfig', 139: 'systeminfo', 209: 'resolvepath'};
+    const names = {201: result.args[5] === 10 ? 'door_return' : 'door', 142: 'forksys', 115: 'mmap', 131: 'memcntl', 137: 'sysconfig', 139: 'systeminfo', 209: 'resolvepath'};
     const stop = result.limit ? 'Reached ' + result.limit + ' limit' : result.event === 256
         ? 'System call ' + result.eax + (names[result.eax] ? ' (' + names[result.eax] + ')' : '')
         : 'kwemu event ' + result.event + (result.fault == null ? '' : ' at ' + hex(result.fault));
@@ -237,6 +241,7 @@ export function describe(result) {
         ...result.objects.map(path => 'mmapobj · ' + path),
         ...result.opens.map(o => 'open(' + o.path + ') returned ' + o.result),
         ...result.execs.map(e => 'PID ' + e.pid + ' exec ' + e.name + ' · ' + e.argv.join(' ')),
+        ...result.attachments.map(d => 'PID ' + d.pid + ' attached door ' + d.path),
         ...(result.socketRequests ? ['sockconfig · ' + result.socketRequests + ' requests returned ENOTSUP'] : []),
         ...result.children.map(child => 'PID ' + child.pid + ' exited with status ' + child.code),
         ...(result.output ? ['Console', result.output] : []),

@@ -3,9 +3,13 @@
 BOOT_FLAGS = $(CORE_FLAGS) -DSMARTOS_BOOT -I$(UTS)/../common
 BOOT_LOCAL = boot/entry.c boot/platform.c boot/heap.c boot/cache.c \
     boot/threads.c boot/switch.c boot/sched_support.c boot/clock.c boot/ufs.c \
-    boot/support.c boot/signals.c boot/fork.c boot/lwp.c boot/process.c boot/config.c boot/context32.c boot/console.c boot/contracts.c boot/pipe.c boot/locks.c boot/files.c boot/ramfile.c boot/object.c boot/paths.c kernel.c arena.c early.c
-BOOT_SRC = $(BOOT_LOCAL) \
-    $(addprefix $(UTS)/common/os/,cpu.c lgrp_topo.c vmem.c strext.c bitmap.c project.c sig.c schedctl.c) \
+    boot/support.c boot/signals.c boot/fork.c boot/lwp.c boot/process.c boot/config.c boot/context32.c boot/console.c boot/contracts.c boot/doors.c boot/pipe.c boot/locks.c boot/files.c boot/ramfile.c boot/object.c boot/paths.c kernel.c arena.c early.c
+build/priv_impl_info.c: $(PRIV)/privs.awk $(PRIV)/priv_defs
+	mkdir -p $(@D)
+	awk -v cfile=$@ -f $< < $(PRIV)/priv_defs
+
+BOOT_SRC = $(BOOT_LOCAL) build/priv_impl_info.c \
+    $(addprefix $(UTS)/common/os/,cpu.c priv.c lgrp_topo.c vmem.c strext.c bitmap.c project.c sig.c schedctl.c) \
     $(UTS)/common/os/condvar.c $(UTS)/common/os/sleepq.c \
     $(UTS)/common/syscall/lgrpsys.c $(UTS)/common/syscall/resolvepath.c \
     $(addprefix $(UTS)/common/syscall/,getpid.c uid.c gid.c sigpending.c sigprocmask.c umask.c time.c) \

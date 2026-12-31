@@ -414,4 +414,17 @@ It excludes kernel work and parked intervals but can include time the host
 deschedules the worker. After creating the nonpersistent database, the
 guest copies the read-only repository into the volatile checkpoint file.
 The PI test compares the whole checkpoint with a separate UFS reader.
-The next call creates the repository door, which needs cross-process IPC.
+The worker generates the privilege tables with illumos privs.awk and
+uses priv_fillset for the global zone privilege limit. These queries let
+libc size its user credential buffers. Privilege enforcement is incomplete.
+
+### Repository door
+
+The reference daemon creates its public door, sets the request size
+limits and attaches it to /etc/svc/volatile/repository_door via namefs.
+It writes the ready byte and waits for signals. The door server reaches
+door_return. A 16 MiB anonymous arena in the live worker accommodates
+the extra thread stacks. The isolated loader probe retains 4 MiB.
+Only regular public door metadata, attachment, lookup and revocation are
+implemented. Cross-process calls, unref notifications, signal wakeups
+and private server pools remain unavailable.

@@ -7,6 +7,19 @@ export function processCall(vm, sys, args, top, size) {
         case 13: case 37: case 39: case 60: case 63: case 82: case 227: case 229:
             vm.result32(sys.processInfo(call, ...args));
             break;
+        case 201: {
+            const op = args[5];
+            if ([0, 1, 2, 11, 12].includes(op)) {
+                vm.result32(sys.doorControl(op, a, b, c));
+                break;
+            }
+            if (op !== 8 && !(op === 10 && !a && !b && !c)) return false;
+            const from = Number(sys.identity(164));
+            const to = sys.switchLwp(op === 10 ? 2 : 3);
+            if (!to) return false;
+            vm.switchLwp(from, to);
+            break;
+        }
         case 20: case 24: case 47: case 164:
             vm.pair32(sys.identity(call));
             break;
@@ -55,6 +68,14 @@ export function processCall(vm, sys, args, top, size) {
             const rc = sys.continueLwp(a, call === 150);
             vm.result32(rc);
             if (!rc && call === 162) switchThread(vm, sys);
+            break;
+        }
+        case 144: {
+            if (c) return false;
+            const from = Number(sys.identity(164));
+            const to = sys.switchLwp(4);
+            if (!to) return false;
+            vm.switchLwp(from, to);
             break;
         }
         case 146:
