@@ -100,8 +100,14 @@ process_info(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t 
 	if (curproc != &child)
 		__builtin_trap();
 	switch (call) {
+	case SYS_getcwd:
+		if (b < 2)
+			return -ERANGE;
+		return -copyout("/", (void *)(uintptr_t)a, 2);
 	case SYS_time:
 		return gtime();
+	case SYS_privsys:
+		return a == PRIVSYS_ISSETUGID ? ((curproc->p_flag & SUGID) != 0) : -ENOTSUP;
 	case SYS_umask:
 		return umask(a);
 	case SYS_zone:

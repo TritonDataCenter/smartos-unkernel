@@ -7,6 +7,7 @@
 #include <sys/kmem.h>
 #include <sys/kobj.h>
 #include <sys/elf.h>
+#include <sys/pathname.h>
 #include <sys/vmem.h>
 #include <vm/seg_kmem.h>
 #include "host.h"
@@ -64,12 +65,27 @@ read_elf(char *path, unsigned stage)
 	vmem_free(heap_arena, elf, st.st_size);
 }
 
+static char canonical[MAXPATHLEN];
+static char executable[MAXPATHLEN] = "/sbin/init";
+extern int boot_lookup(pathname_t *, pathname_t *, struct inode **);
+
+__attribute__((export_name("programName")))
+uintptr_t program_name(void) { return (uintptr_t)executable; }
+
+const char *boot_executable(void) { return canonical; }
+
 void
 read_archive(void)
 {
 	if (bufs_ops.fsw_mountroot("boot_archive"))
 		__builtin_trap();
-	read_elf("/sbin/init", 6);
+
+	pathname_t in = { .pn_buf = executable, .pn_bufsize = sizeof (executable),
+	    .pn_path = executable, .pn_pathlen = strlen(executable) };
+	pathname_t out = { .pn_buf = canonical, .pn_bufsize = sizeof (canonical) };
+	if (boot_lookup(&in, &out, NULL))
+		__builtin_trap();
+	read_elf(canonical, 6);
 	read_elf("/lib/ld.so.1", 7);
 	run_process();
 	if (bufs_ops.fsw_unmountroot())

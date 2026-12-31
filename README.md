@@ -143,7 +143,7 @@ The browser and `make boot` with PI enter kwemu from the running kernel
 worker before unmount. JavaScript builds the i386 stack and routes traps.
 Platform queries, anonymous reservations and resolvepath run in the same
 boot.wasm instance. The illumos syscall and pathname routines use a small
-read-only lookuppn adapter in boot/paths.c. It walks absolute paths with
+read-only lookuppn adapter in boot/paths.c. It walks paths from the root with
 the boot reader, including dot components and short UFS symlinks. It
 does not implement vnode operations or credential checks. The guest has
 its own page tables. The worker attaches a single ILP32 proc_t and klwp_t
@@ -151,7 +151,7 @@ for the duration of user execution. The child has PID 1, parent 0, a
 bootstrap root credential and a global zone record. The common illumos
 getpid, getuid, getgid, gtime and umask use that state. It has no PID
 hash registration, fork, exit processing or working service manager.
-On PI 20260831T080059Z, init enters main, checks its zone's init PID
+On PI 20260831T080059Z, init enters main, checks its zone's init PID,
 creates /etc/svc/volatile/init.state and reads /etc/ioctl.syscon. These calls can be
 traced with the guest callback in exec.mjs.
 
@@ -200,7 +200,7 @@ the first target for the control plane.
 
 kernel.c builds a small standalone wasm64 module from the unchanged
 illumos common/syscall/systeminfo.c implementation. It uses the x86 LP64
-kernel headers for data definitions and restricts calls to SI_MACHINE and
+kernel headers for data definitions and restricts calls to SI_MACHINE, SI_ARCHITECTURE and
 SI_PLATFORM. Inlining constant commands lets dead code elimination remove
 references to services that are unavailable during bring-up. The test
 supplies i86pc as the platform and machine name, implements copyout via
@@ -282,3 +282,22 @@ shared terminal settings. Reads currently return EAGAIN. The adapter
 implements selected termios ioctls and reports an 80 by 24 window.
 On the reference PI, init prints errors for the unavailable process
 contract templates, opens /etc/inittab and reaches forksys (142).
+
+### Run a PI program directly
+
+With PI exported, run a single i386 program instead of init in a fresh
+worker. All three commands use the archive's own executable and libraries.
+
+    make all
+    node --experimental-wasm-jspi boot/run.mjs /sbin/sh -c 'x=6; print $((x * 7)); print $KSH_VERSION'
+    node --experimental-wasm-jspi boot/run.mjs /sbin/uname -a
+    node --experimental-wasm-jspi boot/run.mjs /usr/bin/cat /etc/release
+
+The CLI writes the combined console and propagates the guest's exit
+status. An unsupported operation prints the trace and returns 125.
+The root is the current directory. The physical loader is /lib/ld.so.1
+for both supported interpreter spellings. Arguments, vectors and auxiliary
+data must fit in the top stack page. The guest receives a single CPU and
+base pages, with no HAT large pages. The uname identity uses the port's
+configured hostname unkernel and version wasm64. Use /etc/release for
+the PI build ID. Starting a program directly bypasses init and SMF.

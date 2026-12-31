@@ -27,14 +27,14 @@ copyinstr(const char *src, char *dst, size_t cap, size_t *used)
 
 void ovbcopy(const void *src, void *dst, size_t n) { bcopy(src, dst, n); }
 
-/* Resolve absolute paths from the read-only archive root. A symlink
+/* Resolve both absolute and relative paths from the read-only archive root. A symlink
  * rewrites the pending pathname, retaining its parent for relative links. */
 int
 boot_lookup(pathname_t *in, pathname_t *out, struct inode **node)
 {
 	if (!ufs_devp)
 		return ENODEV;
-	if (!in->pn_pathlen || in->pn_path[0] != '/')
+	if (!in->pn_pathlen)
 		return ENOENT;
 	fileid_t f = { .fi_devp = ufs_devp };
 	char component[MAXNAMELEN];

@@ -1,7 +1,5 @@
 import {stacks} from './stacks.mjs';
 
-const paths = {6: '/sbin/init', 7: '/lib/ld.so.1'};
-
 const realtime = {
     now: () => performance.now(),
     idle: ns => new Promise(resolve => setTimeout(resolve, Math.ceil(Number(ns) / 1e6)))
@@ -18,6 +16,8 @@ export async function start(module, mib = 16, read, {clock = realtime, guest} = 
     const events = [];
     const files = new Map();
     let result;
+    const program = guest?.program ?? '/sbin/init';
+    const paths = {6: program, 7: '/lib/ld.so.1'};
     const vm = guest?.vm;
     const user = {
         load8: vm?.load8 ?? (() => -1),
@@ -47,6 +47,10 @@ export async function start(module, mib = 16, read, {clock = realtime, guest} = 
         },
         stop() { throw halt; }
     }});
+    const name = new TextEncoder().encode(program + '\0');
+    if (!program.startsWith('/') || program.includes('\0') || name.length > 1024)
+        throw RangeError('Invalid guest executable path');
+    new Uint8Array(kernel.memory.buffer, Number(kernel.programName()), name.length).set(name);
     try {
         await threads.run(kernel, mib, Number(Boolean(read)));
     } catch (error) {
@@ -56,7 +60,8 @@ export async function start(module, mib = 16, read, {clock = realtime, guest} = 
     throw Error('Kernel returned from main');
 }
 
-export function formatBoot(events) {
+export function formatBoot(events, program = '/sbin/init') {
+    const paths = {6: program, 7: '/lib/ld.so.1'};
     return events.map(([stage, a, b]) => {
         switch (stage) {
             case 1: return 'illumos main → startup · CPU ' + a + ' · LWP ' + b;

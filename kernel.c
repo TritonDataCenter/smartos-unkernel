@@ -3,7 +3,11 @@
 __attribute__((always_inline)) long systeminfo(int, char *, long);
 #include <syscall/systeminfo.c>
 
-struct utsname utsname = { .machine = "i86pc" };
+struct utsname utsname = {
+	.sysname = "SunOS", .nodename = "unkernel", .release = "5.11",
+	.version = "wasm64", .machine = "i86pc"
+};
+char architecture_32[] = "i386";
 char platform[] = "i86pc";
 static uint_t error_code;
 
@@ -40,17 +44,30 @@ int
 query(int cmd, uint32_t dest, int32_t count)
 {
 	error_code = 0;
-	if (cmd != SI_MACHINE && cmd != SI_PLATFORM)
+	if (cmd != SI_MACHINE && cmd != SI_PLATFORM && cmd != SI_ARCHITECTURE)
 		return -EINVAL;
 	char *buf = (char *)(uintptr_t)dest;
 	long result = cmd == SI_MACHINE ?
 	    systeminfo(SI_MACHINE, buf, count) :
-	    systeminfo(SI_PLATFORM, buf, count);
+	    cmd == SI_PLATFORM ? systeminfo(SI_PLATFORM, buf, count) :
+	    systeminfo(SI_ARCHITECTURE, buf, count);
 	return error_code ? -(int)error_code : (int)result;
 }
 
 #ifdef SMARTOS_BOOT
 int syscall_errno(void) { return error_code; }
+#include <syscall/uname.c>
+char *uts_nodename(void) { return utsname.nodename; }
+
+__attribute__((export_name("uname32")))
+int
+uname32(uint32_t addr)
+{
+	error_code = 0;
+	int n = uname((void *)(uintptr_t)addr);
+	return error_code ? -(int)error_code : n;
+}
+
 extern int resolvepath(char *, char *, size_t);
 
 __attribute__((export_name("resolve")))

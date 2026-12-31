@@ -14,6 +14,7 @@ extern void idle_ns(hrtime_t);
 #define BOOT_HZ 100
 int hz = BOOT_HZ;
 int nsec_per_tick = NANOSEC / BOOT_HZ;
+__attribute__((export_name("monotonic")))
 hrtime_t gethrtime(void) { return monotonic_ns(); }
 hrtime_t gethrtime_unscaled(void) { return gethrtime(); }
 void scalehrtime(hrtime_t *t) {}

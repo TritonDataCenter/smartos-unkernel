@@ -1,5 +1,7 @@
 #pragma once
 
+#define BOOT_NFDS 32
+
 __attribute__((import_module("host"), import_name("stop"), noreturn))
 extern void host_stop(void);
 __attribute__((import_module("host"), import_name("report")))

@@ -13,20 +13,22 @@
 #include <sys/vmem.h>
 #include <vm/seg_kmem.h>
 #include "ramfile.h"
+#include "host.h"
 
+extern const char *boot_executable(void);
 extern int console_output(uint32_t, uint32_t);
 extern int console_stat(const char *, struct stat64_32 *);
 extern int console_ioctl(unsigned, uint32_t);
 extern struct boot_fs_ops bufs_ops;
 extern int boot_lookup(pathname_t *, pathname_t *, struct inode **);
-#define NFDS 32
+
 static struct {
 	char path[MAXPATHLEN];
 	ramfile_t *ram;
 	size_t offset;
 	int access, fdflags;
 	struct stat64_32 st;
-} files[NFDS];
+} files[BOOT_NFDS];
 
 void
 console_init(void)
@@ -72,7 +74,7 @@ lookup(uint32_t path, char *name, struct stat64_32 *st)
 static int
 valid(unsigned fd)
 {
-	return fd < NFDS && files[fd].path[0];
+	return fd < BOOT_NFDS && files[fd].path[0];
 }
 
 /* Reopening avoids keeping pointers into boot_ufs's shared inode cache. */
@@ -107,7 +109,7 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c)
 	struct stat64_32 st;
 	int error;
 	if (call == SYS_open || call == SYS_open64 || call == SYS_stat64 || call == SYS_stat ||
-	    call == SYS_unlink || call == SYS_rename) {
+	    call == SYS_readlink || call == SYS_unlink || call == SYS_rename) {
 		error = copyinstr((char *)(uintptr_t)a, name, sizeof (name), NULL);
 		if (error)
 			return -error;
@@ -116,9 +118,9 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c)
 	case SYS_open:
 	case SYS_open64: {
 		int fd;
-		for (fd = 0; fd < NFDS && valid(fd); fd++)
+		for (fd = 0; fd < BOOT_NFDS && valid(fd); fd++)
 			;
-		if (fd == NFDS)
+		if (fd == BOOT_NFDS)
 			return -EMFILE;
 		if (console_stat(name, &files[fd].st)) {
 			if ((b & O_ACCMODE) > O_RDWR)
@@ -139,6 +141,15 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c)
 		files[fd].offset = 0;
 		bcopy(name, files[fd].path, strlen(name) + 1);
 		return fd;
+	}
+	case SYS_readlink: {
+		if (strcmp(name, "/proc/self/path/a.out"))
+			return -ENOTSUP;
+		const char *path = boot_executable();
+		size_t n = strlen(path);
+		if (n > c)
+			n = c;
+		return copyout(path, (void *)(uintptr_t)b, n) ? -EFAULT : (int)n;
 	}
 	case SYS_unlink:
 		return -ram_remove(name, NULL);

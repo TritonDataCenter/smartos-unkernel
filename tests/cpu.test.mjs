@@ -50,3 +50,15 @@ test('i386 GS accesses the thread descriptor and exposes the illumos selector', 
     assert.equal(vm.reg32(14), 0x1008);
     assert.equal(vm.reg32(17), 0x2ff0);
 });
+
+test('mprotect checks every page before changing write access', () => {
+    const vm = cpu();
+    vm.map(4096n, 5);
+    assert.equal(vm.store(4096, 1), -1);
+    assert.equal(vm.protect32(4096, 4097, 7), -12);
+    assert.equal(vm.store(4096, 1), -1);
+    assert.equal(vm.protect32(4096, 4096, 7), 0);
+    assert.equal(vm.store(4096, 1), 0);
+    assert.equal(vm.protect32(4096, 4096, 5), 0);
+    assert.equal(vm.store(4096, 1), -1);
+});

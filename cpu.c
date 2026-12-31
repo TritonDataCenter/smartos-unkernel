@@ -246,3 +246,21 @@ fpstart(uint32_t addr, uint32_t cw, uint32_t mxcsr)
 	regs.mxcsr = mxcsr & 0xffff;
 	return 1;
 }
+
+/* mprotect uses illumos PROT_READ/WRITE/EXEC in Sv48 permission order. */
+EXPORT(protect32) int
+protect32(uint32_t addr, uint32_t len, unsigned prot)
+{
+	if ((addr & (PAGE - 1)) || !len || prot > 7 || !(prot & 1))
+		return -22;
+	if (!resident(addr, len))
+		return -12;
+	uint64_t end = (uint64_t)addr + len;
+	for (uint64_t va = addr; va < end; va += PAGE) {
+		uint64_t *pte = walk(va, 0);
+		*pte = (*pte & ~14ULL) | (prot << 1);
+	}
+	if (cpu->phys_base)
+		kw_flush_tlb_all(cpu);
+	return 0;
+}

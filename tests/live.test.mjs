@@ -241,3 +241,25 @@ test('console descriptors share settings and capture guest bytes', pi, async () 
         assert.equal(file(4, 1, 4096, 65536), -28);
     }});
 });
+
+test('stock ksh93 runs a script with variables, arithmetic and a chosen exit status', pi, async () => {
+    const {result} = await run(guest(cpu, undefined, ['/sbin/sh', '-c',
+        'x=6; print $((x * 7)); print $KSH_VERSION; pwd; exit 17']));
+    assert.equal(result.exitCode, 17);
+    assert.match(result.output, /^42\nVersion .*93.*\n\/\n$/);
+    assert.ok(result.objects.includes('/usr/lib/libshell.so.1'));
+});
+
+test('uname reports the port identity and cat returns the actual PI release file', pi, async () => {
+    const program = async (...args) => {
+        const {result} = await run(guest(cpu, undefined, args));
+        assert.equal(result.exitCode, 0);
+        return result.output;
+    };
+    assert.equal(await program('/sbin/uname', '-a'), 'SunOS unkernel 5.11 wasm64 i86pc i386 i86pc\n');
+    const {openArchive} = await import('../archive.mjs');
+    const {openAsBlob} = await import('node:fs');
+    const read = await openArchive(await openAsBlob(process.env.PI));
+    assert.equal(await program('/usr/bin/cat', '/etc/release'),
+        new TextDecoder().decode(await read('/etc/release')));
+});
