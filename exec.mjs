@@ -90,6 +90,7 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
     let socketRequests = 0;
     let event, args, exitCode, limit, clocks = 0, origin = 0n, instructions = 0n;
     const clockCall = sys?.clockCall && WebAssembly.promising(sys.clockCall);
+    const waitTimer = sys?.waitTimer && WebAssembly.promising(sys.waitTimer);
     const park = sys?.park && WebAssembly.promising(sys.park);
     const failures = [];
     function exitChild(code) {
@@ -360,6 +361,14 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
             }
             vm.result32(Math.min(0, to));
             if (to > 0) vm.switchLwp(from, to);
+        } else if (sys?.timerCall && !app.wide && event === 256 &&
+            (vm.ax() === 27n || (vm.ax() >= 194n && vm.ax() <= 198n))) {
+            vm.result32(sys.timerCall(Number(vm.ax()), ...args));
+        } else if (clockCall && sys?.sleepLwp && !app.wide && event === 256 && vm.ax() === 199n) {
+            const from = Number(sys.identity(164));
+            const to = sys.sleepLwp(args[0]);
+            vm.result32(to ? Math.min(0, to) : await clockCall(199, args[0], args[1], 0n));
+            if (to > 0) vm.switchLwp(from, to);
         } else if (clockCall && event === 256 && [156n, 191n, 193n, 199n].includes(vm.ax())) {
             vm.result32(await clockCall(Number(vm.ax()), args[0], args[1], BigInt(Date.now())));
         } else if (clockCall && event === 256 && vm.ax() === 182n &&
@@ -432,10 +441,19 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
             if (app.wide && (call === 173 || call === 174)) {
                 params[4] = Number(vm.arg64(3) >> 32n);
             }
+            const timedBySignal = call === 183 && !args[2] && waitTimer && sys.timerArmed();
             const invoke = () => call === 183 ?
-                (args[3] ? -48 : sys.pollFiles(args[0], args[1], Boolean(args[2]))) :
+                (args[3] ? -48 : sys.pollFiles(args[0], args[1], Boolean(args[2] || timedBySignal))) :
                 sys.fileCall(fdCall, ...params);
             let result = invoke();
+            if (timedBySignal && !result) {
+                const frame = await waitTimer(TOP - STACK, TOP);
+                if (frame) {
+                    vm.signal32(Number(frame & 0xffffffffn), Number(frame >> 32n));
+                    continue;
+                }
+                result = -48;
+            }
             if (call === 183 && !result && args[2])
                 result = await clockCall(199, args[2], 0, 0n);
             if (call === 54 && result === -11 && [0x63746501, 0x63746502].includes(args[1])) {

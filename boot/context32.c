@@ -120,28 +120,33 @@ broadcast(uint32_t addr)
 	return subyte(&cv->cond_waiters_kernel, 0) ? -EFAULT : 0;
 }
 
-/* Match the i386 sendsig32 frame. Only deliver the pending exit of a
- * serialized child at sigsuspend, where the old PC resumes with EINTR. */
+/* Match the i386 sendsig32 frame. Deliver a pending child exit or
+ * timer interrupt at a blocking call. The old PC resumes with EINTR. */
 struct child_frame {
 	uint32_t retaddr, signo, sip, ucp;
 	ucontext32_t uc;
 	siginfo32_t info;
 };
-static int delivering;
+static int delivering[BOOT_CHILDREN + 1];
+
+void
+reset_delivery(void)
+{
+	delivering[boot_slot] = 0;
+}
+
 static greg32_t restored[_NGREG32];
 extern int wait32(int, int, uint32_t, int);
 
-__attribute__((export_name("deliverChild")))
 uint64_t
-deliver_child(uint32_t mask, uint32_t bottom, uint32_t top)
+deliver_signal(int signo, uint32_t mask, uint32_t bottom, uint32_t top)
 {
 	proc_t *p = curproc;
 	sigset_t user;
 	k_sigset_t temporary;
 	struct child_frame frame;
-	uintptr_t handler = (uintptr_t)PTOU(p)->u_signal[SIGCLD - 1];
-	if (delivering || !sigismember(&p->p_sig, SIGCLD) ||
-	    !p->p_child || handler <= 1)
+	uintptr_t handler = (uintptr_t)PTOU(p)->u_signal[signo - 1];
+	if (delivering[boot_slot] || handler <= 1)
 		return 0;
 	/* A blocked event port keeps the current LWP mask. Only
 	 * sigsuspend supplies a replacement mask. */
@@ -152,7 +157,7 @@ deliver_child(uint32_t mask, uint32_t bottom, uint32_t top)
 	} else {
 		temporary = curthread->t_hold;
 	}
-	if (sigismember(&temporary, SIGCLD))
+	if (sigismember(&temporary, signo))
 		return 0;
 	uint32_t sp = reg32(UESP);
 	if (sp > top || sp < bottom + sizeof (frame) + 16)
@@ -161,23 +166,37 @@ deliver_child(uint32_t mask, uint32_t bottom, uint32_t top)
 	struct child_frame *dst = (void *)(uintptr_t)sp;
 	bzero(&frame, sizeof (frame));
 	frame.retaddr = UINT32_MAX;
-	frame.signo = SIGCLD;
+	frame.signo = signo;
 	frame.ucp = (uintptr_t)&dst->uc;
 	frame.sip = (uintptr_t)&dst->info;
 	ucontext32_t *uc = &frame.uc;
 	snapshot(uc, bottom, top);
 	uc->uc_mcontext.gregs[EAX] = EINTR;
 	uc->uc_mcontext.gregs[EFL] |= 1;
+	if (signo == SIGALRM) {
+		frame.info.si_signo = signo;
+		frame.info.si_code = SI_TIMER;
+	}
 	if (copyout(&frame, dst, sizeof (frame)) ||
-	    wait32(P_ALL, 0, frame.sip, WEXITED | WNOWAIT))
+	    (signo == SIGCLD && wait32(P_ALL, 0, frame.sip, WEXITED | WNOWAIT)))
 		return 0;
-	sigdelset(&p->p_sig, SIGCLD);
-	sigorset(&temporary, &PTOU(p)->u_sigmask[SIGCLD - 1]);
-	if (!sigismember(&PTOU(p)->u_signodefer, SIGCLD))
-		sigaddset(&temporary, SIGCLD);
+	if (signo == SIGCLD)
+		sigdelset(&p->p_sig, signo);
+	sigorset(&temporary, &PTOU(p)->u_sigmask[signo - 1]);
+	if (!sigismember(&PTOU(p)->u_signodefer, signo))
+		sigaddset(&temporary, signo);
 	curthread->t_hold = temporary;
-	delivering = 1;
+	delivering[boot_slot] = 1;
 	return ((uint64_t)sp << 32) | handler;
+}
+
+__attribute__((export_name("deliverChild")))
+uint64_t
+deliver_child(uint32_t mask, uint32_t bottom, uint32_t top)
+{
+	if (!sigismember(&curproc->p_sig, SIGCLD) || !curproc->p_child)
+		return 0;
+	return deliver_signal(SIGCLD, mask, bottom, top);
 }
 
 __attribute__((export_name("restoreChild")))
@@ -185,12 +204,12 @@ uintptr_t
 restore_child(uint32_t addr)
 {
 	ucontext32_t uc;
-	if (!delivering || copyin((void *)(uintptr_t)addr, &uc, sizeof (uc)) ||
+	if (!delivering[boot_slot] || copyin((void *)(uintptr_t)addr, &uc, sizeof (uc)) ||
 	    !(uc.uc_flags & UC_CPU))
 		return 0;
 	bcopy(uc.uc_mcontext.gregs, restored, sizeof (restored));
 	if (uc.uc_flags & UC_SIGMASK)
 		sigutok(&uc.uc_sigmask, &curthread->t_hold);
-	delivering = 0;
+	delivering[boot_slot] = 0;
 	return (uintptr_t)restored;
 }

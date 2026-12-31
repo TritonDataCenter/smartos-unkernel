@@ -8,6 +8,8 @@ int
 config(int which)
 {
 	switch (which) {
+	case _CONFIG_TIMER_MAX:
+		return 1;
 	case _CONFIG_STACK_PROT:
 		return PROT_READ | PROT_WRITE;
 	case _CONFIG_PAGESIZE:

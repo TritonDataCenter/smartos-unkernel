@@ -14,7 +14,10 @@
 #include "ports.h"
 extern caddr32_t user_stack;
 
-enum state { EMPTY, SUSPENDED, READY, PARKED, PARKED_STOPPED, DOOR_SERVER, DOOR_UNREF_WAIT, SIGNAL_WAIT, EVENT_WAIT, PORT_WAIT, DOOR_CLIENT, JOIN_WAIT };
+extern void reset_timer(void);
+extern void reset_delivery(void);
+
+enum state { EMPTY, SLEEPING, SUSPENDED, READY, PARKED, PARKED_STOPPED, DOOR_SERVER, DOOR_UNREF_WAIT, SIGNAL_WAIT, EVENT_WAIT, PORT_WAIT, DOOR_CLIENT, JOIN_WAIT };
 struct context {
 	klwp_t *lwp;
 	k_sigset_t mask;
@@ -46,6 +49,8 @@ lwp_start(void)
 {
 	struct group *g = &groups[boot_slot];
 	bzero(g, sizeof (*g));
+	reset_timer();
+	reset_delivery();
 	g->initial = curthread->t_lwp;
 	struct context *first = &g->slots[curthread->t_tid - 1];
 	first->lwp = g->initial;
@@ -190,13 +195,13 @@ expire_waiters(struct context *slots)
 			}
 			continue;
 		}
-		if (c->state != PARKED || !c->timeout)
+		if (c->state != SLEEPING && (c->state != PARKED || !c->timeout))
 			continue;
 		if (c->deadline > now) {
 			first = MIN(first, c->deadline);
 			continue;
 		}
-		c->error = finish_timeout(c, now);
+		c->error = c->state == SLEEPING ? 0 : finish_timeout(c, now);
 		c->state = READY;
 		curproc->p_lwprcnt++;
 	}
@@ -255,6 +260,7 @@ switch_to(unsigned to, int park)
 		case 6: old->state = PORT_WAIT; break;
 		case 7: old->state = DOOR_CLIENT; break;
 		case 8: old->state = JOIN_WAIT; break;
+		case 9: old->state = SLEEPING; break;
 		default: old->state = PARKED; break;
 		}
 		curproc->p_lwprcnt--;
@@ -394,6 +400,22 @@ unpark(unsigned id, int cancel)
 
 __attribute__((import_module("host"), import_name("idle")))
 extern void idle_ns(hrtime_t);
+
+/* nanosleep has no unpark permit and never writes the request back.
+ * If no peer can run, the caller uses clockCall's normal idle path. */
+__attribute__((export_name("sleepLwp")))
+int
+sleep_lwp(uint32_t addr)
+{
+	timespec32_t ts;
+	if (copyin((void *)(uintptr_t)addr, &ts, sizeof (ts)))
+		return -EFAULT;
+	if (ts.tv_sec < 0 || (unsigned)ts.tv_nsec >= NANOSEC)
+		return -EINVAL;
+	struct context *self = &groups[boot_slot].slots[curthread->t_tid - 1];
+	self->deadline = gethrtime() + (hrtime_t)ts.tv_sec * NANOSEC + ts.tv_nsec;
+	return switch_lwp(9);
+}
 
 __attribute__((export_name("park")))
 int
