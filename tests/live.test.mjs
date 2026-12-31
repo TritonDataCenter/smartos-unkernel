@@ -1681,6 +1681,47 @@ test('find walks the mounted archive and follows a symlink only with -L', pi, as
     assert.equal(result.output, '/etc/release\n/bin\n/bin\n');
 });
 
+test('read-only i386 kstat chain reports heap pages and the guest zone', pi, async () => {
+    const {vm} = guest(cpu);
+    const bytes = new Uint8Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
+    const data = new DataView(bytes.buffer, bytes.byteOffset);
+    const get = offset => data.getUint32(offset, true);
+    const put = (offset, value) => data.setUint32(offset, value, true);
+    const string = offset => new TextDecoder().decode(bytes.subarray(offset, bytes.indexOf(0, offset)));
+    await run({vm, enter({fileCall: file}) {
+        bytes.set(new TextEncoder().encode('/dev/kstat\0'));
+        assert.equal(file(5, 4096, 1), -13);
+        const fd = file(5, 4096, 0);
+        assert.ok(fd >= 3);
+        assert.equal(file(3, fd, 4096, 1), -6);
+        assert.equal(file(54, fd, 0x4b01), 1);
+        assert.equal(file(54, fd, 0x4b03, 4096), -13);
+        const read = () => file(54, fd, 0x4b02, 4096);
+        bytes.fill(0);
+        assert.equal(read(), -12);
+        assert.equal(get(120), 3);
+        assert.equal(get(124), 3 * 152);
+        assert.ok(bytes[115] & 2);
+        put(116, 5120);
+        assert.equal(read(), 1);
+        assert.equal(string(1024 + 152 + 52), 'system_pages');
+        assert.equal(string(1024 + 304 + 84), 'zone_misc');
+        put(12, 1);
+        assert.equal(read(), 1);
+        assert.equal(string(1024), 'physmem');
+        assert.equal(get(1056), 4096);
+        put(12, 2);
+        assert.equal(read(), -12);
+        assert.equal(read(), 1);
+        assert.equal(string(1024), 'zonename');
+        assert.equal(string(get(1056) - 4096), 'global');
+        put(116, 8192);
+        assert.equal(read(), -14);
+        put(12, 3);
+        assert.equal(read(), -6);
+    }});
+});
+
 test('libsocket pairs two existing local streams with independent directions', pi, async () => {
     const {vm} = guest(cpu);
     const buf = new Uint32Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 1024);

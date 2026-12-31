@@ -19,6 +19,7 @@
 #include <sys/socket.h>
 #include "loopback.h"
 #include "counter.h"
+#include "kstats.h"
 #include <sys/poll.h>
 #include "volume.h"
 #include "host.h"
@@ -531,9 +532,10 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t hig
 		error = boot_ct_file(name, b, &f->st, &f->endpoint);
 		if (error < 0)
 			return error;
-		if (error || console_stat(name, &f->st) || lofi_stat(name, &f->st) ||
+		if (error || kstats_stat(name, &f->st) || console_stat(name, &f->st) || lofi_stat(name, &f->st) ||
 		    datalink_stat(name, &f->st) || counter_stat(name, &f->st)) {
-			if (S_ISCHR(f->st.st_mode) && f->st.st_rdev == BOOT_RANDOM &&
+			if (S_ISCHR(f->st.st_mode) &&
+			    (f->st.st_rdev == BOOT_RANDOM || f->st.st_rdev == BOOT_KSTAT) &&
 			    (b & (O_ACCMODE | O_TRUNC)))
 				return -EACCES;
 			if (S_ISBLK(f->st.st_mode) && (b & (O_ACCMODE | O_TRUNC)))
@@ -566,6 +568,8 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t hig
 	case SYS_access:
 		if (b & ~7)
 			return -EINVAL;
+		if (kstats_stat(name, &st))
+			return b & 3 ? -EACCES : 0;
 		if (console_stat(name, &st))
 			return (b & 1) || ((b & 2) && st.st_rdev == BOOT_RANDOM) ? -EACCES : 0;
 		if (ram_path(name))
@@ -662,6 +666,8 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t hig
 	case SYS_ioctl:
 		if (!valid(a))
 			return -EBADF;
+		if (S_ISCHR(files[a]->st.st_mode) && files[a]->st.st_rdev == BOOT_KSTAT)
+			return kstats_ioctl(b, c);
 		if (S_ISCHR(files[a]->st.st_mode) && files[a]->st.st_rdev == LOFI_CONTROL)
 			return lofi_ioctl32(b, c);
 		if (!strcmp(files[a]->path, BOOT_MNTTAB))
@@ -711,7 +717,7 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t hig
 		if (S_ISCHR(files[a]->st.st_mode) && files[a]->st.st_rdev == 2)
 			return call == SYS_read ? 0 : (c > INT32_MAX ? -EINVAL : (int)c);
 		if (S_ISCHR(files[a]->st.st_mode) &&
-		    (files[a]->st.st_rdev == LOFI_CONTROL || files[a]->st.st_rdev == DLD_CONTROL))
+		    (files[a]->st.st_rdev == BOOT_KSTAT || files[a]->st.st_rdev == LOFI_CONTROL || files[a]->st.st_rdev == DLD_CONTROL))
 			return -ENXIO;
 		if (S_ISBLK(files[a]->st.st_mode) && files[a]->st.st_rdev == LOFI_VOLUME)
 			return call == SYS_write ? -EROFS : lofi_copy(&files[a]->offset, b, c);
@@ -734,7 +740,7 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t hig
 	case SYS_lstat64:
 	case SYS_stat:
 	case SYS_stat64:
-		if (console_stat(name, &st) || lofi_stat(name, &st) || datalink_stat(name, &st) || counter_stat(name, &st))
+		if (kstats_stat(name, &st) || console_stat(name, &st) || lofi_stat(name, &st) || datalink_stat(name, &st) || counter_stat(name, &st))
 			break;
 		if (named_door(name)) {
 			door_stat(named_door(name), &st);

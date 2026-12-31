@@ -32,7 +32,7 @@ CPU membership and locality group before it grows the linear heap.
 It runs vmem_init and checks a page allocation, write and free.
 Then kmem_init constructs both generations of kernel caches using the
 illumos list, AVL, formatting and slab code. The platform uses resident
-memory, no large pages, no kstats and no /etc/system overrides.
+memory, no large pages, no slab kstats and no /etc/system overrides.
 
 The checkpoint at the call to streams_msg_init counts live caches, then
 calls disp_cpu_init under cpu_lock. The test uses the system priority range
@@ -308,7 +308,7 @@ before reuse. Anonymous virtual reservations stay allocated until exec or
 exit. Full smmap32, as_map and segvn integration remains pending.
 
 early.c assumes one CPU with cooperative switching. Mutexes check ownership.
-There is no periodic interrupt, background reclamation or kstats.
+There is no periodic interrupt, background reclamation or kstat registry.
 Only the separate linker test uses probe_support.c in place of kmem.
 The separate probe still traps on waits and cache allocations. Replace this support
 before enabling preemption. Tests cover arena exhaustion, reuse, coalescing and
@@ -641,6 +641,13 @@ on demand with illumos zmod and its bundled zlib. The cache retains one
 segment. The block reader follows indirect blocks in the outer boot UFS.
 It accepts the gzip format in this PI, up to 8192 index entries. Alternate
 files, encryption, partition labels and unmapping are unsupported.
+
+### Guest statistics
+
+The read-only /dev/kstat adapter supports i386 chain discovery and
+snapshots for unix:0:system_pages:physmem (kernel heap in pages) and
+zones:0:global:zonename (from the running process). The chain is fixed.
+There are no per-zone resource counters or additional zones.
 
 ### Datalink management
 
