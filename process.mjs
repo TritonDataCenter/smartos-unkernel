@@ -19,6 +19,10 @@ export function processCall(vm, sys, args, top, size) {
             break;
         case 182: {
             const rc = sys.portCall(...args);
+            if (a === 6 && rc === -62) {
+                vm.pair32(62n << 32n); // port_getn returns zero events and ETIME
+                break;
+            }
             if (a === 5 && rc === -11) {
                 if (args[5]) return false;
                 const from = Number(sys.identity(164));

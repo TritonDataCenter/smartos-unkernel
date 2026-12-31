@@ -2,6 +2,7 @@
 #include <sys/param.h>
 #include <sys/systm.h>
 #include <sys/errno.h>
+#include <sys/poll.h>
 #include "pipe.h"
 
 static struct pipe_end {
@@ -28,6 +29,17 @@ struct pipe_end *
 pipe_peer(struct pipe_end *end)
 {
 	return end->peer;
+}
+
+int
+pipe_ready(struct pipe_end *end)
+{
+	int ready = end->used ? POLLIN | POLLRDNORM : 0;
+	if (!end->peer->peer)
+		return ready | POLLHUP;
+	if (end->peer->used < sizeof (end->peer->bytes))
+		ready |= POLLOUT;
+	return ready;
 }
 
 void

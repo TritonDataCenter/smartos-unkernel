@@ -69,6 +69,8 @@ static void
 close_file(unsigned fd)
 {
 	struct description *f = files[fd];
+	if (f->pipe)
+		forget_pipe_fd(fd);
 	unlock_file(&f->st);
 	if (--f->refs == 0) {
 		if (f->ram)
@@ -200,6 +202,12 @@ struct boot_door *
 fd_door(unsigned fd)
 {
 	return valid(fd) ? files[fd]->door : NULL;
+}
+
+struct pipe_end *
+fd_pipe(unsigned fd)
+{
+	return valid(fd) ? files[fd]->pipe : NULL;
 }
 
 struct event_queue *

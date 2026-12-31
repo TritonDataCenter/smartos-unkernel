@@ -387,6 +387,11 @@ appends the shell trace and finishes the kernel thread. The original
 boot console output is in Trace. For a fast independent session, use
 **Start shell** at any time during boot.
 
+The early portfs supports one-shot PORT_SOURCE_FD watches on guest
+pipes. PORT_GET and PORT_GETN collect ready endpoints during the call.
+Waiting for future pipe events across concurrent workers and timed
+multi-event sleeps are unsupported. Empty nonblocking polls report ETIME.
+
 The read-only /dev/random and /dev/urandom devices use the same browser
 Web Crypto random source as getrandom. Each read returns up to 4096 bytes.
 There is no emulated entropy pool or blocking distinction between devices.

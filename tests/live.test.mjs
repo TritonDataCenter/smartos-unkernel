@@ -808,6 +808,35 @@ test('process bundle delivers critical exit status and supports reset and ack', 
     }});
 });
 
+test('event ports deliver one-shot pipe readiness and discard closed watches', pi, async () => {
+    const {vm} = guest(cpu);
+    const data = new DataView(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
+    await run({vm, enter({portCall: port, fileCall: file}) {
+        const fd = port(0x100);
+        assert.equal(file(42, 4096, 0), 0);
+        const a = data.getUint32(0, true), b = data.getUint32(4, true);
+        const get = () => port(6, fd, 4224, 5, 1, 5120);
+        assert.equal(port(1, fd, 4, a, 1, 42), 0);
+        assert.equal(get(), -62);
+        assert.equal(file(4, b, 4096, 1), 1);
+        assert.equal(get(), 1);
+        assert.equal(data.getUint32(128, true), 1);
+        assert.equal(data.getUint16(132, true), 4);
+        assert.equal(data.getUint32(136, true), a);
+        assert.equal(data.getUint32(140, true), 42);
+        assert.equal(get(), -62);
+        assert.equal(port(1, fd, 4, a, 1, 42), 0);
+        assert.equal(port(2, fd, 4, a), 0);
+        assert.equal(get(), -62);
+        assert.equal(port(1, fd, 4, a, 1, 42), 0);
+        assert.equal(file(6, a), 0);
+        assert.equal(get(), -62);
+        assert.equal(port(1, fd, 4, b, 1, 99), 0);
+        assert.equal(get(), 1);
+        assert.equal(data.getUint32(128, true), 16);
+    }});
+});
+
 test('event ports keep user events across fork and release them on final close', pi, async () => {
     const {vm} = guest(cpu);
     const data = new DataView(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
