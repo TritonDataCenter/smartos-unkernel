@@ -1484,6 +1484,45 @@ test('standalone shell mounts /usr for real guest text utilities', pi, async () 
     assert.ok(result.execs.some(e => e.name === '/usr/bin/grep'));
 });
 
+test('mnttab reports active UFS volumes and retries short buffers without skipping rows', pi, async () => {
+    const {vm} = guest(cpu);
+    const page = new Uint8Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
+    const words = new Uint32Array(page.buffer, page.byteOffset);
+    await run({vm, enter({fileCall: f, shellUsr, seek}) {
+        page.set(new TextEncoder().encode('/etc/mnttab\0'));
+        const fd = f(5, 4096, 0);
+        assert.ok(fd >= 3);
+        assert.equal(f(54, fd, 0x6d01, 4128), 0);
+        assert.equal(words[8], 1);
+        words.set([4224, 1, 4352], 8);
+        const next = () => f(54, fd, 0x6d08, 4128);
+        assert.equal(next(), 2);
+        words[9] = 256;
+        assert.equal(next(), 0);
+        assert.equal(words[38], 1);
+        assert.equal(next(), 1);
+        assert.equal(shellUsr(), 0);
+        assert.equal(seek(fd, 0n, 0), 0);
+        assert.equal(next(), 0);
+        assert.equal(next(), 0);
+        assert.equal(words[38], 8);
+        assert.equal(next(), 1);
+        assert.equal(seek(fd, 0n, 0), 0);
+        const n = f(3, fd, 4352, 256);
+        assert.match(new TextDecoder().decode(page.slice(256, 256+n)),
+            /^boot_archive\t\/\tufs\tro\t0\n.*\t\/usr\tufs\tro\t0\n$/);
+    }});
+});
+
+test('df lists both boot devices with read-only capacity', pi, async () => {
+    const shell = guest(cpu, undefined, ['/sbin/sh', '-c', 'df -k / /usr']);
+    shell.mountUsr = true;
+    const {result} = await run(shell);
+    assert.equal(result.exitCode, 0);
+    assert.match(result.output, /boot_archive\s+\d+\s+\d+\s+0\s+100%\s+\/\n/);
+    assert.match(result.output, /lofi@1:disk\s+\d+\s+\d+\s+0\s+100%\s+\/usr\n/);
+});
+
 test('find walks the mounted archive and follows a symlink only with -L', pi, async () => {
     const shell = guest(cpu, undefined, ['/sbin/sh', '-c',
         'find /etc -name release && find /bin -type l && find -L /bin -type d -prune']);

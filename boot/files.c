@@ -120,7 +120,7 @@ lookup(uint32_t path, char *name, struct stat64_32 *st, int follow)
 	st->st_nlink = ip->i_nlink;
 	st->st_uid = ip->i_uid;
 	st->st_gid = ip->i_gid;
-	st->st_size = ip->i_size;
+	st->st_size = !strcmp(name, BOOT_MNTTAB) ? mount_table_size() : ip->i_size;
 	st->st_blocks = ip->i_blocks;
 	st->st_blksize = 4096;
 	st->st_atim.tv_sec = ip->i_atime.tv_sec;
@@ -327,6 +327,8 @@ static int
 read_ufs(unsigned fd, uint32_t buf, size_t count)
 {
 	char bytes[8192];
+	if (!strcmp(files[fd]->path, BOOT_MNTTAB))
+		return mount_table_read(&files[fd]->offset, buf, count);
 	size_t off = files[fd]->offset;
 	if (!count || off >= files[fd]->st.st_size)
 		return 0;
@@ -609,6 +611,8 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d)
 			return -EBADF;
 		if (S_ISCHR(files[a]->st.st_mode) && files[a]->st.st_rdev == LOFI_CONTROL)
 			return lofi_ioctl32(b, c);
+		if (!strcmp(files[a]->path, BOOT_MNTTAB))
+			return mount_table_ioctl(&files[a]->offset, b, c);
 		if (S_ISCHR(files[a]->st.st_mode) && files[a]->st.st_rdev == DLD_CONTROL)
 			return datalink_ioctl(b, c);
 		if (is_counter(&files[a]->st))

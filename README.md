@@ -541,8 +541,11 @@ limit is 256. statvfs and fstatvfs support both i386 layouts. fchdir uses the sa
 physical UFS path. fstatat accepts absolute paths and AT_FDCWD, with
 optional AT_SYMLINK_NOFOLLOW. The _AT_TRIGGER flag used by find has no
 side effects on local UFS volumes. Try `find /etc -name release`.
-sync has no pending writes on these
-volumes. getrlimit64 reports the stack, descriptor and core limits.
+The read-only /etc/mnttab view supplies text and i386 mount entries for
+the root boot archive and, once mounted, the lofi device at /usr. Mount
+times use the epoch because bootstrap records no mount time. Try
+`mount` and `df -k / /usr`. Available space is zero on read-only volumes.
+sync has no pending writes on these volumes. getrlimit64 reports the stack, descriptor and core limits.
 corectl returns ENOTSUP. Reaching the repository executable does not
 indicate a working repository or managed services.
 

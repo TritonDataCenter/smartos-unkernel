@@ -5,6 +5,11 @@ extern int boot_absolute(char *);
 #define USR_FS 8
 #define IS_BOOT_FS(dev) ((dev) == ROOT_FS || (dev) == USR_FS)
 
+#define BOOT_MNTTAB "/etc/mnttab"
+extern size_t mount_table_size(void);
+extern int mount_table_read(size_t *, uint32_t, size_t);
+extern int mount_table_ioctl(size_t *, unsigned, uint32_t);
+
 extern int boot_volume(const char *);
 extern int boot_open_volume(char *, int);
 extern int boot_statfs(uint32_t, int, int);
