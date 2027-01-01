@@ -1,5 +1,7 @@
 #pragma once
 struct pipe_end;
+int fifo_open(void *, int, struct pipe_end **);
+void fifo_close(struct pipe_end *, int);
 struct pipe_end *pipe_pair(void);
 struct pipe_end *pipe_peer(struct pipe_end *);
 unsigned pipe_inode(struct pipe_end *);

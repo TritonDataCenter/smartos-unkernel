@@ -102,7 +102,9 @@ close_file(unsigned fd)
 			boot_door_close(f->door);
 		if (f->port)
 			close_port(f->port);
-		if (f->pipe)
+		if (f->pipe && f->ram)
+			fifo_close(f->pipe, f->access);
+		else if (f->pipe)
 			pipe_close(f->pipe);
 		tcp_close(&f->tcp);
 		if (f->udp)
@@ -184,6 +186,15 @@ console_fd(unsigned fd)
 }
 
 extern int console_events(void);
+
+__attribute__((export_name("fifoPoll")))
+int
+fifo_poll(uint32_t addr, unsigned count)
+{
+	struct pollfd p;
+	return count == 1 && !copyin((void *)(uintptr_t)addr, &p, sizeof (p)) &&
+	    valid(p.fd) && files[p.fd]->ram && files[p.fd]->pipe;
+}
 
 /* A worker retries the complete poll list when Wisp signals activity. */
 __attribute__((export_name("pollFiles")))
@@ -636,6 +647,9 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t hig
 		else
 			call = d & AT_SYMLINK_NOFOLLOW ? SYS_lstat64 : SYS_stat64;
 		break;
+	case SYS_mknodat:
+		call = SYS_mknod;
+		break;
 	case SYS_mkdirat:
 		call = SYS_mkdir;
 		break;
@@ -670,7 +684,7 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t hig
 	b = c;
 	c = d;
 ordinary:
-	if (call == SYS_pathconf || call == SYS_acl ||
+	if (call == SYS_mknod || call == SYS_pathconf || call == SYS_acl ||
 	    call == SYS_statvfs || call == SYS_statvfs64 || call == SYS_chdir || call == SYS_open || call == SYS_open64 || call == SYS_stat64 || call == SYS_stat ||
 	    call == SYS_lstat || call == SYS_lstat64 || call == SYS_access ||
 	    call == SYS_umount2 || call == SYS_chmod || call == SYS_chown || call == SYS_mkdir || call == SYS_rmdir ||
@@ -751,6 +765,8 @@ ordinary:
 		return detach_door(name, b);
 	case SYS_fchown:
 		return valid(a) ? -ram_chown(files[a]->ram, b, c) : -EBADF;
+	case SYS_mknod:
+		return -ram_mkfifo(name, b);
 	case SYS_fchmod:
 		return valid(a) ? -ram_chmod(files[a]->ram, b) : -EBADF;
 	case SYS_chown:
@@ -883,6 +899,10 @@ ordinary:
 			if ((error = ram_open(name, b, c, &f->ram)) != 0)
 				return -error;
 			(void) ram_stat(NULL, f->ram, &f->st);
+			if (S_ISFIFO(f->st.st_mode) && (error = fifo_open(f->ram, b, &f->pipe))) {
+				ram_close(f->ram);
+				return -error;
+			}
 		} else {
 			if (b & ~(O_LARGEFILE | O_CLOEXEC | O_NDELAY | O_NONBLOCK | O_DIRECTORY))
 				return -EROFS;
@@ -975,7 +995,7 @@ ordinary:
 					return -EBADF;
 				return zpl_truncate(files[a]->path, files[a]->st.st_ino, b, c);
 			}
-			if (b != F_FREESP64 || !files[a]->ram || curproc->p_model == DATAMODEL_LP64)
+			if (files[a]->pipe || b != F_FREESP64 || !files[a]->ram || curproc->p_model == DATAMODEL_LP64)
 				return -ENOTSUP;
 			if ((files[a]->access & O_ACCMODE) == O_RDONLY)
 				return -EBADF;
@@ -1018,7 +1038,8 @@ ordinary:
 			}
 			if (!files[a]->tcp.peer.sin_family && !files[a]->pipe)
 				return -ENOTSUP;
-			files[a]->access = O_RDWR | (c & (O_NONBLOCK | O_NDELAY));
+			files[a]->access = (files[a]->access & O_ACCMODE) |
+			    (c & (O_NONBLOCK | O_NDELAY));
 			return 0;
 		case F_GETFL: return files[a]->access | files[a]->append;
 		case F_GETFD: return fdflags[a];

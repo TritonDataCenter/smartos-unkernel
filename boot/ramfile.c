@@ -188,6 +188,7 @@ runtime_file(const char *path)
 	return have_run && !strncmp(path, RUNDIR, sizeof (RUNDIR) - 1);
 }
 
+#define CRON_FIFO "/etc/cron.d/FIFO"
 #define IMGADM "/var/imgadm"
 
 /* rctladm saves its complete configuration after listing controls.
@@ -203,7 +204,7 @@ int
 ram_path(const char *path)
 {
 	const char *leaf;
-	if (!strcmp(path, RCTL_CONFIG))
+	if (!strcmp(path, RCTL_CONFIG) || !strcmp(path, CRON_FIFO))
 		return find_node(path) != NULL;
 	if (repository_path(path) || ram_mounted(path))
 		return 1;
@@ -332,12 +333,38 @@ ram_open(const char *name, int flags, int mode, ramfile_t **handle)
 	}
 	if (S_ISDIR(f->mode))
 		return EISDIR;
-	if (flags & O_TRUNC) {
+	if (S_ISFIFO(f->mode)) {
+		if (curproc->p_cred->cr_uid && curproc->p_cred->cr_uid != f->uid)
+			return EACCES;
+	} else if (flags & O_TRUNC) {
 		resize(f, 0);
 		f->mtime = f->ctime = now();
 	}
 	f->refs++;
 	*handle = f;
+	return 0;
+}
+
+/* The archive stays read-only. Allow cron to own one volatile FIFO
+ * without exposing its configuration directory to regular-file writes. */
+int
+ram_mkfifo(const char *path, int mode)
+{
+	if ((mode & S_IFMT) != S_IFIFO)
+		return ENOTSUP;
+	if (!strcmp(path, CRON_FIFO)) {
+		if (curproc->p_cred->cr_uid)
+			return EACCES;
+	} else if (!ram_path(path) || (strncmp(path, TEMP, sizeof (TEMP) - 1) &&
+	    !runtime_file(path))) {
+		return EROFS;
+	}
+	ramfile_t *f;
+	int err = ram_open(path, O_CREAT | O_EXCL, mode, &f);
+	if (err)
+		return err;
+	f->mode = S_IFIFO | (f->mode & 0777);
+	ram_close(f);
 	return 0;
 }
 
@@ -466,6 +493,12 @@ ram_entries(const char *path, ino_t ino, size_t *pos, uint32_t addr, unsigned le
 int
 ram_remove(const char *path, const char *dest)
 {
+	if (!strcmp(path, CRON_FIFO) || (dest && !strcmp(dest, CRON_FIFO))) {
+		if (dest || curproc->p_cred->cr_uid)
+			return EACCES;
+		if (!find_node(path))
+			return ENOENT;
+	}
 	if (!ram_path(path) || (dest && !ram_path(dest)))
 		return EROFS;
 	if (dest && ram_device(path) != ram_device(dest))

@@ -158,3 +158,72 @@ test('pipe preserves bytes across wrap, atomic writes, copy faults and final clo
         assert.equal(file(3, data.getUint32(4, true), base, 1), -11);
     }});
 });
+
+test('mkfifo creates a shared volatile queue usable from the amd64 shell', pi, async () => {
+    const lines = ['mkfifo /tmp/q && ls -l /tmp/q',
+        'exec 4<>/tmp/q; print -u4 hello; read -u4 word; print received=$word',
+        'exec 4>&-; rm /tmp/q', 'exit'];
+    const runtime = guest(cpu, undefined, ['/sbin/sh', '-i', '-p'], () => lines.shift());
+    runtime.mountUsr = true;
+    const {result} = await run(runtime);
+    assert.equal(result.exitCode, 0, result.output);
+    assert.deepEqual(result.failures, []);
+    assert.match(result.output, /\nprw-r--r--\s+1 root.*\/tmp\/q\n/);
+    assert.match(result.output, /\nreceived=hello\n/);
+});
+
+test('mknodat, named FIFO peer lifetime, poll, unlink and reuse', pi, async () => {
+    const {vm} = guest(cpu);
+    const path = 4096;
+    const page = new Uint8Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
+    const data = new DataView(page.buffer, page.byteOffset, page.length);
+    const name = value => page.set(new TextEncoder().encode(value + '\0'));
+    await run({vm, enter({fileCall: file, pollFiles: poll}) {
+        name('/etc/cron.d/not-cron');
+        assert.equal(file(14, path, 0o10600), -30);
+        name('/tmp/q');
+        assert.equal(file(14, path, 0o20600), -48);
+        for (let i = 0; i < 20; i++) {
+            assert.equal(file(48, 0xffd19553, path, 0o10600), 0);
+            assert.equal(file(14, path, 0o10600), -17);
+            assert.equal(file(5, path, 0x81), -6); // ENXIO
+            assert.equal(file(5, path, 0), -11); // waiting for writer
+            const reader = file(5, path, 0x80);
+            assert.ok(reader >= 3);
+            assert.equal(file(3, reader, 5000, 1), 0);
+            const writer = file(5, path, 1);
+            assert.ok(writer > reader);
+            assert.equal(file(62, writer, 4, 0x80), 0); // F_SETFL
+            assert.equal(file(3, writer, 5000, 1), -9);
+            assert.equal(file(3, reader, 5000, 1), -11);
+            data.setInt32(128, reader, true);
+            data.setUint16(132, 1, true);
+            assert.equal(poll(path + 128, 1, 1), 0);
+            assert.equal(file(4, writer, path, 6), 6);
+            assert.equal(poll(path + 128, 1, 1), 1);
+            assert.equal(file(10, path), 0);
+            assert.equal(file(14, path, 0o10600), 0);
+            const other = file(5, path, 2);
+            assert.equal(file(3, other, 5000, 1), -11);
+            assert.equal(file(3, reader, 5000, 6), 6);
+            assert.deepEqual(page.slice(904, 910), page.slice(0, 6));
+            assert.equal(file(6, reader), 0);
+            assert.equal(file(4, writer, path, 1), -32);
+            assert.equal(file(6, writer), 0);
+            assert.equal(file(6, other), 0);
+            assert.equal(file(10, path), 0);
+        }
+    }});
+});
+
+test('stock cron opens its FIFO and reads the root crontab before its masked wait', pi, async () => {
+    const runtime = guest(cpu, undefined, ['/sbin/sh', '-c',
+        'export SMF_FMRI=svc:/system/cron:default; /lib/svc/method/svc-cron; ls -l /etc/cron.d/FIFO']);
+    runtime.mountUsr = true;
+    const {result} = await run(runtime);
+    assert.equal(result.limit, undefined);
+    assert.ok(result.opens.some(o => o.path === '/etc/cron.d/FIFO' && o.result >= 0));
+    assert.ok(result.opens.some(o => o.path === '/etc/cron.d/crontabs/root' && o.result >= 0));
+    assert.match(result.output, /prw-------\s+1 root.*\/etc\/cron.d\/FIFO/);
+    assert.deepEqual(result.failures.map(f => f.code), [183]);
+});

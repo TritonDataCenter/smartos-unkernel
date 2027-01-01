@@ -16,6 +16,7 @@ int ram_chown(ramfile_t *, uint32_t, uint32_t);
 int ram_chmod(ramfile_t *, uint32_t);
 int ram_setattr(const char *, int, uint32_t, uint32_t);
 int ram_config_write(const char *, int);
+int ram_mkfifo(const char *, int);
 int ram_path(const char *);
 int ram_open(const char *, int, int, ramfile_t **);
 void ram_close(ramfile_t *);

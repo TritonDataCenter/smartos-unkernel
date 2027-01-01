@@ -848,8 +848,28 @@ production, replay and /dev/sysevent channels remain unavailable.
 On the reference PI, Run init reaches the online single-user milestone.
 Use `svcs -xv svc:/milestone/single-user:default` in the inspection shell.
 This status comes from the SMF repository. Some services still enter
-maintenance. The trace subsequently stops at cron's mknod(2) call to
-create /etc/cron.d/FIFO. A multi-user login is still unavailable.
+maintenance. The cron method creates and opens its FIFO and reads the
+root crontab. Its log at /var/cron/log is still read-only. The trace
+stops at its masked pollsys(2) wait, which needs signal-aware wakeups.
+The worker does not run scheduled tasks or provide a multi-user login.
+
+Named FIFOs use shared, bounded volatile pipe queues for /tmp, mounted
+/var/run and the root-only /etc/cron.d/FIFO. Unlink detaches a name
+without redirecting live descriptors. Opening both directions works.
+A blocking open that needs its first peer returns EAGAIN. Nonblocking
+writers without readers get ENXIO. There are 16 live FIFO queues and
+1 MiB per queue, allocated as needed. For an interactive test, run
+
+    mkfifo /tmp/q
+    exec 4<>/tmp/q
+    print -u4 hello
+    read -u4 word
+    print "$word"
+    exec 4>&-
+    rm /tmp/q
+
+Run the pipe tests with PI set and
+`node --experimental-wasm-jspi --test tests/pipes.test.mjs`.
 
 The inspection shell can check the completed manifest import with
 `svcs -H -o state,fmri svc:/system/manifest-import:default`. Conflicting requests return EAGAIN, including blocking

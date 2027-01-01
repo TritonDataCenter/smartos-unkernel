@@ -3,6 +3,7 @@
 #include <sys/systm.h>
 #include <sys/errno.h>
 #include <sys/poll.h>
+#include <sys/fcntl.h>
 #include <sys/sysmacros.h>
 #include <sys/vmem.h>
 #include <vm/seg_kmem.h>
@@ -15,9 +16,49 @@
 
 static struct pipe_end {
 	struct pipe_end *peer;
+	void *node;
+	unsigned readers, writers;
 	unsigned head, used;
 	char *chunks[PIPE_CAPACITY / PIPE_CHUNK];
-} ends[16];
+} ends[16], named[16];
+
+/* Named endpoints all share one ring keyed by node identity. An unlink
+ * followed by recreation cannot attach to the old open descriptions. */
+int
+fifo_open(void *node, int flags, struct pipe_end **out)
+{
+	struct pipe_end *q = NULL;
+	for (unsigned i = 0; i < sizeof (named) / sizeof (*named); i++) {
+		if (named[i].node == node) {
+			q = &named[i];
+			break;
+		}
+		if (!named[i].node)
+			q = &named[i];
+	}
+	if (!q)
+		return ENFILE;
+	int mode = flags & O_ACCMODE;
+	if (mode == O_WRONLY && !q->readers)
+		return flags & O_NONBLOCK ? ENXIO : EAGAIN;
+	if (mode == O_RDONLY && !q->writers && !(flags & O_NONBLOCK))
+		return EAGAIN;
+	q->node = node;
+	q->peer = q;
+	q->readers += mode != O_WRONLY;
+	q->writers += mode != O_RDONLY;
+	*out = q;
+	return 0;
+}
+
+void
+fifo_close(struct pipe_end *q, int flags)
+{
+	q->readers -= (flags & O_ACCMODE) != O_WRONLY;
+	q->writers -= (flags & O_ACCMODE) != O_RDONLY;
+	if (!q->readers && !q->writers)
+		pipe_close(q);
+}
 
 struct pipe_end *
 pipe_pair(void)
@@ -51,7 +92,9 @@ int
 pipe_ready(struct pipe_end *end)
 {
 	int ready = end->used ? POLLIN | POLLRDNORM : 0;
-	if (!end->peer->peer)
+	if (end->node && !end->readers)
+		return POLLERR;
+	if (!end->peer->peer || (end->node && !end->writers))
 		return ready | POLLHUP;
 	if (end->peer->used < PIPE_CAPACITY)
 		ready |= POLLOUT;
@@ -74,7 +117,7 @@ pipe_io(struct pipe_end *end, int write, uint32_t buf, unsigned n)
 	if (!n)
 		return 0;
 	if (write) {
-		if (!peer->peer)
+		if (!peer->peer || (end->node && !end->readers))
 			return -EPIPE;
 		unsigned space = PIPE_CAPACITY - peer->used;
 		if (!space || (n <= PIPE_BUF && n > space))
@@ -82,7 +125,7 @@ pipe_io(struct pipe_end *end, int write, uint32_t buf, unsigned n)
 		n = MIN(n, space);
 	} else {
 		if (!end->used)
-			return peer->peer ? -EAGAIN : 0;
+			return peer->peer && (!end->node || end->writers) ? -EAGAIN : 0;
 		n = MIN(n, end->used);
 	}
 	if ((uint64_t)buf + n > (1ULL << 32))

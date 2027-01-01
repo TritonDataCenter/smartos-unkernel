@@ -675,7 +675,7 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
                 continue;
             }
             vm.result32(rc === tcpWait ? await retryStream(runtime, invoke, false) : rc);
-        } else if (sys?.fileCall && event === 256 && [3, 4, 5, 6, 10, 12, 15, 16, 18, 28, 33, 41, 42, 45, 54, 56, 58, 62, 64, 65, 66, 67, 68, 69, 79, 80, 81, 88, 89, 90, 93, 94, 101, 102, 103, 104, 110, 113, 118, 120, 134, 173, 174, 183, 185, 200, 213, 215, 216, 217, 218, 219, 222, 223, 225, 255].includes(Number(vm.ax()))) {
+        } else if (sys?.fileCall && event === 256 && [3, 4, 5, 6, 10, 12, 14, 15, 16, 18, 28, 33, 41, 42, 45, 48, 54, 56, 58, 62, 64, 65, 66, 67, 68, 69, 79, 80, 81, 88, 89, 90, 93, 94, 101, 102, 103, 104, 110, 113, 118, 120, 134, 173, 174, 183, 185, 200, 213, 215, 216, 217, 218, 219, 222, 223, 225, 255].includes(Number(vm.ax()))) {
             const call = Number(vm.ax());
             const params = args.slice(0, 5);
             if (app.wide && (call === 173 || call === 174)) {
@@ -685,6 +685,13 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
                 ([3, 4, 54, 58, 173, 174, 222, 223].includes(call) && sys.diskFd(params[0])))) {
                 vm.result32(await diskCall(call, ...params));
                 continue;
+            }
+            // A masked FIFO wait needs an atomic signal-mask change and
+            // a daemon wakeup. Stop at the syscall instead of busy-looping
+            // when a guest retries ENOTSUP indefinitely.
+            if (call === 183 && args[3] && sys.fifoPoll(args[0], args[1])) {
+                if (failCommand()) continue;
+                break;
             }
             const timedBySignal = call === 183 && !args[2] && waitTimer && sys.timerArmed();
             const invoke = () => call === 183 ?
