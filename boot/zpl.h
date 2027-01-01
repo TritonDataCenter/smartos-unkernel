@@ -6,7 +6,10 @@
 #define ZPL_CHILDREN 16
 #define ZPL_PATH_MAX 256
 #define ZPL_ROW_MAX (2 * ZPL_PATH_MAX + 16)
-#define IS_ZPL(dev) ((dev) == ZPL_FS || ((dev) >= ZPL_CHILD_DEV && (dev) < ZPL_CHILD_DEV + ZPL_CHILDREN))
+#define ZPL_SNAPSHOT_DEV 65536U
+#define IS_ZPL(dev) ((dev) == ZPL_FS || \
+    ((dev) >= ZPL_CHILD_DEV && (dev) < ZPL_CHILD_DEV + ZPL_CHILDREN) || \
+    ((dev) >= ZPL_SNAPSHOT_DEV && (dev) < 262144U))
 #define ZPL_NODE 0x7ffffff0
 
 extern int zpl_present(void);

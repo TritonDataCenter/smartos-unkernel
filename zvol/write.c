@@ -158,6 +158,8 @@ zpl_write(struct zvol_query *q)
 			return EXDEV;
 		target = q->packed + len;
 	}
+	if (zpl_control(path) || (target && zpl_control(target)))
+		return EROFS;
 	objset_t *os;
 	int error = dmu_objset_own(dataset, DMU_OST_ZFS, B_FALSE, B_TRUE, &tag, &os);
 	if (error)

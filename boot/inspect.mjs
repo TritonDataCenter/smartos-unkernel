@@ -4,6 +4,9 @@ import {guest} from '../exec.mjs';
 // the libzpool import live between requests. Only the active writer gets
 // write and flush callbacks. Close it before direct device access.
 export function inspectPool(owner, run, writer = false) {
+    // Bound a single libzpool import. Leave execution headroom for
+    // spa_export and never restart in the middle of an operation.
+    let queries = 0;
     let wrote = false;
     let reply = Promise.withResolvers();
     const reader = guest(owner.create, undefined, ['/sbin/sh', '-c', '/sbin/zvolctl --inspect']);
@@ -28,11 +31,12 @@ export function inspectPool(owner, run, writer = false) {
         return 0;
     };
     const done = run(reader).then(({result}) => {
-        if (result.exitCode !== 0) console.warn('Inspector stopped', result.output);
+        if (result.exitCode !== 0) console.warn('Inspector stopped', result.limit ?? result.event, result.instructions, result.output);
     }, error => console.warn('Inspector failed', error)).finally(() => reply.resolve(null));
     return {
         writer,
         wrote: () => wrote,
+        needsExport: () => queries >= 256 || reader.vm.count() >= 1_000_000_000n,
         async query(view) {
             const current = await reply.promise;
             if (!current) return -5;
@@ -40,6 +44,7 @@ export function inspectPool(owner, run, writer = false) {
             current.send(view().slice());
             const response = await reply.promise;
             if (!response) return -5;
+            queries++;
             view().set(response.data);
             return 0;
         },

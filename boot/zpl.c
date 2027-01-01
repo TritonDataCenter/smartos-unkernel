@@ -49,6 +49,8 @@ zpl_normalize(char *name, int call)
 		return 0;
 	char *s = name + sizeof (ZPL_ROOT) - 1;
 	while (*s) {
+		while (s[1] == '/')
+			ovbcopy(s + 1, s, strlen(s + 1) + 1);
 		char *part = s + 1;
 		char *end = strchr(part, '/');
 		int parent = !strcmp(part, "..") || !strncmp(part, "../", 3);
@@ -205,7 +207,7 @@ zpl_change(const char *name, int call, const char *target)
 	if (target && (!zpl_path(name) || !zpl_path(target) ||
 	    zpl_device(name) != zpl_device(target)))
 		return -EXDEV;
-	if (!mounted || zpl_ro(name))
+	if (!mounted || zpl_ro(name) || (target && zpl_ro(target)))
 		return -EROFS;
 	if (curproc->p_cred->cr_uid)
 		return -EACCES;
@@ -263,11 +265,21 @@ zpl_directory(int call)
 	return 0;
 }
 
+/* Files in a snapshot can have the same inode number as the live
+ * file. Give each snapshot its own device so cp can restore in place. */
+static unsigned
+stat_device(const char *path)
+{
+	if (q.object && q.object < 262144U - ZPL_SNAPSHOT_DEV)
+		return ZPL_SNAPSHOT_DEV + q.object;
+	return zpl_device(path);
+}
+
 static void
 to_stat(struct stat64_32 *st)
 {
 	bzero(st, sizeof (*st));
-	st->st_dev = zpl_device(q.name);
+	st->st_dev = stat_device(q.name);
 	st->st_ino = q.zp.ino;
 	st->st_mode = q.zp.mode;
 	st->st_nlink = q.zp.links;
@@ -480,7 +492,7 @@ zpl_statfs(const char *name, uint32_t buf, int wide)
 #define ZPL_STAT { .f_bsize = 8192, .f_frsize = DEV_BSIZE, \
 	.f_blocks = blocks, .f_bfree = free, .f_bavail = free, \
 	.f_files = files, .f_ffree = slots, .f_favail = slots, \
-	.f_fsid = zpl_device(name), .f_basetype = "zfs", .f_namemax = sizeof (q.name) - sizeof (ZPL_ROOT) - 1, \
+	.f_fsid = stat_device(name), .f_basetype = "zfs", .f_namemax = sizeof (q.name) - sizeof (ZPL_ROOT) - 1, \
 	.f_flag = zpl_ro(name) ? ST_RDONLY : 0 }
 	void *dst = (void *)(uintptr_t)buf;
 	if (curproc->p_model == DATAMODEL_LP64) {

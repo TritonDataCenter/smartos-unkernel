@@ -54,6 +54,8 @@ int
 zpl_ro(const char *path)
 {
 	struct child_mount *m = find_mount(path);
+	if (zpl_path(path) && zpl_control(path + (m ? m->len : sizeof (ZPL_ROOT) - 1)))
+		return 1;
 	return m ? m->readonly : zpl_readonly();
 }
 

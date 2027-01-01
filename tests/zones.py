@@ -57,6 +57,20 @@ def check_snapshots(page):
     assert len(groups) == 3 and len(set(groups)) == 1 and int(groups[0]) > 0
 
 
+def check_snapshot_views(page):
+    control = '/zones/test/.zfs/snapshot'
+    saved = control + '/first/sub/deep/sample'
+    assert set(command(page, f'ls -1 {control}').split('result=')[0].splitlines()) == {'first', 'tree'}
+    data = command(page, f'cat {saved} {control}/tree/sub/deep/sample /zones/test/sub/deep/sample')
+    assert 'before\nafter\nafter\n' in data
+    assert 'short\nresult=0' in command(page, 'cat /zones/.zfs/snapshot/tree/note')
+    assert 'Read-only file system' in command(page, f'print blocked >> {saved}', success=False)
+    command(page, f'rm -f {saved}', success=False)
+    command(page, f'mkdir {control}/first/new', success=False)
+    command(page, f'mv /zones/test/sub/deep/sample {control}/first/sub', success=False)
+    assert 'before\nafter\n' in command(page, f'cat {saved} /zones/test/sub/deep/sample')
+
+
 def check_clone(page):
     assert 'zones/test@first' in command(page, 'zfs get -H -o value origin zones/recovered')
     assert 'zones/recovered' in command(page, 'zfs get -H -o value clones zones/test@first')
@@ -109,14 +123,18 @@ with TemporaryDirectory() as profile, ThreadingHTTPServer(('127.0.0.1', 0), hand
         command(page, 'zfs mount -o ro zones/test')
         command(page, 'print blocked >> /zones/test/note', success=False)
         command(page, 'zfs unmount zones/test && zfs mount zones/test')
+        command(page, 'mkdir -p /zones/test/sub/deep')
+        command(page, 'print before > /zones/test/sub/deep/sample')
         command(page, 'print original > /zones/test/sample')
         command(page, 'zfs snapshot zones/test@first')
         command(page, 'print updated > /zones/test/sample')
+        command(page, 'print after > /zones/test/sub/deep/sample')
         conflict = command(page, 'zfs snapshot -r zones@first', success=False)
         assert 'zones/test@first' in conflict and 'already exists' in conflict
         command(page, 'zfs snapshot -o demo:note=bad zones/test@invalid', success=False)
         command(page, 'zfs snapshot -r zones@tree')
         check_snapshots(page)
+        check_snapshot_views(page)
         command(page, 'zfs clone zones/test@first zones/note', success=False)
         command(page, 'zfs list zones/note', success=False)
         command(page, 'zfs clone zones/test@first zones/recovered')
@@ -134,6 +152,9 @@ with TemporaryDirectory() as profile, ThreadingHTTPServer(('127.0.0.1', 0), hand
         command(page, 'cmp /zones/binary /usr/bin/cmp')
         check_child(page)
         check_snapshots(page)
+        check_snapshot_views(page)
+        command(page, 'cp /zones/test/.zfs/snapshot/first/sub/deep/sample /zones/test/sub/deep/sample')
+        assert 'before\nresult=0' in command(page, 'cat /zones/test/sub/deep/sample')
         check_clone(page)
         print('Verified stock pool creation and mounted files after cold restart')
         context.close()

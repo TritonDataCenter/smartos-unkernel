@@ -133,6 +133,8 @@ read_dir(objset_t *os, struct zvol_query *q)
 	return stat_inode(os, ZFS_DIRENT_OBJ(attr.za_first_integer), &q->zp);
 }
 
+#include "ctldir.h"
+
 int
 zpl_query(struct zvol_query *q)
 {
@@ -149,13 +151,25 @@ zpl_query(struct zvol_query *q)
 	if (dsl_prop_get("zones", ZPL_OWNER, 1, sizeof (owner), owner, NULL) ||
 	    strcmp(owner, "1"))
 		return ENOTSUP;
+	int ctl = 0;
+	if (zpl_control(path)) {
+		error = control_target(dataset, &path, &ctl);
+		if (error)
+			return error;
+	}
 	objset_t *os;
 	if ((error = dmu_objset_hold(dataset, q, &os)) != 0)
 		return error;
-	error = resolve_path(os, path, &q->zp);
+	if (ctl && q->op == ZQ_READDIR) {
+		error = control_next(os, ctl, q);
+		dmu_objset_rele(os, q);
+		return error;
+	}
+	error = ctl ? control_stat(os, ctl, &q->zp) : resolve_path(os, path, &q->zp);
 	if (!error && q->op == ZQ_STAT) {
 		uint64_t ref, avail, usedobjs, availobjs;
 		dmu_objset_space(os, &ref, &avail, &usedobjs, &availobjs);
+		q->object = dmu_objset_is_snapshot(os) ? dmu_objset_id(os) : 0;
 		q->zp.referenced = ref;
 		q->zp.available = avail;
 		q->zp.usedobjs = usedobjs;

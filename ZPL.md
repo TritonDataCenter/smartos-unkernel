@@ -57,6 +57,11 @@ rmdir work
 
 Renaming within a dataset updates both directory entries in one transaction. A rename across datasets returns `EXDEV`. The guest rejects removal or replacement of nonempty directories and mounted filesystems. Close open descriptors and leave a directory before removing or moving it. The worker reports `EBUSY` for active names because it tracks open files by path. Directory mutations require root. The current path limit is 255 bytes including the mount prefix.
 
+The worker exports and reopens the helper between requests after one
+billion emulated instructions or 256 requests. This bounds each import's
+lifetime on long browser sessions. No failed mutation is retried. Only
+the helper is replaced, so guest file descriptors retain their offsets.
+
 ## Kernel test
 
 After `make all`, set `PI` to the trusted unpacked archive and run
@@ -100,3 +105,25 @@ child of `zones` as the target. The same mountpoint checks as
 `zfs create` protect existing files and nonempty directories. The browser
 test checks the original snapshot contents and verifies that different
 writes to the source and clone both survive a cold restart.
+
+## Read a snapshot without creating a clone
+
+Each mounted filesystem has a hidden, read-only `.zfs/snapshot` directory.
+List snapshot names, inspect earlier files and copy back a chosen file.
+
+```sh
+ls -1 /zones/test/.zfs/snapshot
+cat /zones/test/.zfs/snapshot/before/note
+cp /zones/test/.zfs/snapshot/before/note /zones/test/restored
+```
+
+Use the path of the dataset being inspected. A recursive snapshot of
+`zones` also snapshots its children, but their data belongs to those
+children. For example, `/zones/.zfs/snapshot/tree` shows the pool root,
+and `/zones/test/.zfs/snapshot/tree` shows `zones/test`.
+
+The control directory lists names through the DMU snapshot cursor.
+Reading a file opens the corresponding snapshot object set directly.
+These views need no additional writable dataset or mount table entry.
+The browser test checks nested reads, rejected writes and a file restore
+after restarting with the same disk.
