@@ -538,8 +538,8 @@ source the full /lib/sdc/config.sh and /lib/sdc/usb-key.sh scripts in
 one read each.
 Opening /dev/stdin or /dev/fd/N for reading duplicates a readable
 descriptor, including pipes from Bash process substitution. Volatile files
-are limited to /tmp, /var/tmp, /etc/svc/volatile, /var/run after its mount and one
-level of subdirectories in each, direct children of /var/imgadm,
+are limited to /tmp, /var/tmp and /etc/svc/volatile with one level of
+subdirectories, the mounted /var/run tree, direct children of /var/imgadm,
 the contents of /var/imgadm/images when /zones is unmounted, and the
 [SMF repository](#writable-smf-repository) during init. These files do not persist across
 reboots. ZFS datasets on the separate disk persist independently. boot/ramfile.c
@@ -1029,8 +1029,15 @@ registration. The flush has no pending records because the kernel
 has no event producers. The i386 launcher handles the daemon's SIGUSR1
 when it enters waitid. Delivery is limited to a child notifying its
 same-user parent with an installed handler. Check service startup with
-`svcs -H -o state,fmri svc:/system/sysevent:default`. Kernel event
-production, replay and /dev/sysevent channels remain unavailable.
+`svcs -H -o state,fmri svc:/system/sysevent:default`.
+
+Root can create nested service directories on the mounted /var/run.
+Lookup checks every parent and rejects dot components. The usual path
+length and tmpfs node limits apply. Both legacy zone and ZFS subscribers
+create /var/run/sysevent_channels/syseventd_channel and reach
+`modctl(MODEVENTS, MODEVENTS_REGISTER_EVENT)`. Registration remains
+unsupported. The stock library reports this as “Bad address”. Kernel
+event production, replay and /dev/sysevent channels remain unavailable.
 
 On the reference PI, Run init reaches the online single-user milestone.
 Use `svcs -xv svc:/milestone/single-user:default` in the inspection shell.

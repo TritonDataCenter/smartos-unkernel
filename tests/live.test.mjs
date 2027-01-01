@@ -1183,6 +1183,54 @@ test('kernel event registration requires a live attachment owned by this process
     }});
 });
 
+test('mounted /var/run supports service subtrees and checks every parent', pi, async () => {
+    const {vm} = guest(cpu);
+    const page = new Uint8Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
+    await run({vm, enter(sys) {
+        const f = sys.fileCall;
+        function path(name) {
+            page.set(new TextEncoder().encode('/var/run/' + name + '\0'));
+            return 4096;
+        }
+        assert.equal(f(80, path('svc'), 0o755), -30);
+        assert.equal(sys.shellRun(), 0);
+        assert.equal(f(80, path('svc/missing'), 0o755), -2);
+        assert.equal(f(80, path('svc'), 0o755), 0);
+        assert.equal(f(80, path('svc/private'), 0o700), 0);
+        assert.equal(f(80, path('svc/private/state'), 0o755), 0);
+        for (const name of ['svc/../escape', 'svc/./escape', 'svc/private/..'])
+            assert.equal(f(80, path(name), 0o755), -22);
+        assert.equal(f(80, path('svc/' + 'x'.repeat(256)), 0o755), -78);
+        for (const name of ['svc/key', 'svc/private/state/file']) {
+            const fd = f(5, path(name), 0x502, name === 'svc/key' ? 0o600 : 0o644);
+            assert.ok(fd >= 3);
+            assert.equal(f(6, fd), 0);
+        }
+        assert.equal(f(80, path('svc/key/no'), 0o755), -20);
+        assert.equal(f(79, path('svc/private')), -93);
+        assert.equal(sys.methodCred(46, 66), 0);
+        assert.equal(sys.methodCred(23, 66), 0);
+        assert.equal(f(5, path('svc/key'), 0), -13);
+        assert.ok(f(5, path('svc/private/state/file'), 0) < 0);
+        assert.equal(f(80, path('svc/public'), 0o755), -1);
+    }});
+});
+
+test('legacy sysevent subscribers reach kernel channel registration', pi, async () => {
+    for (const feed of ['EC_zone', 'EC_zfs ESC_ZFS_history_event']) {
+        let registration = false;
+        const runtime = guest(cpu, (_, call, args) => {
+            if (call === 152 && args[0] === 15 && args[1] === 6) registration = true;
+        }, ['/sbin/sh', '-c', '/usr/sbin/sysevent -rj ' + feed +
+            '; test -d /var/run/sysevent_channels/syseventd_channel']);
+        runtime.multi = runtime.mountUsr = true;
+        const {result} = await run(runtime, 128);
+        assert.equal(result.exitCode, 0, result.output);
+        assert.deepEqual(result.failures, []);
+        assert.ok(registration, result.output);
+    }
+});
+
 test('stock syseventd notifies its launcher and retains its kernel door', pi, async () => {
     const runtime = guest(cpu, undefined, ['/sbin/sh', '-c',
         'export SMF_FMRI=svc:/system/filesystem/minimal:default; ' +

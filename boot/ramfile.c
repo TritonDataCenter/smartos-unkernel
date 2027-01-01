@@ -1,4 +1,4 @@
-/* Small volatile tree with one level of subdirectories. An open handle survives rename/unlink.
+/* Small volatile tree with nested service paths under /var/run. An open handle survives rename/unlink.
  * Contents belong to one boot instance and never reach the source UFS. */
 #include <sys/param.h>
 #include <sys/sysmacros.h>
@@ -244,6 +244,39 @@ runtime_file(const char *path)
 	return have_run && !strncmp(path, RUNDIR, sizeof (RUNDIR) - 1);
 }
 
+/* Walk only the mounted run tree. Each prefix must already be a
+ * directory. Never resolve dot components into the archive or follow
+ * a link in an ancestor. Path and node limits bound this traversal. */
+static int
+runtime_lookup(const char *path)
+{
+	char parent[MAXPATHLEN];
+	for (const char *part = path + sizeof (RUNDIR) - 1; ; ) {
+		const char *slash = strchr(part, '/');
+		size_t n = slash ? (size_t)(slash - part) : strlen(part);
+		if (!n || (n == 1 && *part == '.') ||
+		    (n == 2 && !strncmp(part, "..", 2)))
+			return EINVAL;
+		if (n >= MAXNAMELEN)
+			return ENAMETOOLONG;
+		if (!slash)
+			return 0;
+		size_t len = slash - path;
+		if (len >= sizeof (parent))
+			return ENAMETOOLONG;
+		bcopy(path, parent, len);
+		parent[len] = 0;
+		ramfile_t *dir = find_node(parent);
+		if (!dir)
+			return ENOENT;
+		if (!S_ISDIR(dir->mode))
+			return ENOTDIR;
+		if (boot_mode_access(dir->uid, dir->gid, dir->mode, 1, 1))
+			return EACCES;
+		part = slash + 1;
+	}
+}
+
 #define CRON_LOG "/var/cron/log"
 #define CRON_FIFO "/etc/cron.d/FIFO"
 
@@ -274,8 +307,8 @@ ram_path(const char *path)
 	if (repository_path(path) || ram_mounted(path))
 		return 1;
 	if (runtime_file(path))
-		leaf = path + sizeof (RUNDIR) - 1;
-	else if (!strncmp(path, VOLATILE, sizeof (VOLATILE) - 1))
+		return runtime_lookup(path) == 0;
+	if (!strncmp(path, VOLATILE, sizeof (VOLATILE) - 1))
 		leaf = path + sizeof (VOLATILE) - 1;
 	else if (tmp)
 		leaf = path + strlen(tmp);
@@ -363,6 +396,8 @@ ram_open(const char *name, int flags, int mode, ramfile_t **handle)
 	    (flags & (O_CREAT | O_TRUNC | O_ACCMODE)))))
 		return EACCES;
 	ramfile_t *f = find_node(name);
+	if (f && runtime_file(name) && boot_mode_access(f->uid, f->gid, f->mode, 4, 1))
+		return EACCES;
 	if ((flags & O_SEARCH) || (f && S_ISDIR(f->mode) &&
 	    !(flags & ~(O_DIRECTORY | O_CLOEXEC | O_LARGEFILE | O_NDELAY | O_NONBLOCK)))) {
 		if ((flags & O_SEARCH) &&
@@ -462,8 +497,14 @@ ram_chmod(ramfile_t *f, uint32_t mode)
 int
 ram_setattr(const char *name, int call, uint32_t a, uint32_t b)
 {
-	if (!ram_path(name))
+	int run = runtime_file(name);
+	if (run) {
+		int error = runtime_lookup(name);
+		if (error)
+			return error;
+	} else if (!ram_path(name)) {
 		return EROFS;
+	}
 	if (curproc->p_cred->cr_uid)
 		return EPERM;
 	if (call == SYS_mkdir) {
@@ -471,8 +512,8 @@ ram_setattr(const char *name, int call, uint32_t a, uint32_t b)
 			return EEXIST;
 		const char *base = temp_prefix(name);
 		if (!base)
-			base = runtime_file(name) ? RUNDIR : VOLATILE;
-		if (strcmp(name, IMGADM) && strcmp(name, IMAGES) &&
+			base = VOLATILE;
+		if (!run && strcmp(name, IMGADM) && strcmp(name, IMAGES) &&
 		    (strncmp(name, base, strlen(base)) ||
 		    strchr(name + strlen(base), '/')))
 			return ENOTSUP;

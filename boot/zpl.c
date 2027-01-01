@@ -356,22 +356,7 @@ zpl_access(const char *name, const struct stat64_32 *st, unsigned bits, int effe
 {
 	if (zpl_ro(name) && (bits & 2))
 		return EROFS;
-	const cred_t *cr = curproc->p_cred;
-	uid_t uid = effective ? cr->cr_uid : cr->cr_ruid;
-	if (uid == 0)
-		return (bits & 1) && !S_ISDIR(st->st_mode) && !(st->st_mode & 0111) ? EACCES : 0;
-	unsigned shift = 0;
-	if (uid == st->st_uid) {
-		shift = 6;
-	} else {
-		const credgrp_t *g = cr->cr_grps;
-		if ((effective ? cr->cr_gid : cr->cr_rgid) == st->st_gid)
-			shift = 3;
-		for (int i = 0; g && i < g->crg_ngroups; i++)
-			if (g->crg_groups[i] == st->st_gid)
-				shift = 3;
-	}
-	return ((st->st_mode >> shift) & bits) == bits ? 0 : EACCES;
+	return boot_mode_access(st->st_uid, st->st_gid, st->st_mode, bits, effective);
 }
 
 int

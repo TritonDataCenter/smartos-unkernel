@@ -1,4 +1,5 @@
 #pragma once
+extern int boot_mode_access(uid_t, gid_t, mode_t, unsigned, int);
 extern char boot_cwd[];
 extern int boot_absolute(char *);
 extern int boot_relative(char *, const char *);

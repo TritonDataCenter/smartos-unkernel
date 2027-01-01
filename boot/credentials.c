@@ -8,7 +8,31 @@
 #include <sys/project.h>
 #include <sys/syscall.h>
 #include <sys/errno.h>
+#include <sys/stat.h>
 #include "host.h"
+#include "volume.h"
+
+/* Shared mode checks for traversing service directories and ZPL files. */
+int
+boot_mode_access(uid_t owner, gid_t group, mode_t mode, unsigned bits, int effective)
+{
+	const cred_t *cr = curproc->p_cred;
+	uid_t uid = effective ? cr->cr_uid : cr->cr_ruid;
+	if (uid == 0)
+		return (bits & 1) && !S_ISDIR(mode) && !(mode & 0111) ? EACCES : 0;
+	unsigned shift = 0;
+	if (uid == owner) {
+		shift = 6;
+	} else {
+		const credgrp_t *g = cr->cr_grps;
+		if ((effective ? cr->cr_gid : cr->cr_rgid) == group)
+			shift = 3;
+		for (int i = 0; g && i < g->crg_ngroups; i++)
+			if (g->crg_groups[i] == group)
+				shift = 3;
+	}
+	return ((mode >> shift) & bits) == bits ? 0 : EACCES;
+}
 
 #define NGIDS 64
 static struct {
