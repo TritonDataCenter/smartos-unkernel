@@ -127,10 +127,11 @@ int
 console_stat(const char *path, struct stat64_32 *st)
 {
 	int random = !strcmp(path, "/dev/urandom") || !strcmp(path, "/dev/random");
-	if (random || !strcmp(path, "/dev/null")) {
+	int zero = !strcmp(path, "/dev/zero") || !strcmp(path, "/devices/pseudo/mm@0:zero");
+	if (random || zero || !strcmp(path, "/dev/null")) {
 		bzero(st, sizeof (*st));
 		st->st_dev = 3;
-		st->st_ino = st->st_rdev = random ? BOOT_RANDOM : 2;
+		st->st_ino = st->st_rdev = random ? BOOT_RANDOM : zero ? BOOT_ZERO : 2;
 		st->st_nlink = 1;
 		st->st_mode = S_IFCHR | (random ? 0444 : 0666);
 		return 1;

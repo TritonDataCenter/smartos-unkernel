@@ -18,6 +18,30 @@ async function run(runtime) {
     }
 }
 
+test('zero device fills memory, discards writes and supplies a pipeline over 1 MiB', pi, async () => {
+    const {vm} = guest(cpu);
+    const page = new Uint8Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
+    page.set(new TextEncoder().encode('/dev/zero\0'));
+    await run({vm, enter(sys) {
+        const file = sys.fileCall, fd = file(5, 4096, 2);
+        assert.ok(fd >= 3);
+        page.fill(42, 128, 193);
+        assert.equal(file(4, fd, 4224, 64), 64);
+        assert.equal(file(3, fd, 4224, 64), 64);
+        assert.deepEqual(page.slice(128, 192), new Uint8Array(64));
+        assert.equal(page[192], 42);
+        assert.equal(file(3, fd, 8192, 4), -14);
+        assert.equal(file(6, fd), 0);
+    }});
+    const runtime = guest(cpu, undefined, ['/sbin/sh', '-c',
+        'dd if=/dev/zero bs=32768 count=40 2>/dev/null | wc -c']);
+    runtime.mountUsr = true;
+    const {result} = await run(runtime);
+    assert.equal(result.exitCode, 0);
+    assert.equal(result.output.trim(), '1310720');
+    assert.deepEqual(result.failures, []);
+});
+
 test('the guest cat and wc pipeline preserves a multi-page file twice through three stages', pi, async () => {
     const path = '/usr/bin/sysinfo';
     const runtime = guest(cpu, undefined, ['/sbin/sh', '-c',

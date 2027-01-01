@@ -2,6 +2,7 @@
 
 /* Slot zero is the boot console. Each additional console exposes a
  * canonical line input and an independent slave in the guest. */
+#define BOOT_ZERO 103
 #define BOOT_TERMINALS 4
 #define TERMINAL_DEV(i) ((i) ? ((31u << 18) | (i)) : 1u)
 #define TERMINAL_SLAVE(dev) (((dev) >> 18) == 31)

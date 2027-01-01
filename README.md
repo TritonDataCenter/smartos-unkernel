@@ -121,7 +121,7 @@ the CPU switch counter and queue depth. A worker error rejects the run.
 
 The /dev/eventfd counter supports nonblocking 64-bit reads and writes,
 semaphore mode and readiness queries. Polling covers regular files,
-counters, /dev/null and console descriptors. This includes the Rust runtime's
+counters, /dev/null, /dev/zero and console descriptors. This includes the Rust runtime's
 zero-timeout check of stdin, stdout and stderr for closed descriptors.
 An indefinite console input wait requires a single stdin descriptor.
 A finite timeout suspends this worker. Other poll combinations can return ENOTSUP.
@@ -770,6 +770,9 @@ remain unsupported.
 ### Console
 
 The browser shows the guest's own output separately from the trace.
+The /dev/zero device supplies zero-filled reads of up to 64 KiB per call
+and discards writes. To check a transfer larger than a pipe buffer, run
+`dd if=/dev/zero bs=32768 count=40 2>/dev/null | wc -c` and expect 1310720.
 Reads from /dev/null return EOF even when the console has pending input.
 The first three descriptors and /dev/console, /dev/syscon, /dev/tty,
 /dev/sysmsg and /dev/msglog refer to an output console with a 64 KiB buffer and

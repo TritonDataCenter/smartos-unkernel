@@ -304,7 +304,7 @@ poll_files(uint32_t addr, unsigned count, int timed)
 				    !(p->events & events))
 					return -EAGAIN;
 			} else if (!f->disk && !S_ISREG(f->st.st_mode) &&
-			    !(S_ISCHR(f->st.st_mode) && f->st.st_rdev == 2)) {
+			    !(S_ISCHR(f->st.st_mode) && (f->st.st_rdev == 2 || f->st.st_rdev == BOOT_ZERO))) {
 				return -ENOTSUP;
 			}
 			p->revents = (p->events | POLLHUP | POLLERR) & events;
@@ -727,6 +727,19 @@ mode_acl(const struct stat64_32 *st, unsigned cmd, int count, uint32_t buf)
 	};
 	int err = copyout(entries, (void *)(uintptr_t)buf, sizeof (entries));
 	return err ? -err : MIN_ACL_ENTRIES;
+}
+
+/* Bound one read so the worker can yield between large requests. */
+static int
+zero_io(int write, uint32_t addr, uint32_t size)
+{
+	static const char zeros[65536];
+	if (size > INT32_MAX)
+		return -EINVAL;
+	if (write)
+		return size;
+	size = MIN(size, sizeof (zeros));
+	return copyout(zeros, (void *)(uintptr_t)addr, size) ? -EFAULT : (int)size;
 }
 
 __attribute__((export_name("fileCall")))
@@ -1246,6 +1259,8 @@ ordinary:
 			return -EBADF;
 		if (S_ISDIR(files[a]->st.st_mode))
 			return -EISDIR;
+		if (S_ISCHR(files[a]->st.st_mode) && files[a]->st.st_rdev == BOOT_ZERO)
+			return zero_io(write, b, c);
 		if (!files[a]->disk && !S_ISREG(files[a]->st.st_mode))
 			return -ESPIPE;
 		size_t pos = wide ? ((uint64_t)high << 32) | d : d;
@@ -1288,6 +1303,8 @@ ordinary:
 			return -ENOTCONN;
 		if (files[a]->endpoint || files[a]->door)
 			return -EINVAL;
+		if (S_ISCHR(files[a]->st.st_mode) && files[a]->st.st_rdev == BOOT_ZERO)
+			return zero_io(call == SYS_write, b, c);
 		if (S_ISCHR(files[a]->st.st_mode) && files[a]->st.st_rdev == BOOT_RANDOM)
 			return random_bytes(b, c > 4096 ? 4096 : c);
 		if (S_ISCHR(files[a]->st.st_mode) && files[a]->st.st_rdev == 2)
