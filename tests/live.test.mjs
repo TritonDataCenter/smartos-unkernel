@@ -286,6 +286,7 @@ test('stock init launches configd and checkpoints the archive repository byte fo
         'svcs -H -o state,fmri svc:/network/datalink-management:default',
         'svcs -H -o state,fmri svc:/network/ip-interface-management:default',
         'ipadm show-addr',
+        'svcs -H -o state,fmri svc:/network/early-admin:default',
         'svccfg -s system/filesystem/root:default setprop general/guestcheck = astring: foreground',
         'svcprop -c -p general/guestcheck system/filesystem/root:default',
         'svccfg -s system/filesystem/root:default delprop general/guestcheck',
@@ -360,6 +361,8 @@ test('stock init launches configd and checkpoints the archive repository byte fo
     assert.ok(result.shell.doorCalls > 0);
     assert.ok(result.attachments.some(e => e.path === '/etc/svc/volatile/ipadm/ipmgmt_door'));
     assert.match(result.shell.output, /\nonline\s+svc:\/network\/ip-interface-management:default/);
+    assert.ok(result.execs.some(e => e.name.endsWith('/svcadm') && e.argv.includes('varpd')));
+    assert.match(result.shell.output, /\nonline\s+svc:\/network\/early-admin:default/);
     assert.match(result.shell.output, /127\.0\.0\.1\/8/);
     assert.match(result.shell.output, /::1\/128/);
     const explain = result.shell.execs.find(e => e.name === '/usr/bin/svcs' && e.argv.includes('-xv'));
@@ -2722,5 +2725,62 @@ test('SQLite rollback can truncate a RAM file and grow it without stale data', p
         assert.equal(resize(16386), 0);
         assert.equal(file(173, fd, 4608, 4, 16382), 4);
         assert.deepEqual([...page.slice(512, 516)], [47, 0, 0, 0]);
+    }});
+});
+
+test('contract members can read their service identity without getting control rights', pi, async () => {
+    const {vm} = guest(cpu);
+    const page = new Uint8Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
+    const data = new DataView(page.buffer, page.byteOffset, page.length);
+    const put = (offset, name) => page.set(new TextEncoder().encode(name + '\0'), offset);
+    const service = 'svc:/network/early-admin:default';
+    put(0, '/system/contract/process/template');
+    put(64, '/proc/self/psinfo');
+    put(128, '/system/contract/process/1/status');
+    put(192, '/system/contract/process/1/ctl');
+    put(512, service);
+    await run({vm, enter(sys) {
+        const file = sys.fileCall;
+        const template = file(225, 4096, 2);
+        data.setUint32(256, 3, true);
+        data.setUint32(260, service.length + 1, true);
+        data.setUint32(264, 4608, true);
+        assert.equal(file(54, template, 0x63747403, 4352), 0);
+        assert.equal(file(54, template, 0x63747400, 0), 0);
+        assert.equal(sys.fork32(0, 0), 2);
+        sys.commitExec(32);
+        const proc = file(5, 4160, 0);
+        assert.equal(file(3, proc, 5120, 336), 336);
+        assert.equal(data.getInt32(1024 + 224, true), 1);
+        assert.equal(file(5, 4288, 1), -13);
+        const status = file(5, 4224, 0);
+        assert.ok(status >= 3);
+        const read = () => file(54, status, 0x63747300, 5120);
+        page.fill(0, 1024);
+        data.setUint32(1064, 2, true);
+        assert.equal(read(), 0);
+        const size = data.getUint32(1068, true);
+        assert.ok(size > 12 && size <= 2048);
+        data.setUint32(1088, 8192, true);
+        assert.equal(read(), -14);
+        data.setUint32(1088, 6144, true);
+        assert.equal(read(), 0);
+        const fields = new TextDecoder().decode(page.slice(2048, 2048 + size));
+        assert.ok(fields.includes('ctps_members\0') && fields.includes('ctps_svc_fmri\0'));
+        assert.ok(fields.includes(service + '\0'));
+        sys.commitExec(64);
+        assert.equal(file(173, proc, 5120, 416, 0, 0), 416);
+        assert.equal(data.getInt32(1024 + 280, true), 1);
+        page.fill(0, 1024);
+        data.setUint32(1064, 1, true); // CTD_FIXED
+        assert.equal(read(), 0);
+        const fixed = Number(data.getBigUint64(1072, true));
+        assert.ok(fixed > 12 && fixed < size);
+        data.setBigUint64(1096, 0x100001800n, true);
+        assert.equal(read(), -14);
+        data.setBigUint64(1096, 6144n, true);
+        assert.equal(read(), 0);
+        assert.ok(new TextDecoder().decode(page.slice(2048, 2048 + fixed)).includes(service + '\0'));
+        sys.finishChild(0);
     }});
 });

@@ -18,6 +18,7 @@
 #include "host.h"
 #include "console.h"
 #include "procfs.h"
+#include "contracts.h"
 
 enum node { ROOT = 1, PIDDIR, PSINFO, STATUS, SIGACT, AUXV };
 #define INODE(pid, kind) (((pid) << 4) | (kind))
@@ -173,6 +174,7 @@ procfs_stat(const char *path, struct stat64_32 *st)
 #define PS_FIELDS(r) do { \
 	IDENTITY(r); \
 	(r).pr_size = (r).pr_rssize = p->p_stat == SZOMB ? 0 : p->p_as->a_size / 1024; \
+	(r).pr_contract = boot_ct_member(p); \
 	(r).pr_uid = p->p_cred->cr_ruid; \
 	(r).pr_euid = p->p_cred->cr_uid; \
 	(r).pr_gid = p->p_cred->cr_rgid; \

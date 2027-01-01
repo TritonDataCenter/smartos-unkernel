@@ -7,18 +7,23 @@
 #include <sys/ctfs.h>
 #include <sys/errno.h>
 #include <sys/fcntl.h>
+#include <sys/nvpair.h>
+#include <sys/kmem.h>
 #include "host.h"
+#include "procfs.h"
 #include "contracts.h"
 
 struct terms {
 	uint64_t cookie;
 	uint32_t param, fatal, critical, info;
-	char fmri[512], aux[256];
+	char fmri[512], aux[256], creator[MAXCOMLEN + 1];
+	ctid_t service;
 };
 
 static struct endpoint {
 	unsigned refs;
 	ctid_t id;
+	pid_t holder;
 	enum { TEMPLATE, BUNDLE, STATUS, CONTROL } kind;
 	uint64_t cursor;
 	struct terms terms;
@@ -36,6 +41,24 @@ static struct contract_record {
 	pid_t holder;
 	struct terms terms;
 } records[CONTRACT_COUNT];
+
+ctid_t
+boot_ct_member(proc_t *p)
+{
+	for (unsigned i = 0; i <= BOOT_CHILDREN; i++)
+		if (membership[i] && boot_proc(i, NULL) == p)
+			return membership[i];
+	return -1;
+}
+
+static int
+has_members(ctid_t id)
+{
+	for (unsigned i = 0; i <= BOOT_CHILDREN; i++)
+		if (membership[i] == id)
+			return 1;
+	return 0;
+}
 
 void
 boot_ct_depart(int code)
@@ -101,8 +124,23 @@ boot_ct_fork(unsigned child)
 	struct endpoint *ep = owner->active;
 	ctid_t id = membership[boot_slot];
 	if (ep) {
-		owner->latest = id = ++serial;
-		records[id % CONTRACT_COUNT] = (struct contract_record){ id, curproc->p_pid, ep->terms };
+		struct contract_record *parent = &records[id % CONTRACT_COUNT];
+		/* A long-running daemon may outlive more than one record ring.
+		 * There are always fewer process slots than contract records. */
+		struct contract_record *record;
+		do {
+			id = ++serial;
+			record = &records[id % CONTRACT_COUNT];
+		} while (record->id && has_members(record->id));
+		owner->latest = id;
+		*record = (struct contract_record){ id, curproc->p_pid, ep->terms };
+		struct terms *t = &record->terms;
+		(void) strlcpy(t->creator, PTOU(curproc)->u_comm, sizeof (t->creator));
+		t->service = id;
+		if (!t->fmri[0] && membership[boot_slot]) {
+			(void) strlcpy(t->fmri, parent->terms.fmri, sizeof (t->fmri));
+			t->service = parent->terms.service;
+		}
 	}
 	membership[child] = id;
 	activate(&owners[child][curthread->t_tid - 1], ep);
@@ -156,7 +194,8 @@ boot_ct_file(const char *path, int flags, struct stat64_32 *st, struct endpoint 
 	struct contract_record *record = &records[id % CONTRACT_COUNT];
 	if ((latest && !id) || (id && record->id != id))
 		return -ENOENT;
-	if (id && record->holder != curproc->p_pid)
+	if (id && record->holder != curproc->p_pid &&
+	    (control || id != membership[boot_slot]))
 		return -EACCES;
 	if ((flags & O_ACCMODE) != (tmpl ? O_RDWR : control ? O_WRONLY : O_RDONLY))
 		return -EACCES;
@@ -172,6 +211,7 @@ boot_ct_file(const char *path, int flags, struct stat64_32 *st, struct endpoint 
 		} else if (id) {
 			ep->kind = control ? CONTROL : STATUS;
 			ep->id = id;
+			ep->holder = record->holder;
 			ep->terms = record->terms;
 		} else {
 			ep->terms.critical = CT_PR_EV_EMPTY | CT_PR_EV_HWERR;
@@ -235,6 +275,56 @@ set_term(struct terms *t, void *arg)
 	return 0;
 }
 
+/* libcontract queries the packed length before supplying a user buffer.
+ * Return the same fields as contract_process_status() for our guest slots. */
+static int
+status_detail(struct endpoint *ep, unsigned detail, uintptr_t dst, size_t *size)
+{
+	if (detail != CTD_FIXED && detail != CTD_ALL)
+		return EINVAL;
+	nvlist_t *nvl;
+	int error = nvlist_alloc(&nvl, NV_UNIQUE_NAME, KM_NOSLEEP);
+	if (error)
+		return error;
+	struct terms *t = &ep->terms;
+	if (nvlist_add_uint32(nvl, CTPS_PARAMS, t->param) ||
+	    nvlist_add_uint32(nvl, CTPS_EV_FATAL, t->fatal) ||
+	    nvlist_add_int32(nvl, CTPS_SVC_CTID, t->service) ||
+	    nvlist_add_string(nvl, CTPS_SVC_FMRI, t->fmri))
+		error = ENOMEM;
+	if (!error && detail == CTD_ALL) {
+		uint32_t members[BOOT_CHILDREN + 1], n = 0;
+		for (unsigned i = 0; i <= BOOT_CHILDREN; i++) {
+			proc_t *p = boot_proc(i, NULL);
+			if (p && membership[i] == ep->id)
+				members[n++] = p->p_pid;
+		}
+		if (nvlist_add_uint32_array(nvl, CTPS_MEMBERS, members, n) ||
+		    nvlist_add_uint32_array(nvl, CTPS_CONTRACTS, members, 0) ||
+		    nvlist_add_string(nvl, CTPS_CREATOR_AUX, t->aux) ||
+		    nvlist_add_string(nvl, CTPS_SVC_CREATOR, t->creator))
+			error = ENOMEM;
+	}
+	size_t capacity = *size;
+	if (!error)
+		error = nvlist_size(nvl, size, NV_ENCODE_NATIVE);
+	if (!error && capacity >= *size) {
+		if (dst > UINT32_MAX || *size > (UINT64_C(1) << 32) - dst) {
+			nvlist_free(nvl);
+			return EFAULT;
+		}
+		char *buf = NULL;
+		error = nvlist_pack(nvl, &buf, size, NV_ENCODE_NATIVE, KM_NOSLEEP);
+		if (!error) {
+			if (copyout(buf, (void *)dst, *size))
+				error = EFAULT;
+			kmem_free(buf, *size);
+		}
+	}
+	nvlist_free(nvl);
+	return error;
+}
+
 int
 boot_ct_ioctl(struct endpoint *ep, unsigned cmd, uint32_t addr)
 {
@@ -244,19 +334,45 @@ boot_ct_ioctl(struct endpoint *ep, unsigned cmd, uint32_t addr)
 	if (ep->kind == CONTROL)
 		return cmd == CT_CACK ? boot_event_ack(ep->id, arg) : -ENOTTY;
 	if (ep->kind == STATUS) {
-		ct_status32_t st;
-		if (cmd != CT_SSTATUS) return -ENOTTY;
-		if (copyin(arg, &st, sizeof (st))) return -EFAULT;
-		if (st.ctst_detail != CTD_COMMON) return -ENOTSUP;
-		bzero(&st, sizeof (st));
-		st.ctst_id = ep->id;
-		st.ctst_holder = records[ep->id % CONTRACT_COUNT].holder;
-		st.ctst_type = CTT_PROCESS;
-		st.ctst_state = CTS_OWNED;
-		st.ctst_cookie = ep->terms.cookie;
-		st.ctst_critical = ep->terms.critical;
-		st.ctst_informative = ep->terms.info;
-		return -copyout(&st, arg, sizeof (st));
+		if (cmd != CT_SSTATUS)
+			return -ENOTTY;
+		int wide = curproc->p_model == DATAMODEL_LP64;
+		ct_status_t native;
+		ct_status32_t small;
+		unsigned detail;
+		size_t size;
+		uintptr_t dst;
+		if (wide) {
+			if (copyin(arg, &native, sizeof (native)))
+				return -EFAULT;
+			detail = native.ctst_detail;
+			size = native.ctst_nbytes;
+			dst = (uintptr_t)native.ctst_buffer;
+		} else {
+			if (copyin(arg, &small, sizeof (small)))
+				return -EFAULT;
+			detail = small.ctst_detail;
+			size = small.ctst_nbytes;
+			dst = small.ctst_buffer;
+		}
+		if (detail != CTD_COMMON) {
+			int err = status_detail(ep, detail, dst, &size);
+			if (err)
+				return -err;
+		} else {
+			size = dst = 0;
+		}
+#define CT_STATUS_FIELDS .ctst_id = ep->id, .ctst_holder = ep->holder, \
+	.ctst_type = CTT_PROCESS, .ctst_state = CTS_OWNED, .ctst_detail = detail, \
+	.ctst_nbytes = size, .ctst_cookie = ep->terms.cookie, \
+	.ctst_critical = ep->terms.critical, .ctst_informative = ep->terms.info
+		if (wide) {
+			native = (ct_status_t){ CT_STATUS_FIELDS, .ctst_buffer = (char *)dst };
+			return -copyout(&native, arg, sizeof (native));
+		}
+		small = (ct_status32_t){ CT_STATUS_FIELDS, .ctst_buffer = dst };
+#undef CT_STATUS_FIELDS
+		return -copyout(&small, arg, sizeof (small));
 	}
 	switch (cmd) {
 	case CT_TACTIVATE: activate(current(), ep); return 0;

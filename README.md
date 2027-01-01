@@ -746,8 +746,17 @@ with ENOTSUP until sockfs is available.
 
 The ctfs adapter handles /system/contract/process/template, including
 per-LWP activation, clearing and setting terms. A fork records the terms
-and a new ID for /system/contract/process/latest (CTD_COMMON). The
-process bundle retains the last 64 exit and empty events with per-open
+and a new ID for /system/contract/process/latest. Process members can
+read their own contract status, while only the holder can open its control
+endpoint. Both psinfo layouts report the contract ID or -1 for no contract.
+CTD_FIXED and CTD_ALL use the illumos nvlist implementation for service
+identity and template terms. CTD_ALL also includes the active guest PIDs,
+creator and auxiliary string. No inherited subcontracts are tracked.
+This lets the early-admin method's svcadm identify the requesting service.
+Check it in the inspection shell with
+`svcs -H -o state,fmri svc:/network/early-admin:default`.
+
+The process bundle retains the last 64 exit and empty events with per-open
 cursors, reset, two-phase reads and acknowledgement. Exit events include
 the native nvlist PID and wait status. The configd launcher exit is
 acknowledged by the stock restarter before it initializes its event port.
