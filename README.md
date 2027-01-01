@@ -849,6 +849,29 @@ with Playwright installed. Repeat with `BROWSER=webkit`. These tests
 use a disposable browser profile, write past 2 GiB, check exclusive
 access and read the data back after restarting both guest and browser.
 
+### Disk backup and recovery
+
+Settings → Storage reports estimated site usage and quota, including
+saved images. To export, first uncheck the disk and reboot to release
+it. Select it again in Storage without rebooting and click **Export
+selected disk**. The guest and other tabs cannot use it during export.
+Use **Import a copy** only with a trusted backup. It writes to a new,
+independent recovery disk. Choose the recovery disk and reboot to use it.
+On the next visit reselect it explicitly. No original disk is replaced.
+
+The local `.smdisk` file contains an eight-byte disk type, Unkernel's
+uncompressed sparse image and the 64-character block digest used by the
+boot cache. Checksums detect corruption, not the source of a backup.
+The importer validates sizes and sorted indices before writing batches of
+at most 1 MiB. Only complete OPFS headers are offered for recovery.
+Interrupted imports may leave unused browser data. Each recovery copy
+takes more space and there is currently no individual delete control.
+
+Run `PI=/path/to/boot_archive python3 tests/backup.py` after `make site`
+for an export above 2 GiB, busy-disk refusal, corruption, an interrupted
+import and independent writes to a restored copy. tests/storage.py checks
+competing tabs and tests/disk.test.mjs checks quota failure on flush.
+
 ### Writable ZFS volume
 
 With the January 1 test image, choose **Settings → Storage → Attach a

@@ -1,5 +1,6 @@
 // Window controls and local preferences stay independent of the running guest.
 import {compatMaxMiB} from '../boot/continuations.mjs';
+import {inspectDisks} from './disks.mjs';
 import {validateWispUrl} from '../wisp.mjs';
 
 const $ = id => document.getElementById(id);
@@ -16,6 +17,7 @@ export const verbose = () => $('verbose').checked;
 export let wispUrl = '';
 export let dataDisk = false;
 export function forgetDisk() {
+    $('diskCopy').value = '';
     dataDisk = $('dataDisk').checked = $('zfsDisk').checked = false;
 }
 const enabled = $('wispEnabled'), relay = $('wispUrl');
@@ -27,6 +29,7 @@ function editNetwork() {
 function resetSettings() {
     $('dataDisk').checked = dataDisk === true;
     $('zfsDisk').checked = dataDisk === 'zfs';
+    $('diskCopy').value = typeof dataDisk === 'string' && dataDisk !== 'zfs' ? dataDisk : '';
     enabled.checked = Boolean(wispUrl);
     relay.value = wispUrl;
     editNetwork();
@@ -43,11 +46,11 @@ function saveSettings() {
         relay.focus();
         return false;
     }
-    dataDisk = $('zfsDisk').checked ? 'zfs' : $('dataDisk').checked;
+    dataDisk = $('diskCopy').value || ($('zfsDisk').checked ? 'zfs' : $('dataDisk').checked);
     return true;
 }
-$('dataDisk').onchange = () => { if ($('dataDisk').checked) $('zfsDisk').checked = false; };
-$('zfsDisk').onchange = () => { if ($('zfsDisk').checked) $('dataDisk').checked = false; };
+$('dataDisk').onchange = () => { $('diskCopy').value = ''; if ($('dataDisk').checked) $('zfsDisk').checked = false; };
+$('zfsDisk').onchange = () => { $('diskCopy').value = ''; if ($('zfsDisk').checked) $('dataDisk').checked = false; };
 enabled.onchange = relay.oninput = editNetwork;
 dialog.onclose = resetSettings;
 resetSettings();
@@ -78,6 +81,7 @@ export function limitHeap() {
 }
 
 function preferences(id) {
+    if (id === 'media') inspectDisks();
     for (const button of dialog.querySelectorAll('[data-panel]')) {
         const selected = button.dataset.panel === id;
         button.setAttribute('aria-pressed', selected);

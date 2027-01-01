@@ -1,14 +1,17 @@
 import {DiskInUseError, OpfsDisk} from '../unkernel/core/opfs-disk.mjs';
 import {opfsDiskDir} from '../unkernel/web/opfs.mjs';
 
-const size = 4 * 1024 ** 3;
+export const diskSize = 4 * 1024 ** 3;
+export const diskIdentity = name => name + ' size=' + diskSize + ' bs=4096';
+export const recoveryName = name => /^smartos-copy-(zfs|raw)-[a-f0-9-]{36}$/.test(name);
 
 // OpfsDisk holds its exclusive metadata handle until the worker exits.
 // Format only a new directory. Never erase a damaged or unfamiliar disk.
-async function attach(name, onError) {
-    const identity = name + ' size=' + size + ' bs=4096';
+async function attach(name, onError, initialize) {
+    const size = diskSize, identity = diskIdentity(name);
     const dir = await opfsDiskDir(name);
     const fresh = !(await dir.list()).length;
+    if (fresh && !initialize) throw Error('No disk found. Attach one before exporting.');
     const disk = await OpfsDisk.open(dir, {name, onError, waitMs: 1500});
     try {
         if (fresh && !disk.header && (await dir.list()).every(n => n === 'meta'))
@@ -25,13 +28,14 @@ async function attach(name, onError) {
 // WebKit may return a generic InvalidStateError on a second sync handle.
 // Claim the tab lock first for a consistent busy signal. The metadata
 // handle still enforces exclusivity if Web Locks are unavailable.
-export async function openStorage(onError, zvol = false) {
-    const name = zvol ? 'smartos-zvol-v1' : 'smartos-data-v1';
-    if (!navigator.locks) return attach(name, onError);
+export async function openStorage(onError, zvol = false, recovery, initialize = true) {
+    if (recovery && !recoveryName(recovery)) throw Error('Invalid recovery name');
+    const name = recovery || (zvol ? 'smartos-zvol-v1' : 'smartos-data-v1');
+    if (!navigator.locks) return attach(name, onError, initialize && !recovery);
     const ready = Promise.withResolvers();
     navigator.locks.request('kwdisk:' + name, {ifAvailable:true}, async lock => {
         if (!lock) throw new DiskInUseError('Data disk already in use');
-        const disk = await attach(name, onError);
+        const disk = await attach(name, onError, initialize && !recovery);
         ready.resolve(disk);
         // This dedicated worker has exactly one session. Terminating it
         // releases this lock along with any outstanding sync file handles.

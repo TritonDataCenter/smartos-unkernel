@@ -97,9 +97,10 @@ self.onmessage = async ({data: {file, shell, line, inspect, completion, heap, in
         if (runtime && dataDisk) {
             try {
                 const {openStorage} = await import('./storage.mjs');
-                runtime.zvol = dataDisk === 'zfs';
+                const recovery = typeof dataDisk === 'string' && dataDisk !== 'zfs' ? dataDisk : undefined;
+                runtime.zvol = dataDisk === 'zfs' || recovery?.startsWith('smartos-copy-zfs-') === true;
                 runtime.disk = await openStorage(error =>
-                    postMessage({diskError: 'Disk write failed · ' + error.message}), runtime.zvol);
+                    postMessage({diskError: 'Disk write failed · ' + error.message}), runtime.zvol, recovery);
                 postMessage({diskUsed: runtime.disk.storedBytes});
             } catch (error) {
                 const reason = error.name === 'DiskInUseError' ? 'Disk open in another tab' :

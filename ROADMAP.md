@@ -36,7 +36,7 @@ test environment in [performance notes](PERFORMANCE.md).
 - [ ] Import a pool in the kernel, mount a filesystem at `/zones` and
   exercise `zpool status`, `zfs list` and `zfs create zones/test`.
   Confirm ordinary file writes, snapshots and clones after a cold restart.
-- [ ] Expose quota, export, import and recovery controls. Test out-of-space
+- [x] Expose quota, export, import and recovery controls. Test out-of-space
   errors, two tabs competing for one disk and interrupted writes.
   Never initialize a disk that contains unrecognized data.
 
