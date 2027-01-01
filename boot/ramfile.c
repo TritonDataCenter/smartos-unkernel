@@ -9,6 +9,8 @@
 #include <sys/fcntl.h>
 #include <sys/errno.h>
 #include <sys/vmem.h>
+#include <sys/bootvfs.h>
+#include <sys/statvfs.h>
 #include <vm/seg_kmem.h>
 #include "ramfile.h"
 #include "volume.h"
@@ -16,6 +18,8 @@
 #define CHUNK_SIZE (16 * 1024)
 #define FILE_LIMIT (8 * 1024 * 1024)
 #define NODE_COUNT 256
+
+extern struct boot_fs_ops bufs_ops;
 
 __attribute__((import_module("user"), import_name("load8")))
 extern int load8(uint32_t);
@@ -32,14 +36,35 @@ static struct ramfile {
 } nodes[NODE_COUNT];
 
 static void
-discard(ramfile_t *f)
+resize(ramfile_t *f, size_t n)
 {
-	for (unsigned i = 0; i < FILE_LIMIT / CHUNK_SIZE; i++)
+	unsigned tail = n % CHUNK_SIZE;
+	if (tail && f->chunk[n / CHUNK_SIZE])
+		bzero(f->chunk[n / CHUNK_SIZE] + tail, CHUNK_SIZE - tail);
+	for (unsigned i = (n + CHUNK_SIZE - 1) / CHUNK_SIZE; i < FILE_LIMIT / CHUNK_SIZE; i++)
 		if (f->chunk[i]) {
 			vmem_free(heap_arena, f->chunk[i], CHUNK_SIZE);
 			f->chunk[i] = NULL;
 		}
-	f->size = 0;
+	f->size = n;
+}
+
+/* SQLite 2 rolls back with ftruncate64(3C) even if the size is unchanged. */
+int
+ram_truncate(ramfile_t *f, uint32_t addr)
+{
+	flock64_32_t range;
+	if (copyin((void *)(uintptr_t)addr, &range, sizeof (range)))
+		return EFAULT;
+	if (range.l_whence || range.l_len)
+		return ENOTSUP;
+	if (range.l_start < 0)
+		return EINVAL;
+	if (range.l_start > FILE_LIMIT)
+		return EFBIG;
+	resize(f, range.l_start);
+	f->mtime = f->ctime = (timespec32_t){ .tv_sec = gethrestime_sec() };
+	return 0;
 }
 
 static void
@@ -47,12 +72,63 @@ remove_name(ramfile_t *f)
 {
 	f->name[0] = 0;
 	if (!f->refs)
-		discard(f);
+		resize(f, 0);
 }
 
 static ramfile_t *find_node(const char *);
 
 #define VOLATILE "/etc/svc/volatile/"
+#define REPOSITORY "/etc/svc/repository.db"
+#define BACKUP_LEAF "repository-boot"
+#define BACKUP "/etc/svc/" BACKUP_LEAF
+static int repository_enabled;
+
+static int
+repository_path(const char *path)
+{
+	return repository_enabled && (!strcmp(path, REPOSITORY) ||
+	    !strcmp(path, REPOSITORY "-journal") || !strcmp(path, BACKUP) ||
+	    (!strncmp(path, BACKUP "-", sizeof (BACKUP)) &&
+	    !strchr(path + sizeof (BACKUP), '/') && strlen(path) < MAXNAMELEN));
+}
+
+/* configd updates a relative link to its newly renamed boot backup.
+ * Permit this single hop within the backup directory only. */
+const char *
+ram_link_target(const char *path)
+{
+	if (strcmp(path, BACKUP))
+		return NULL;
+	ramfile_t *f = find_node(path);
+	return f && S_ISLNK(f->mode) ? (char *)f->chunk[0] : NULL;
+}
+
+int
+ram_symlink(const char *target, const char *path)
+{
+	char resolved[MAXPATHLEN] = "/etc/svc/";
+	if (strcmp(path, BACKUP) || strncmp(target, BACKUP_LEAF "-", sizeof (BACKUP_LEAF)) ||
+	    strchr(target, '/') ||
+	    strlcat(resolved, target, sizeof (resolved)) >= sizeof (resolved) ||
+	    !repository_path(resolved))
+		return EROFS;
+	ramfile_t *f;
+	int err = ram_open(path, O_CREAT | O_EXCL, 0777, &f);
+	if (err)
+		return err;
+	f->chunk[0] = vmem_alloc(heap_arena, CHUNK_SIZE, VM_NOSLEEP);
+	if (f->chunk[0]) {
+		f->mode = S_IFLNK | 0777;
+		f->size = strlen(target);
+		bcopy(resolved, f->chunk[0], strlen(resolved) + 1);
+	} else {
+		remove_name(f);
+		err = ENOSPC;
+	}
+	ram_close(f);
+	return err;
+}
+
 #define TEMP "/tmp/"
 #define IMGADM "/var/imgadm"
 
@@ -60,6 +136,8 @@ int
 ram_path(const char *path)
 {
 	const char *leaf;
+	if (repository_path(path))
+		return 1;
 	if (!strncmp(path, VOLATILE, sizeof (VOLATILE) - 1))
 		leaf = path + sizeof (VOLATILE) - 1;
 	else if (!strncmp(path, TEMP, sizeof (TEMP) - 1))
@@ -140,6 +218,8 @@ ram_touch(ramfile_t *f, uint32_t addr)
 int
 ram_open(const char *name, int flags, int mode, ramfile_t **handle)
 {
+	if (repository_path(name) && curproc->p_cred->cr_uid)
+		return EACCES;
 	ramfile_t *f = find_node(name);
 	if ((flags & O_SEARCH) || (f && S_ISDIR(f->mode) &&
 	    !(flags & ~(O_DIRECTORY | O_CLOEXEC | O_LARGEFILE | O_NONBLOCK)))) {
@@ -180,7 +260,7 @@ ram_open(const char *name, int flags, int mode, ramfile_t **handle)
 	if (S_ISDIR(f->mode))
 		return EISDIR;
 	if (flags & O_TRUNC) {
-		discard(f);
+		resize(f, 0);
 		f->mtime = f->ctime = now();
 	}
 	f->refs++;
@@ -192,7 +272,7 @@ void
 ram_close(ramfile_t *f)
 {
 	if (--f->refs == 0 && !f->name[0])
-		discard(f);
+		resize(f, 0);
 }
 
 int
@@ -297,12 +377,17 @@ ram_remove(const char *path, const char *dest)
 {
 	if (!ram_path(path) || (dest && !ram_path(dest)))
 		return EROFS;
+	if ((repository_path(path) || (dest && repository_path(dest))) &&
+	    curproc->p_cred->cr_uid)
+		return EACCES;
 	ramfile_t *f = find_node(path);
 	if (!f)
 		return ENOENT;
 	if (S_ISDIR(f->mode))
 		return EISDIR;
 	if (dest) {
+		if (S_ISLNK(f->mode))
+			return ENOTSUP;
 		ramfile_t *old = find_node(dest);
 		if (old && S_ISDIR(old->mode))
 			return EISDIR;
@@ -385,4 +470,83 @@ ram_stat(const char *name, ramfile_t *f, struct stat64_32 *st)
 	st->st_blocks = (f->size + 511) / 512;
 	bcopy("tmpfs", st->st_fstype, 6);
 	return 0;
+}
+
+/* Publish the writable database only after the entire UFS snapshot is in RAM.
+ * Existing descriptions still point at their immutable archive inodes. */
+int
+ram_enable_repository(void)
+{
+	if (curproc->p_cred->cr_uid)
+		return EPERM;
+	if (repository_enabled)
+		return 0;
+	char path[] = REPOSITORY;
+	int fd = boot_open_volume(path, ROOT_FS);
+	if (fd < 0)
+		return ENOENT;
+	struct bootstat st;
+	int error = EIO;
+	if (bufs_ops.fsw_fstat(fd, &st) || st.st_mode != S_IFREG ||
+	    st.st_size <= 0 || st.st_size > FILE_LIMIT)
+		goto done;
+	ramfile_t *f;
+	error = ram_open(REPOSITORY, O_CREAT | O_EXCL, 0600, &f);
+	if (error)
+		goto done;
+	while (f->size < st.st_size) {
+		size_t n = MIN(CHUNK_SIZE, st.st_size - f->size);
+		uint8_t *chunk = vmem_alloc(heap_arena, CHUNK_SIZE, VM_NOSLEEP);
+		if (!chunk) {
+			error = ENOSPC;
+			break;
+		}
+		f->chunk[f->size / CHUNK_SIZE] = chunk;
+		bzero(chunk, CHUNK_SIZE);
+		if (bufs_ops.fsw_read(fd, (char *)chunk, n) != n) {
+			error = EIO;
+			break;
+		}
+		f->size += n;
+	}
+	if (error)
+		remove_name(f);
+	else
+		repository_enabled = 1;
+	ram_close(f);
+done:
+	bufs_ops.fsw_close(fd);
+	return error;
+}
+
+/* Report the writable tree from the same node pool and kernel heap that
+ * back writes. Guest statvfs uses three different record layouts. */
+int
+ram_statfs(uint32_t buf, int wide)
+{
+	size_t free = vmem_size(heap_arena, VMEM_FREE) / CHUNK_SIZE;
+	size_t blocks = free, slots = 0;
+	for (ramfile_t *f = nodes; f < nodes + NODE_COUNT; f++) {
+		if (!f->name[0] && !f->refs)
+			slots++;
+		else
+			for (unsigned i = 0; i < FILE_LIMIT / CHUNK_SIZE; i++)
+				blocks += f->chunk[i] != NULL;
+	}
+#define RAM_STAT { .f_bsize = CHUNK_SIZE, .f_frsize = CHUNK_SIZE, \
+	.f_blocks = blocks, .f_bfree = free, .f_bavail = free, \
+	.f_files = NODE_COUNT, .f_ffree = slots, .f_favail = slots, \
+	.f_fsid = 2, .f_basetype = "tmpfs", .f_namemax = 255 }
+	void *dst = (void *)(uintptr_t)buf;
+	if (curproc->p_model == DATAMODEL_LP64) {
+		statvfs_t native = RAM_STAT;
+		return -copyout(&native, dst, sizeof (native));
+	}
+	if (wide) {
+		statvfs64_32_t large = RAM_STAT;
+		return -copyout(&large, dst, sizeof (large));
+	}
+	statvfs32_t small = RAM_STAT;
+#undef RAM_STAT
+	return -copyout(&small, dst, sizeof (small));
 }

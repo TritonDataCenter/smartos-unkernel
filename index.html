@@ -170,6 +170,7 @@ ping ::1</pre></section>
 </section>
 <section id="changes" hidden><h2>What’s new</h2>
 <h3>January 1, 2027</h3>
+<p><strong>Writable SMF repository.</strong> Choose Run init, then Inspect boot in Korn shell. Try <code>svcs -xv</code> and <code>svccfg</code>. Service configuration changes last until restart.</p>
 <p><strong>Pool status.</strong> After creating a volume on the ZFS disk, try <code>zpool status</code> and <code>zpool list</code>. The inspector opens the pool read-only. You can still write to volumes with <code>zvolctl</code>.</p>
 <p><strong>Guest archives.</strong> Save and restore regular files with <code>tar</code> or <code>pax</code> in <code>/tmp</code>. Use a ZFS volume to keep an archive across restarts.</p>
 <p><strong>Binary volume transfers.</strong> Use <code>zvolctl load OFFSET FILE</code> to write up to 1 MiB. Save the offset and file size for <code>zvolctl read OFFSET SIZE &gt; /tmp/restored</code>. This replaces bytes at the selected offset.</p>

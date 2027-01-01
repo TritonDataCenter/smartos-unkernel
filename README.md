@@ -389,8 +389,8 @@ one read each.
 Opening /dev/stdin or /dev/fd/N for reading duplicates a readable
 descriptor, including pipes from Bash process substitution. Writable files
 are limited to /tmp, /etc/svc/volatile and one level of subdirectories in
-each, plus direct children
-of /var/imgadm for temporary configuration. These files do not persist across
+each, direct children of /var/imgadm for temporary configuration, and the
+[SMF repository](#writable-smf-repository) during init. These files do not persist across
 reboots. The guest has no image dataset store. boot/ramfile.c
 supports 256 private files so SMF logs can coexist with SQLite journals
 and temporary files. Each file has an 8 MiB limit, with 16 KiB chunks allocated
@@ -819,10 +819,38 @@ The gethrvtime fast trap returns per-LWP elapsed nanoseconds inside kwemu.
 It excludes kernel work and parked intervals but can include time the host
 deschedules the worker. After creating the nonpersistent database, the
 guest copies the read-only repository into the volatile checkpoint file.
-The PI test compares the whole checkpoint with a separate UFS reader.
+The PI test compares the resulting boot backup with a separate UFS reader.
 The worker generates the privilege tables with illumos privs.awk and
 uses priv_fillset for the global zone privilege limit. These queries let
 libc size its user credential buffers. Privilege enforcement is incomplete.
+
+### Writable SMF repository
+
+Use **Run init** and then **Inspect boot in Korn shell**. The quick standalone
+shell skips service startup. Try these commands one at a time.
+
+    svccfg -s system/filesystem/root:default setprop general/guestcheck = astring: foreground
+    svcprop -c -p general/guestcheck system/filesystem/root:default
+    svccfg -s system/filesystem/root:default delprop general/guestcheck
+    svcs -xv
+
+The readback prints `foreground`. The stock `svc.configd` handles the
+transactions through its repository door. `svcs -xv` lists services that
+still need attention. The inspector runs alongside the resident repository
+daemon after startup has stopped. Service restarts and vminfod still
+require further boot progress.
+
+On the root remount request from `fs-root`, the worker copies
+`/etc/svc/repository.db` into a private RAM file. Open descriptions keep
+their original UFS data. New opens use the writable copy. SQLite can now
+create its rollback journal and use i386 `F_FREESP64` to truncate to an
+absolute file size. The daemon converts its checkpoint into a timestamped
+backup, accessible through the relative link `/etc/svc/repository-boot`.
+Only that link and backup siblings, the database and its journal are
+writable in the archive's `/etc/svc` directory. Direct path lookups see
+new files. UFS directory listings still show the archive entries.
+The source image is unchanged and restart discards the edits even with
+the optional data disk attached.
 
 ### Optional persistent data disk
 
@@ -977,7 +1005,9 @@ svc-dlmgmtd method exits successfully. This does not establish IP connectivity.
 On the reference PI, svc.startd forks the filesystem root method.
 Its child executes /sbin/sh and reads /lib/svc/method/fs-root and the
 SMF include files. The stock script calls the UFS mount helper and
-lofiadm. The root remount remains unsupported. The read-only /usr
+lofiadm. Root remount enables the repository overlay. The archive still
+reports a read-only UFS, and mount can warn about unsupported logging
+options. The read-only /usr
 mount succeeds and the script launches /usr/sbin/devfsadm. The
 worker switches UFS devices at /usr, discarding cached inode numbers
 on crossings. Launched directly without locale settings, fs-root

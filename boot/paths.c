@@ -8,6 +8,7 @@
 #include <sys/systm.h>
 #include "lofi.h"
 #include "volume.h"
+#include "ramfile.h"
 #include "disk.h"
 #include <sys/mount.h>
 
@@ -24,6 +25,12 @@ mount_ufs(uint32_t spec, uint32_t path, unsigned flags, uint32_t type)
 	    copyinstr((void *)(uintptr_t)path, dst, sizeof (dst), NULL) ||
 	    copyinstr((void *)(uintptr_t)spec, src, sizeof (src), NULL))
 		return -EFAULT;
+	/* fs-root's remount enables only the in-memory SMF overlay.
+	 * The underlying UFS and all other archive files remain read-only. */
+	if (!strcmp(fs, "ufs") && !strcmp(src, "/devices/ramdisk:a") &&
+	    !strcmp(dst, "/") && (flags & MS_REMOUNT) &&
+	    !(flags & ~(MS_REMOUNT | MS_OPTIONSTR | MS_DATA)))
+		return -ram_enable_repository();
 	if (strcmp(fs, "ufs") || strcmp(src, USR_DEVICE) || strcmp(dst, "/usr") ||
 	    !(flags & MS_RDONLY) || flags & ~(MS_RDONLY | MS_OPTIONSTR | MS_DATA))
 		return -ENOTSUP;

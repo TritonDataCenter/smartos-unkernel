@@ -592,8 +592,8 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t hig
 	int error;
 	unsigned dir = AT_FDCWD;
 	/* Translate the *at ABI once, before path resolution. Immutable
-	 * mounts are already local (_AT_TRIGGER). Volatile entries have
-	 * no symlinks. Only fstatat needs a different no-follow lookup. */
+	 * mounts are already local (_AT_TRIGGER). The SMF backup link
+	 * has its own bounded lookup below. */
 	switch (call) {
 	case SYS_openat:
 	case SYS_openat64:
@@ -642,6 +642,31 @@ ordinary:
 		error = copy_path(dir, a, name);
 		if (error)
 			return -error;
+	}
+	if (call == SYS_symlink) {
+		error = copyinstr((char *)(uintptr_t)a, dest, sizeof (dest), NULL);
+		if (!error)
+			error = copy_path(AT_FDCWD, b, name);
+		return error ? -error : -ram_symlink(dest, name);
+	}
+	if (call == SYS_open || call == SYS_open64 || call == SYS_stat ||
+	    call == SYS_stat64 || call == SYS_access || call == SYS_statvfs ||
+	    call == SYS_statvfs64 || call == SYS_readlink) {
+		const char *target = ram_link_target(name);
+		if (target && call == SYS_readlink) {
+			const char *leaf = strrchr(target, '/') + 1;
+			size_t n = MIN(c, strlen(leaf));
+			return copyout(leaf, (void *)(uintptr_t)b, n) ? -EFAULT : (int)n;
+		}
+		if (target) {
+			if (call == SYS_open || call == SYS_open64) {
+				if ((b & (O_CREAT | O_EXCL)) == (O_CREAT | O_EXCL))
+					return -EEXIST;
+				if (b & O_NOFOLLOW)
+					return -ELOOP;
+			}
+			(void) strlcpy(name, target, sizeof (name));
+		}
 	}
 	if ((call == SYS_read || call == SYS_write || call == SYS_pread ||
 	    call == SYS_pwrite || call == SYS_pread64 || call == SYS_pwrite64) &&
@@ -696,6 +721,10 @@ ordinary:
 		return 0;
 	case SYS_statvfs:
 	case SYS_statvfs64:
+		if (ram_path(name)) {
+			error = ram_stat(name, NULL, &st);
+			return error ? -error : ram_statfs(b, call == SYS_statvfs64);
+		}
 		if ((error = lookup(name, &st, 1)) != 0)
 			return -error;
 		return boot_statfs(b, st.st_dev, call == SYS_statvfs64);
@@ -859,6 +888,12 @@ ordinary:
 			return -EBADF;
 		switch (b) {
 		case F_ISSTREAM: return 0;
+		case F_FREESP64:
+			if (!files[a]->ram || curproc->p_model == DATAMODEL_LP64)
+				return -ENOTSUP;
+			if ((files[a]->access & O_ACCMODE) == O_RDONLY)
+				return -EBADF;
+			return -ram_truncate(files[a]->ram, c);
 		case F_SETLK64:
 		case F_GETLK64:
 		case F_SETLKW64:
@@ -910,6 +945,8 @@ ordinary:
 	case SYS_fstatvfs64:
 		if (!valid(a))
 			return -EBADF;
+		if (files[a]->ram)
+			return ram_statfs(b, call == SYS_fstatvfs64);
 		return IS_BOOT_FS(files[a]->st.st_dev) ? boot_statfs(b, files[a]->st.st_dev, call == SYS_fstatvfs64) : -ENOTSUP;
 	case SYS_getdents:
 	case SYS_getdents64:

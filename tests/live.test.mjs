@@ -284,6 +284,10 @@ test('stock init launches configd and checkpoints the archive repository byte fo
         'svcs -H -o state svc:/system/filesystem/root:default',
         'svcprop -p restarter/state system/filesystem/root:default',
         'svcs -H -o state,fmri svc:/network/datalink-management:default',
+        'svccfg -s system/filesystem/root:default setprop general/guestcheck = astring: foreground',
+        'svcprop -c -p general/guestcheck system/filesystem/root:default',
+        'svccfg -s system/filesystem/root:default delprop general/guestcheck',
+        'svcs -xv',
         'exit 0'
     ];
     runtime.diagnostics = boot => {
@@ -297,9 +301,9 @@ test('stock init launches configd and checkpoints the archive repository byte fo
         const ptr = Number(vm.map(4096n, 6));
         assert.ok(ptr);
         const page = new Uint8Array(vm.memory.buffer, ptr, 4096);
-        page.set(new TextEncoder().encode('/etc/svc/volatile/checkpoint_repository.db\0'));
+        page.set(new TextEncoder().encode('/etc/svc/repository-boot\0'));
         const fd = sys.fileCall(5, 4096, 0);
-        assert.ok(fd >= 0, 'checkpoint file is present');
+        assert.ok(fd >= 0, 'checkpoint became the boot backup');
         for (let off = 0; off < expected.length; off += page.length) {
             const chunk = expected.subarray(off, off + page.length);
             assert.equal(sys.fileCall(3, fd, 4096, page.length), chunk.length);
@@ -309,7 +313,7 @@ test('stock init launches configd and checkpoints the archive repository byte fo
         sys.fileCall(6, fd);
         return result;
     };
-    const {result, events} = await run(runtime);
+    const {result, events} = await run(runtime, 128);
     assert.deepEqual(result.paths.slice(0, 2), [
         {path: '/lib/ld.so.1', result: 12}, {path: '/sbin/init', result: 10}
     ]);
@@ -352,6 +356,11 @@ test('stock init launches configd and checkpoints the archive repository byte fo
     assert.ok(result.execs.some(e => e.name === '/sbin/dlmgmtd'));
     assert.equal(result.shell.exitCode, 0);
     assert.ok(result.shell.doorCalls > 0);
+    const explain = result.shell.execs.find(e => e.name === '/usr/bin/svcs' && e.argv.includes('-xv'));
+    assert.ok(explain && result.shell.children.some(c => c.pid === explain.pid && c.code === 0));
+    assert.match(result.shell.output, /\nforeground\n/);
+    assert.doesNotMatch(result.shell.output, /svccfg:|svcprop:|command stopped/);
+    assert.ok(result.opens.some(o => o.path === '/etc/svc/repository.db-journal' && o.result >= 0));
     assert.match(result.shell.output, /Method "start" exited with status 0/);
     assert.equal(result.shell.output.split('\n').filter(line => line === 'online').length, 2);
     assert.match(result.shell.output, /\nonline\s+svc:\/network\/datalink-management:default/);
@@ -2575,4 +2584,87 @@ test('long listings reuse libc timezone data across every directory entry', pi, 
     const attempts = result.opens.filter(o => o.path === '/var/run/tzsync');
     assert.ok(attempts.length > 0 && attempts.length <= 2);
     assert.ok(attempts.every(o => o.result >= 0));
+});
+
+test('repository overlay preserves archive handles and only follows its boot backup link', pi, async () => {
+    const {vm} = guest(cpu);
+    const page = new Uint8Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
+    const data = new DataView(page.buffer, page.byteOffset, page.length);
+    const put = (offset, name) => page.set(new TextEncoder().encode(name + '\0'), offset);
+    put(0, '/devices/ramdisk:a');
+    put(32, '/');
+    put(48, 'ufs');
+    put(64, '/etc/svc/repository.db');
+    put(96, '/etc/svc/repository.db-journal');
+    put(144, '/etc/svc/repository.db-sibling');
+    put(192, '/etc/svc/repository-boot');
+    put(240, '/etc/svc/repository-boot-20270101_010101');
+    put(304, 'repository-boot-20270101_010101');
+    put(352, 'repository-boot-../outside');
+    await run({vm, enter({fileCall: file, mountUfs, methodCred}) {
+        const mount = flags => mountUfs(4096, 4128, flags, 4144);
+        const db = 4096 + 64, alias = 4096 + 192, buf = 4096 + 512;
+        const original = file(5, db, 0);
+        assert.ok(original >= 3);
+        assert.equal(file(5, db, 2), -30);
+        assert.equal(mount(0x125), -48);
+        assert.equal(mount(0x124), 0);
+        const writable = file(5, db, 2);
+        assert.ok(writable > original);
+        assert.equal(file(218, db, buf), 0);
+        assert.equal(data.getUint32(512 + 76, true), 0); // ST_RDONLY clear
+        assert.equal(file(219, original, buf), 0);
+        assert.equal(data.getUint32(512 + 76, true), 1);
+        assert.equal(file(173, original, buf, 1, 0), 1);
+        const byte = page[512];
+        page[512] ^= 0xff;
+        assert.equal(file(174, writable, buf, 1, 0), 1);
+        assert.equal(mount(0x124), 0);
+        assert.equal(file(173, writable, buf, 1, 0), 1);
+        assert.equal(page[512], byte ^ 0xff);
+        assert.equal(file(173, original, buf, 1, 0), 1);
+        assert.equal(page[512], byte);
+        assert.equal(file(5, 4192, 0x502, 0o600), 5);
+        assert.equal(file(5, 4240, 0x502, 0o600), -30);
+        assert.equal(file(5, 4336, 0x502, 0o600), 6);
+        assert.equal(file(89, 4448, alias), -30);
+        assert.equal(file(89, 4400, alias), 0);
+        assert.equal(file(90, alias, buf, 256), 31);
+        assert.deepEqual(page.slice(512, 543), page.slice(304, 335));
+        assert.equal(file(5, alias, 0x20000), -90); // O_NOFOLLOW
+        assert.equal(file(4, 6, buf, 1), 1);
+        const linked = file(5, alias, 0);
+        assert.equal(file(3, linked, buf, 1), 1);
+        assert.equal(file(10, alias), 0);
+        assert.equal(file(5, alias, 0), -2);
+        assert.equal(file(33, 4336, 0), 0);
+        assert.equal(methodCred(141, 15), 0);
+        assert.equal(mount(0x124), -1);
+        assert.equal(file(5, db, 2), -13);
+        assert.equal(file(10, db), -13);
+    }}, 128);
+});
+
+test('SQLite rollback can truncate a RAM file and grow it without stale data', pi, async () => {
+    const {vm} = guest(cpu);
+    const page = new Uint8Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
+    const view = new DataView(page.buffer, page.byteOffset, page.length);
+    page.set(new TextEncoder().encode('/tmp/journal\0'));
+    await run({vm, enter({fileCall: file}) {
+        const fd = file(5, 4096, 0x502, 0o600);
+        const resize = size => {
+            view.setBigInt64(132, BigInt(size), true);
+            return file(62, fd, 27, 4224);
+        };
+        assert.equal(file(174, fd, 4096, 4, 16382), 4);
+        assert.equal(resize(-1), -22);
+        assert.equal(resize(8388609), -27);
+        view.setInt16(130, 1, true);
+        assert.equal(resize(0), -48);
+        view.setInt16(130, 0, true);
+        assert.equal(resize(16383), 0);
+        assert.equal(resize(16386), 0);
+        assert.equal(file(173, fd, 4608, 4, 16382), 4);
+        assert.deepEqual([...page.slice(512, 516)], [47, 0, 0, 0]);
+    }});
 });
