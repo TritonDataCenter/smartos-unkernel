@@ -32,23 +32,42 @@ function pause(ns, output) {
         };
     });
 }
-function beginPreview(pty, port) {
+function beginPreview(pty, port, terminal = runtime) {
     if (Number.isInteger(port) && port > 0 && port <= 65535 && !previewPort) {
         runtime.kernel.previewStart(port);
+        runtime.previewCommand = terminal;
         previewPort = port;
         previewPty = pty;
     }
 }
 
-function finishPreview(pty) {
+// A direct GET must find an existing guest listener. It never arms
+// the next shell command. Wait for close, EOF or the response cap.
+function getPreview(port) {
+    if (!Number.isInteger(port) || port < 1 || port > 65535) return;
+    const sys = runtime?.kernel;
+    const rc = previewPort ? -16 : sys ? sys.previewGet(port) : -146;
+    if (rc) return postMessage({preview: {port, size: rc}});
+    previewPort = port;
+    previewPty = -1;
+    const deadline = performance.now() + 5000;
+    function check() {
+        if (sys.previewDone()) finishPreview(-1);
+        else if (performance.now() >= deadline) finishPreview(-1, -145);
+        else setTimeout(check, 25);
+    }
+    check();
+}
+
+function finishPreview(pty, error) {
     if (previewPort && previewPty === pty) {
-        const sys = runtime.kernel, size = sys.previewSize();
+        const sys = runtime.kernel, size = error ?? sys.previewSize();
         // Copy the bounded response before releasing the loopback client.
         const response = size > 0 ? new Uint8Array(sys.memory.buffer,
             Number(sys.previewBytes()), size).slice() : undefined;
         sys.previewStart(0);
         postMessage({preview: {port: previewPort, response, size}});
-        previewPort = undefined;
+        previewPort = runtime.previewCommand = undefined;
     }
 }
 
@@ -72,6 +91,7 @@ async function offerDiagnostics(boot, events) {
 }
 
 self.onmessage = async ({data}) => {
+    if (data.getPreview !== undefined) return getPreview(data.getPreview);
     if (data.pty || data.action) return ports?.(data);
     const {file, shell, line, inspect, completion, preview, heap, interrupt, wispUrl, dataDisk, pair} = data;
     if (interrupt) {

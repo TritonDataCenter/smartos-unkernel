@@ -4,7 +4,8 @@ const $ = id => document.getElementById(id);
 const command = $('command'), port = $('previewPort'), queued = $('queuedGet');
 const frame = $('previewBody'), tab = $('previewTab');
 const hint = $('previewHint').textContent;
-let nextPort;
+const refresh = $('refreshGet'), get = $('getNow');
+let nextPort, lastPort, request;
 
 function cancel() {
     nextPort = undefined;
@@ -12,6 +13,46 @@ function cancel() {
 }
 
 $('cancelGet').onclick = cancel;
+function openPane(id) {
+    $('close').click();
+    if ($('window').hidden) $('restore').click();
+    show(id);
+}
+
+function fetchPage(number) {
+    if (!request || get.disabled) return;
+    cancel();
+    lastPort = number;
+    refresh.disabled = get.disabled = $('queueGet').disabled = true;
+    $('previewStatus').textContent = '127.0.0.1:' + number + ' · Waiting for the guest…';
+    frame.hidden = true;
+    frame.removeAttribute('srcdoc');
+    tab.hidden = false;
+    openPane('preview');
+    request(number);
+}
+refresh.onclick = () => fetchPage(lastPort);
+get.onclick = () => {
+    if (port.reportValidity()) fetchPage(port.valueAsNumber);
+};
+
+$('backgroundExample').onclick = () => {
+    if (!port.reportValidity()) return;
+    if (command.form.hidden || command.disabled || command.value) {
+        $('previewHint').textContent = 'Start a shell and clear its prompt to insert the example.';
+        return;
+    }
+    cancel();
+    $('previewHint').textContent = hint;
+    // The shell owns the request counter. The server stops after ten visits.
+    command.value = "(i=0; while ((++i<=10)); do printf 'HTTP/1.0 200 OK\\r\\nContent-Type: text/html\\r\\n\\r\\n" +
+        "<h1>Visit %d</h1><p>SmartOS</p>' \"$i\" | nc -4 -l 127.0.0.1 " + port.valueAsNumber +
+        " || break; done) &";
+    command.dispatchEvent(new Event('input'));
+    openPane('screen');
+    $('screen').scrollTop = $('screen').scrollHeight;
+};
+
 $('queueGet').onclick = () => {
     if (!port.reportValidity()) return;
     if (command.form.hidden || command.disabled) {
@@ -28,9 +69,7 @@ $('queueGet').onclick = () => {
             "<h1>Hello from SmartOS</h1><p>%s</p>' \"$(uname -a)\" | nc -4 -l 127.0.0.1 " + nextPort;
         command.dispatchEvent(new Event('input'));
     }
-    $('close').click();
-    if ($('window').hidden) $('restore').click();
-    show('screen');
+    openPane('screen');
     $('screen').scrollTop = $('screen').scrollHeight;
 };
 
@@ -91,6 +130,10 @@ function page({body, html}) {
 }
 
 export const preview = {
+    connect(send) {
+        request = send;
+        refresh.disabled = get.disabled = $('queueGet').disabled = !send;
+    },
     reset() {
         cancel();
         frame.removeAttribute('srcdoc');
@@ -104,10 +147,15 @@ export const preview = {
         return selected;
     },
     receive({port, size, response}) {
+        lastPort = port;
+        refresh.disabled = get.disabled = $('queueGet').disabled = false;
         const address = '127.0.0.1:' + port + ' · ';
         tab.hidden = false;
         try {
-            if (size === -146) throw Error('No matching guest listener in this command.');
+            if (size === -146) throw Error('No matching guest listener. Start the server and try again.');
+            if (size === -145) throw Error('The guest did not finish its response in five seconds.');
+            if (size === -16) throw Error('A preview is already running.');
+            if (size < 0 && size !== -79) throw Error('The guest could not open this connection.');
             if (size < 0) throw Error('Response exceeds 16 KiB.');
             if (!size) throw Error('The server sent no response.');
             const result = parse(response);

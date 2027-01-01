@@ -80,7 +80,7 @@ test environment in [performance notes](PERFORMANCE.md).
   connect, accept, bidirectional I/O, refusal and close.
 - [x] Serve a [foreground HTTP response](NETWORK.md) over guest loopback and
   preview it in an isolated browser origin. One GET per shell submission.
-- [ ] Support repeated requests to a background HTTP service.
+- [x] [Refresh a background HTTP service](NETWORK.md#background-servers) over guest loopback.
 - [ ] Offer a managed, opt-in relay with destination and resource limits.
   Verify real image service downloads, TLS failures and offline behavior.
 

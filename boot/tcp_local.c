@@ -20,7 +20,25 @@ static struct local_tcp {
 	unsigned char data[16384];
 } pool[32];
 
-/* One optional client, private to this worker and one shell submission.
+static struct local_tcp *
+find(uint16_t port)
+{
+	for (unsigned i = 0; i < ARRAY_SIZE(pool); i++)
+		if (pool[i].name.sin_port == port && !pool[i].accepted)
+			return &pool[i];
+	return NULL;
+}
+
+static void
+dequeue(struct local_tcp *listener, unsigned i)
+{
+	listener->pending--;
+	for (; i < listener->pending; i++)
+		listener->queue[i] = listener->queue[i + 1];
+	listener->queue[i] = NULL;
+}
+
+/* One optional client, private to this worker and one request.
  * Connect through the same listener queue as guest applications. The client
  * owns its endpoint independently of guest descriptor tables. */
 static struct tcp_stream preview;
@@ -31,6 +49,17 @@ __attribute__((export_name("previewStart")))
 void
 preview_start(unsigned port)
 {
+	/* A timed-out client may still be in a listener's backlog. Cancel
+	 * only this request, leaving ordinary guest clients in FIFO order. */
+	struct local_tcp *pending = preview.local ? preview.local->peer : NULL;
+	struct local_tcp *listener = pending ? find(pending->name.sin_port) : NULL;
+	for (unsigned i = 0; listener && i < listener->pending; i++) {
+		if (listener->queue[i] == pending) {
+			dequeue(listener, i);
+			local_tcp_close(pending);
+			break;
+		}
+	}
 	if (preview.local)
 		local_tcp_close(preview.local);
 	bzero(&preview, sizeof (preview));
@@ -54,26 +83,41 @@ preview_bytes(void)
 	return preview.local ? (uintptr_t)preview.local->data : 0;
 }
 
-static void
+static int
 request_page(uint16_t port)
 {
 	static const char request[] = "GET / HTTP/1.0\r\nConnection: close\r\n\r\n";
 	preview_port = 0;
-	if (local_tcp_connect(&preview, port))
-		return;
+	int err = local_tcp_connect(&preview, port);
+	if (err || !preview.local || !preview.local->peer) {
+		preview_start(0);
+		return err ? err : -ECONNREFUSED;
+	}
 	struct local_tcp *server = preview.local->peer;
 	bcopy(request, server->data, sizeof (request) - 1);
 	server->used = sizeof (request) - 1;
 	preview.local->wr_closed = 1;
+	return 0;
 }
 
-static struct local_tcp *
-find(uint16_t port)
+/* Unlike previewStart, this never arms a future listener. */
+__attribute__((export_name("previewGet")))
+int
+preview_get(unsigned port)
 {
-	for (unsigned i = 0; i < ARRAY_SIZE(pool); i++)
-		if (pool[i].name.sin_port == port && !pool[i].accepted)
-			return &pool[i];
-	return NULL;
+	if (!port || port > 65535)
+		return -EINVAL;
+	if (preview_port || preview.local)
+		return -EBUSY;
+	return request_page(__builtin_bswap16(port));
+}
+
+__attribute__((export_name("previewDone")))
+int
+preview_done(void)
+{
+	return preview.local && (too_large || !preview.local->peer ||
+	    preview.local->peer->wr_closed);
 }
 
 static struct sockaddr_in
@@ -164,9 +208,7 @@ local_tcp_accept(struct tcp_stream *s, struct tcp_stream *out,
 		return -EFAULT;
 	out->local = server;
 	out->peer = peer;
-	l->pending--;
-	for (unsigned i = 0; i < l->pending; i++)
-		l->queue[i] = l->queue[i + 1];
+	dequeue(l, 0);
 	return 0;
 }
 
@@ -191,7 +233,7 @@ local_tcp_events(struct local_tcp *l)
 	    POLLIN | POLLRDNORM : 0;
 	if (!l->peer)
 		return events | POLLHUP;
-	/* The preview is collected at the prompt and cannot drain mid-command.
+	/* The preview is collected once and cannot drain mid-response.
 	 * Wake writers even when full so the next write reports the limit. */
 	if (!l->wr_closed && !l->peer->rd_closed &&
 	    (l->peer == preview.local || l->peer->used < sizeof (l->data)))

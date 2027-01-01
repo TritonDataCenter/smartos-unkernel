@@ -664,6 +664,16 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
             const call = Number(vm.ax());
             const invoke = () => sys.socketCall(call, ...args);
             const rc = invoke();
+            // Empty blocking accept: suspend the listener just like sleep.
+            // A prepared one-shot still fails fast on a mismatched port.
+            if (call === 234 && rc === -11 && readLine && parent && !caller &&
+                (runtime.previewCommand !== terminal || parent.background) &&
+                sys.blockingAccept(args[0]) && yieldChild(sys.monotonic() + 100_000_000n, true)) {
+                // An accept retry re-arms its timer without retiring a
+                // guest instruction. Let waitid propagate the new deadline.
+                stalled.clear();
+                continue;
+            }
             vm.result32(rc === tcpWait ? await retryStream(runtime, invoke, false) : rc);
         } else if (sys?.fileCall && event === 256 && [3, 4, 5, 6, 10, 12, 15, 16, 18, 28, 33, 41, 42, 45, 54, 56, 58, 62, 64, 65, 66, 67, 68, 69, 79, 80, 81, 88, 89, 90, 93, 94, 101, 102, 103, 104, 110, 113, 118, 120, 134, 173, 174, 183, 185, 200, 213, 215, 216, 217, 218, 219, 222, 223, 225, 255].includes(Number(vm.ax()))) {
             const call = Number(vm.ax());

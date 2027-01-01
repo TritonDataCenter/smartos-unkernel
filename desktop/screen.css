@@ -103,7 +103,8 @@ article label { display:flex; align-items:center; gap:6px; margin:12px 0 }
 #queuedGet { margin-top:8px; color:var(--muted); font:14px system-ui,sans-serif }
 #cancelGet { text-decoration:underline }
 #preview { display:flex; flex-direction:column }
-#previewStatus { margin:0 0 10px; overflow-wrap:anywhere }
+#preview .actions { align-items:center; margin-bottom:10px }
+#previewStatus { margin:0; overflow-wrap:anywhere }
 #previewBody { flex:1; width:100%; border:1px solid var(--line); background:white }
 article input[type=range] { width:100%; margin:3px 0 }
 output { margin-left:auto }

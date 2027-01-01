@@ -77,6 +77,7 @@ function run(interactive = false) {
     $('trace').textContent = file ? 'Waiting for boot_ufs…' : 'Waiting for a UFS boot archive…';
     show('screen');
     const worker = new Worker('./boot/worker.mjs', {type:'module'});
+    preview.connect(port => worker.postMessage({getPreview: port}));
     const detailed = verbose(), heap = heapSize();
 
     const interrupt = $('interrupt');
@@ -119,6 +120,7 @@ function run(interactive = false) {
         document.removeEventListener('keydown', onInterrupt);
         interrupt.hidden = true;
         interrupt.onclick = null;
+        preview.connect();
         worker.terminate();
         if (networkError.hidden) networkStatus();
         inspect.hidden = true;

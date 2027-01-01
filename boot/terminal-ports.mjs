@@ -46,7 +46,7 @@ export function terminalPorts(runtime, beginPreview, finishPreview) {
                         sys => complete(sys, completion.prefix));
                     if (result) send({completion: {id: completion.id, ...result}});
                 } else if (typeof line === 'string') {
-                    beginPreview(pty, preview);
+                    beginPreview(pty, preview, port);
                     pending.resolve(line);
                     pending = undefined;
                 }

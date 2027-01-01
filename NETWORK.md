@@ -57,13 +57,13 @@ listener close drops pending connections and leaves accepted streams open.
 There is no TCP TIME_WAIT state and live binds remain exclusive even with
 SO_REUSEADDR.
 
-Independent background processes and blocking local waits are still
-pending. Empty accept/read and full writes return EAGAIN even on blocking
-descriptors. An idle local-only poll with a timeout returns zero immediately.
+The interactive shell can suspend a process on a blocking accept and run
+other jobs. An empty nonblocking accept, empty read or full write returns
+EAGAIN. An idle local-only poll with a timeout returns zero immediately.
 The netcat test in tests/network.test.mjs runs the PI's own
 `nc -4 -d -l 127.0.0.1 8080` and inserts a guest client at the accept
 syscall boundary. It verifies a request survives client close before
-accept. Independent background servers still require scheduling.
+accept.
 
 ## Guest HTTP preview
 
@@ -87,6 +87,23 @@ Only the first new listener on that port during the next submission gets
 a request. This works offline, never forwards traffic to Wisp and does
 not expose a host socket. The worker closes the client at the next input
 prompt. Restart clears the last response.
+
+### Background servers
+
+Open **Settings → Network**, set the port and choose **Insert background
+server** at an empty shell prompt. Press Enter to run the editable example.
+It serves ten requests using the guest's Korn shell and netcat. The shell
+increments a counter and launches a new listener for each response.
+Reopen **Settings → Network** and choose **Preview now**. Use **Refresh**
+in the Preview tab to send a fresh GET to the same port without submitting
+a command. The console stays available for other work.
+
+Preview now also works with an existing server on the chosen guest port.
+A missing listener fails immediately. The worker permits one preview at a
+time, waits five seconds for the server to close its response and cancels
+an unaccepted request on timeout. The shell scheduler retries blocking
+accepts every 100 ms. The prepared foreground command still fails promptly
+if its listener uses a different port.
 
 The sandboxed frame has an opaque origin and displays UTF-8 plain text
 or a subset of static HTML. The preview preserves basic headings, lists,

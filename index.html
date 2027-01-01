@@ -52,7 +52,7 @@
 <pre class="pane" hidden id="boot" aria-label="Kernel startup"></pre>
 <pre class="pane" hidden id="trace" aria-label="Execution trace"></pre>
 <section class="pane" hidden id="preview" aria-label="Guest HTTP response">
-<p id="previewStatus" role="status"></p>
+<div class="actions"><button id="refreshGet">Refresh</button><p id="previewStatus" role="status"></p></div>
 <iframe hidden id="previewBody" title="Guest page" sandbox="" referrerpolicy="no-referrer"></iframe>
 </section>
 <div id="welcome">
@@ -162,8 +162,11 @@ zdb -l /dev/dsk/c0t0d0</pre>
 <p id="wispError" role="alert" hidden></p>
 <p id="wispHelp">Use a secure WebSocket URL without credentials. Reloading this page clears the setting.</p>
 <h3>Guest HTTP preview</h3>
-<p>Send one <code>GET /</code> to a local server in your next command. This stays in the guest and works offline. An empty prompt fills with an editable netcat example. Press Enter in the console to run it.</p>
+<p>Send <code>GET /</code> to a server inside this guest. Preview now connects to an existing listener. Refresh sends another request.</p>
 <div class="actions"><label for="previewPort">Port <input type="number" id="previewPort" required min="1" max="65535" value="8080"></label>
+<button id="getNow">Preview now</button></div>
+<p>To try it, insert a background server and press Enter in the console. Then choose Preview now. For a single response, prepare a preview and run the command at the prompt.</p>
+<div class="actions"><button id="backgroundExample">Insert background server</button>
 <button id="queueGet">Prepare preview</button></div>
 <p id="previewHint" role="status">Static HTML and text only, up to 16 KiB including headers.</p>
 <h3>Test the relay</h3>
@@ -212,6 +215,7 @@ ping ::1</pre></section>
 <p><strong>Guest archives.</strong> Save and restore regular files with <code>tar</code> or <code>pax</code> in <code>/tmp</code>. Use a ZFS volume to keep an archive across restarts.</p>
 <p><strong>Binary volume transfers.</strong> Use <code>zvolctl load OFFSET FILE</code> to write up to 1 MiB. Save the offset and file size for <code>zvolctl read OFFSET SIZE &gt; /tmp/restored</code>. This replaces bytes at the selected offset.</p>
 <p><strong>Streaming pipelines.</strong> Commands now take turns reading and writing when a pipe fills. Try <code>cat /lib/libc.so.1 | wc -c</code>. Stop or Ctrl+C interrupts the foreground pipeline.</p>
+<p><strong>Background HTTP servers.</strong> In Settings → Network, insert a background server and run it. Choose Preview now, then Refresh to see the guest count each request.</p>
 <p><strong>Guest HTTP preview.</strong> At the shell prompt, open Settings → Network and choose Prepare preview. Press Enter to serve a page with SmartOS netcat and see it in the Preview tab.</p>
 <p><strong>Writable clones.</strong> Once you have a snapshot named first, run <code>zvolctl clone first dev</code>. List origins with <code>zvolctl clones</code> and write to your copy with <code>zvolctl -c dev write 0 hello</code>. Clones retain their origin and cannot yet be deleted.</p>
 <p><strong>Disk backups.</strong> Settings → Storage shows browser usage. Export a detached disk and import it as a separate copy without replacing the original.</p>

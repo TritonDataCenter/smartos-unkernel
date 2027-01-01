@@ -315,6 +315,14 @@ connect_pair(uint32_t addr)
 	return 0;
 }
 
+__attribute__((export_name("blockingAccept")))
+int
+blocking_accept(unsigned fd)
+{
+	return valid(fd) && local_tcp_listener(files[fd]->tcp.local) &&
+	    !(files[fd]->access & (O_NONBLOCK | O_NDELAY));
+}
+
 __attribute__((export_name("socketCall")))
 int
 socket_call(int op, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t e, uint32_t g)

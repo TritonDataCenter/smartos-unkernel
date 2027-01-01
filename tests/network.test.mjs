@@ -273,7 +273,7 @@ test('the PI netcat server reads a request queued before accept', pi, async () =
     const shell = guest(cpu, (event, call, args, vm) => {
         if (event !== 256 || call !== 234 || sent) return;
         // Run the client synchronously at the accept syscall boundary.
-        // There is no background scheduler. Use an independent scratch page.
+        // Use an independent scratch page to keep this deterministic.
         const {socketCall: sock, fileCall: file} = shell.kernel;
         const address = Number(vm.map(4096n, 6));
         const bytes = new Uint8Array(vm.memory.buffer, address, 4096);
@@ -359,5 +359,58 @@ test('private HTTP preview selects one listener, bounds replies and releases its
             sys.previewStart(0);
             assert.equal(sys.previewSize(), -146);
         }
+    }});
+});
+
+test('repeat GET uses a live listener and cancellation only removes its own request', pi, async () => {
+    const {vm} = guest(cpu);
+    const bytes = new Uint8Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
+    const network = {open() { assert.fail('preview tried to use the relay'); }};
+    await run({vm, network, enter(sys) {
+        const {socketCall: sock, fileCall: file} = sys;
+        assert.equal(sys.previewGet(0), -22);
+        assert.equal(sys.previewGet(65536), -22);
+        assert.equal(sys.previewGet(8080), -146);
+        const listener = sock(230, 2, 2, 6);
+        bytes.set([2, 0, 31, 144, 127, 0, 0, 1]);
+        assert.equal(sock(232, listener, 4096, 16), 0);
+        assert.equal(sock(233, listener, 2), 0);
+        assert.equal(sys.blockingAccept(listener), 1);
+        assert.equal(sock(234, listener), -11);
+        assert.equal(sys.previewGet(8080), 0);
+        const client = sock(230, 2, 2, 6);
+        assert.equal(sock(235, client, 4096, 16), 0);
+        sys.previewStart(0);
+        const peer = sock(234, listener);
+        assert.equal(file(4, client, 4096, 1), 1);
+        assert.equal(file(3, peer, 4104, 1), 1);
+        assert.equal(bytes[8], 2);
+        for (const fd of [client, peer]) assert.equal(file(6, fd), 0);
+        assert.equal(sock(234, listener), -11);
+
+        // Keep a single listener open for more requests than the endpoint pool.
+        for (let i = 1; i <= 40; i++) {
+            assert.equal(sys.previewGet(8080), 0);
+            assert.equal(sys.previewGet(8080), -16);
+            assert.equal(sys.previewDone(), 0);
+            const fd = sock(234, listener);
+            const n = file(3, fd, 4096, 4096);
+            assert.equal(new TextDecoder().decode(bytes.subarray(0, n)),
+                'GET / HTTP/1.0\r\nConnection: close\r\n\r\n');
+            bytes[0] = i;
+            assert.equal(file(4, fd, 4096, 1), 1);
+            assert.equal(sys.previewDone(), 0);
+            if (i % 2) {
+                assert.equal(sock(236, fd, 1), 0);
+                assert.equal(sys.previewDone(), 1);
+            }
+            assert.equal(file(6, fd), 0);
+            assert.equal(sys.previewDone(), 1);
+            assert.equal(sys.previewSize(), 1);
+            assert.equal(new Uint8Array(sys.memory.buffer, Number(sys.previewBytes()), 1)[0], i);
+            sys.previewStart(0);
+        }
+        assert.equal(file(6, listener), 0);
+        assert.equal(sys.previewGet(8080), -146);
     }});
 });
