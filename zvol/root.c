@@ -4,6 +4,7 @@
 #include <sys/param.h>
 #include <sys/systm.h>
 #include <sys/dsl_dataset.h>
+#include <sys/dsl_dir.h>
 #include <sys/dsl_synctask.h>
 #include <sys/dsl_prop.h>
 #include <sys/dmu_objset.h>
@@ -77,8 +78,18 @@ init_directories(objset_t *os, void *arg, cred_t *cr, dmu_tx_t *tx)
 	REQUIRE(zap_update(os, MASTER_NODE_OBJ, ZFS_UNLINKED_SET, 8, 1, &queue, tx) == 0);
 	directory(os, ZFS_ROOT_OBJ, 0755, tx);
 	directory(os, ZFS_SHARES_DIR, 0555, tx);
-	if (*(int *)arg)
+	if (*(int *)arg == ZPL_MANUAL) {
+		uint64_t value = ZFS_CANMOUNT_NOAUTO;
+		dsl_prop_set_sync_impl(dmu_objset_ds(os), "canmount",
+		    ZPROP_SRC_LOCAL, sizeof (value), 1, &value, tx);
+	} else if (*(int *)arg == ZPL_NEVER)
 		dsl_prop_set_sync_impl(dmu_objset_ds(os), "mountpoint", ZPROP_SRC_LOCAL, 1, sizeof ("none"), "none", tx);
+}
+
+int
+set_local_quota(const char *name, uint64_t value)
+{
+	return dsl_dir_set_quota(name, ZPROP_SRC_LOCAL, value);
 }
 
 struct root_args {

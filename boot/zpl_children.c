@@ -59,8 +59,8 @@ zpl_ro(const char *path)
 	return m ? m->readonly : zpl_readonly();
 }
 
-int
-zpl_child_mount(const char *src, const char *dst, unsigned flags)
+static int
+child_mount(const char *src, const char *dst, unsigned flags, int automatic)
 {
 	if (!zpl_mounted() || strncmp(dst, ZPL_ROOT "/", sizeof (ZPL_ROOT)) ||
 	    !dst[sizeof (ZPL_ROOT)] || strchr(dst + sizeof (ZPL_ROOT), '/') ||
@@ -87,7 +87,8 @@ zpl_child_mount(const char *src, const char *dst, unsigned flags)
 		return -EIO;
 	if (q.error)
 		return -q.error;
-	if (!S_ISDIR(q.zp.mode) || q.zp.nomount)
+	if (!S_ISDIR(q.zp.mode) || q.zp.nomount == ZPL_NEVER ||
+	    (automatic && q.zp.nomount == ZPL_MANUAL))
 		return -EINVAL;
 	struct child_mount *m = children;
 	while (m->len)
@@ -96,6 +97,12 @@ zpl_child_mount(const char *src, const char *dst, unsigned flags)
 	m->readonly = zpl_readonly() || (flags & MS_RDONLY);
 	count++;
 	return 0;
+}
+
+int
+zpl_child_mount(const char *src, const char *dst, unsigned flags)
+{
+	return child_mount(src, dst, flags, 0);
 }
 
 int
@@ -126,7 +133,7 @@ zpl_restore_children(void)
 			break;
 		char dst[ZPL_PATH_MAX] = "/";
 		if (strlcat(dst, q.name, sizeof (dst)) < sizeof (dst))
-			(void) zpl_child_mount(q.name, dst, 0);
+			(void) child_mount(q.name, dst, 0, 1);
 	}
 }
 

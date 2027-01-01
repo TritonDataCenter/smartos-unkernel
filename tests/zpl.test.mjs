@@ -181,6 +181,21 @@ test('stock zpool mounts a writable root that survives a new kernel',
         await start(boot, 128, (off, dst) => readSync(image, dst, 0, dst.length, off),
             {guest: runtime});
 
+        // The Rust image installer creates a quota-limited staging filesystem.
+        // Validate both DMU accounting and mount policy on a new kernel.
+        await run('zfs create -o canmount=noauto -o quota=3697202791 zones/stage');
+        const manual = await run('zfs get -Hp -o value canmount,quota,mounted zones/stage && ' +
+            'zfs mount zones/stage && print stored >/zones/stage/test');
+        assert.equal(manual, 'noauto\n3697202791\nno\n');
+        const skipped = await run('zfs get -Hp -o value mounted zones/stage && ' +
+            'zfs mount zones/stage && cat /zones/stage/test');
+        assert.equal(skipped, 'no\nstored\n');
+        const refused = await run('zfs create -o quota=1 zones/tootiny 2>/dev/null; print tiny=$?; ' +
+            'zfs create -o compression=lz4 -o quota=1m zones/reject 2>/dev/null; print unsupported=$?; ' +
+            'zfs list -H -o name');
+        assert.match(refused, /^tiny=[1-9]\d*\nunsupported=[1-9]\d*\n/);
+        assert.doesNotMatch(refused, /zones\/(tootiny|reject)/);
+
         // A directory move changes the parent znode and both directory
         // counts. Reopen all paths on a fresh import before removing them.
         await run('zfs create zones/test && mkdir -p /zones/test/a/b /zones/test/to && ' +

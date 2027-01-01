@@ -35,7 +35,17 @@ cat /zones/test/note
 
 Each direct child uses its own native ZPL v2 object set. A child mount covers an empty directory on the pool root. Writes use the selected dataset, so the same filename on the root and on a child can hold different contents. Restart restores the mounted root and its direct children with default mountpoints.
 
-Use `zfs create -o mountpoint=none zones/archive` to create an unmounted child. A child of an unmounted `-m none` root inherits that setting. Other creation properties, volumes and nested datasets are unsupported. The worker can mount up to 16 direct children. Leave a child and close its files before unmounting it. A busy unmount
+Use `zfs create -o mountpoint=none zones/archive` to create an unmounted child. A child of an unmounted `-m none` root inherits that setting. To request a quota and choose when to mount, run the following commands.
+
+    zfs create -o canmount=noauto -o quota=1G zones/stage
+    zfs get canmount,quota,mounted zones/stage
+    zfs mount zones/stage
+
+The quota uses the guest's native ZFS space accounting. If setting it fails,
+the helper tries to destroy only the filesystem it just created. Creation
+and quota assignment are separate transactions. Reopening the disk skips
+automatic mounts for these manual children. Other creation properties,
+volumes and nested datasets are unsupported. The worker can mount up to 16 direct children. Leave a child and close its files before unmounting it. A busy unmount
 in the standalone shell can also print NFS service warnings because
 the service manager is offline there.
 

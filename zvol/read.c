@@ -146,6 +146,12 @@ zpl_query(struct zvol_query *q)
 	error = dsl_prop_get(dataset, "mountpoint", 1, sizeof (mount), mount, NULL);
 	if (error)
 		return error;
+	uint64_t canmount = ZFS_CANMOUNT_ON;
+	if (q->op == ZQ_STAT && !*path) {
+		error = dsl_prop_get(dataset, "canmount", sizeof (canmount), 1, &canmount, NULL);
+		if (error)
+			return error;
+	}
 	/* Auto-mount only a dataset initialized by this disk format. */
 	char owner[16];
 	if (dsl_prop_get("zones", ZPL_OWNER, 1, sizeof (owner), owner, NULL) ||
@@ -174,7 +180,9 @@ zpl_query(struct zvol_query *q)
 		q->zp.available = avail;
 		q->zp.usedobjs = usedobjs;
 		q->zp.availobjs = availobjs;
-		q->zp.nomount = !strcmp(mount, "none");
+		q->zp.nomount = !strcmp(mount, "none") ? ZPL_NEVER : ZPL_AUTO;
+		if (!q->zp.nomount && canmount != ZFS_CANMOUNT_ON)
+			q->zp.nomount = canmount == ZFS_CANMOUNT_NOAUTO ? ZPL_MANUAL : ZPL_NEVER;
 	} else if (!error && q->op == ZQ_READDIR) {
 		error = read_dir(os, q);
 	} else if (!error && q->op == ZQ_READ) {

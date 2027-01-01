@@ -65,7 +65,7 @@ create_request(int fd, struct zvol_query *q)
  * Support one level of filesystems. Reject unsupported options before
  * creating a dataset so there is no partial property application. */
 static int
-dataset_options(nvlist_t *input, int *nomount)
+dataset_options(nvlist_t *input, int *nomount, u64 *quota)
 {
 	int type;
 	nvlist_t *props;
@@ -75,13 +75,22 @@ dataset_options(nvlist_t *input, int *nomount)
 		return 0;
 	if (count_pairs(input) != 2 || nvlist_lookup_nvlist(input, "props", &props))
 		return ENOTSUP;
-	if (!count_pairs(props))
-		return 0;
-	char *mount;
-	if (count_pairs(props) != 1 || nvlist_lookup_string(props, "mountpoint", &mount) ||
-	    strcmp(mount, "none"))
-		return ENOTSUP;
-	*nomount = 1;
+	for (nvpair_t *p = 0; (p = nvlist_next_nvpair(props, p)); ) {
+		char *name = nvpair_name(p), *mount;
+		u64 value;
+		if (!strcmp(name, "quota")) {
+			if (nvlist_lookup_uint64(props, name, quota))
+				return EINVAL;
+		} else if (!strcmp(name, "mountpoint") && !*nomount &&
+		    !nvlist_lookup_string(props, name, &mount) && !strcmp(mount, "none")) {
+			*nomount = ZPL_NEVER;
+		} else if (!strcmp(name, "canmount") && !*nomount &&
+		    !nvlist_lookup_uint64(props, name, &value) && value == 2) {
+			*nomount = ZPL_MANUAL;
+		} else {
+			return ENOTSUP;
+		}
+	}
 	return 0;
 }
 
@@ -151,11 +160,18 @@ create_dataset(struct zvol_query *q)
 		nvlist_free(input);
 		return error;
 	}
-	int error = dataset_options(input, &nomount);
+	u64 quota = 0;
+	int error = dataset_options(input, &nomount, &quota);
 	nvlist_free(input);
 	if (!error && !nomount)
 		error = zpl_check_mountpoint(q->name + sizeof (POOL) - 1);
 	if (error)
 		return error;
-	return dmu_objset_create(q->name, OST_ZFS, 0, 0, init_directories, &nomount);
+	error = dmu_objset_create(q->name, OST_ZFS, 0, 0, init_directories, &nomount);
+	if (!error && quota) {
+		error = set_local_quota(q->name, quota);
+		if (error && dsl_destroy_head(q->name))
+			return EIO;
+	}
+	return error;
 }

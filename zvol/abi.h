@@ -39,6 +39,8 @@ extern int nvlist_lookup_uint64(nvlist_t *, const char *, u64 *);
 extern int nvlist_lookup_string(nvlist_t *, const char *, char **);
 
 typedef void create_cb(objset_t *, void *, void *, dmu_tx_t *);
+extern int set_local_quota(const char *, u64);
+extern int dsl_destroy_head(const char *);
 extern int dmu_objset_create(const char *, int, u64, void *, create_cb *, void *);
 extern int dmu_objset_type(objset_t *);
 typedef struct {

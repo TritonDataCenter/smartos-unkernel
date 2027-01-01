@@ -231,8 +231,8 @@ The WebSocket double never opens an external connection. The guest
 checks ancestry, locks /var/run/img.<uuid>.import.lock and verifies the
 download in /var/tmp/.imgadm-downloads. This fixture is not a ZFS stream.
 The guest replaces its manifest under /var/imgadm/images and requests
-a temporary dataset with `canmount=noauto` and a quota. The current ZFS
-adapter rejects that request and imgadm removes the manifest on failure.
+a temporary dataset with `canmount=noauto` and a quota. The guest creates
+the dataset. When installation fails, imgadm removes the manifest.
 These manifests are volatile and cannot establish an installed dataset.
 TCP keepalive and TCP_NODELAY are unavailable through Wisp and the
 Rust client logs both warnings. Staging under /var/tmp can use up

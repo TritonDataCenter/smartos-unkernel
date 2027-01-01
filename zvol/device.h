@@ -18,6 +18,8 @@ zpl_control(const char *path)
 	return !__builtin_strncmp(path, "/.zfs", 5) && (!path[5] || path[5] == '/');
 }
 
+enum { ZPL_AUTO, ZPL_NEVER, ZPL_MANUAL };
+
 struct zvol_stat {
 	unsigned long long ino, parent, size, links, mode, uid, gid, atime, mtime, ctime;
 	unsigned long long referenced, available, usedobjs, availobjs, nomount;
