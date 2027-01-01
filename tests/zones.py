@@ -57,6 +57,13 @@ def check_snapshots(page):
     assert len(groups) == 3 and len(set(groups)) == 1 and int(groups[0]) > 0
 
 
+def check_clone(page):
+    assert 'zones/test@first' in command(page, 'zfs get -H -o value origin zones/recovered')
+    assert 'zones/recovered' in command(page, 'zfs get -H -o value clones zones/test@first')
+    contents = command(page, 'cat /zones/test/sample /zones/recovered/sample')
+    assert 'updated\nindependent\n' in contents
+
+
 def check_pool(page):
     status = command(page, 'zpool status')
     assert 'pool: zones' in status and 'state: ONLINE' in status and 'c0t0d0' in status
@@ -102,12 +109,21 @@ with TemporaryDirectory() as profile, ThreadingHTTPServer(('127.0.0.1', 0), hand
         command(page, 'zfs mount -o ro zones/test')
         command(page, 'print blocked >> /zones/test/note', success=False)
         command(page, 'zfs unmount zones/test && zfs mount zones/test')
+        command(page, 'print original > /zones/test/sample')
         command(page, 'zfs snapshot zones/test@first')
+        command(page, 'print updated > /zones/test/sample')
         conflict = command(page, 'zfs snapshot -r zones@first', success=False)
         assert 'zones/test@first' in conflict and 'already exists' in conflict
         command(page, 'zfs snapshot -o demo:note=bad zones/test@invalid', success=False)
         command(page, 'zfs snapshot -r zones@tree')
         check_snapshots(page)
+        command(page, 'zfs clone zones/test@first zones/note', success=False)
+        command(page, 'zfs list zones/note', success=False)
+        command(page, 'zfs clone zones/test@first zones/recovered')
+        assert 'original\nresult=0' in command(page, 'cat /zones/recovered/sample')
+        command(page, 'print independent > /zones/recovered/sample')
+        command(page, 'zfs clone zones/test@first zones/recovered', success=False)
+        check_clone(page)
         command(page, 'zpool create zones c0t0d0', success=False)
         context.close()
         context = engine.launch_persistent_context(profile)
@@ -118,6 +134,7 @@ with TemporaryDirectory() as profile, ThreadingHTTPServer(('127.0.0.1', 0), hand
         command(page, 'cmp /zones/binary /usr/bin/cmp')
         check_child(page)
         check_snapshots(page)
+        check_clone(page)
         print('Verified stock pool creation and mounted files after cold restart')
         context.close()
     finally:

@@ -11,21 +11,9 @@ snapshot_set(nvlist_t *args, nvlist_t **snaps)
 		return ENOTSUP;
 	for (nvpair_t *p = 0; (p = nvlist_next_nvpair(*snaps, p)); ) {
 		const char *name = nvpair_name(p);
-		const char *at = strchr(name, '@');
-		if (!at || strlen(name) >= 256 || nvlist_lookup_boolean(*snaps, name) ||
-		    zfs_component_namecheck(at + 1, 0, 0))
+		if (nvlist_lookup_boolean(*snaps, name) || snapshot_name(name))
 			return EINVAL;
-		if (strncmp(name, POOL "@", sizeof (POOL))) {
-			if (strncmp(name, POOL "/", sizeof (POOL)))
-				return EINVAL;
-			char child[256];
-			u64 n = at - name - sizeof (POOL);
-			__builtin_memcpy(child, name + sizeof (POOL), n);
-			child[n] = 0;
-			if (zfs_component_namecheck(child, 0, 0) || !strcmp(child, ".") ||
-			    !strcmp(child, ".."))
-				return EINVAL;
-		}
+		const char *at = strchr(name, '@');
 		for (nvpair_t *other = p; (other = nvlist_next_nvpair(*snaps, other)); )
 			if (!strncmp(name, nvpair_name(other), at - name + 1))
 				return EXDEV; /* multiple names on one dataset */

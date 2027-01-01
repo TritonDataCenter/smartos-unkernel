@@ -86,6 +86,53 @@ dataset_options(nvlist_t *input, int *nomount)
 }
 
 static int
+snapshot_name(const char *name)
+{
+	const char *at = strchr(name, '@');
+	if (!at || strlen(name) >= 256 ||
+	    zfs_component_namecheck(at + 1, 0, 0))
+		return EINVAL;
+	if (strncmp(name, POOL "@", sizeof (POOL))) {
+		if (strncmp(name, POOL "/", sizeof (POOL)))
+			return EINVAL;
+		char child[256];
+		u64 n = at - name - sizeof (POOL);
+		__builtin_memcpy(child, name + sizeof (POOL), n);
+		child[n] = 0;
+		if (zfs_component_namecheck(child, 0, 0) || !strcmp(child, ".") ||
+		    !strcmp(child, ".."))
+			return EINVAL;
+	}
+	return 0;
+}
+
+/* Validate a clone's origin while holding its actual object set. Volumes
+ * and unsupported filesystem formats must never become writable mounts. */
+static int
+clone_dataset(const char *target, nvlist_t *input)
+{
+	extern int resolve_path(objset_t *, const char *, struct zvol_stat *);
+	extern int zpl_check_mountpoint(const char *);
+	nvlist_t *props;
+	char *origin;
+	if (nvlist_lookup_string(input, "origin", &origin) || snapshot_name(origin))
+		return EINVAL;
+	if (count_pairs(input) != 1 && (count_pairs(input) != 2 ||
+	    nvlist_lookup_nvlist(input, "props", &props) || count_pairs(props)))
+		return ENOTSUP;
+	objset_t *os;
+	struct zvol_stat root;
+	int error = dmu_objset_hold(origin, &root, &os);
+	if (error)
+		return error;
+	error = resolve_path(os, "", &root);
+	dmu_objset_rele(os, &root);
+	if (!error)
+		error = zpl_check_mountpoint(target + sizeof (POOL) - 1);
+	return error ? error : dmu_objset_clone(target, origin);
+}
+
+static int
 create_dataset(struct zvol_query *q)
 {
 	extern create_cb init_directories;
@@ -99,6 +146,11 @@ create_dataset(struct zvol_query *q)
 		return EINVAL;
 	if (nvlist_unpack(q->packed, q->size, &input, 0))
 		return EINVAL;
+	if (q->op == ZQ_CLONE) {
+		int error = clone_dataset(q->name, input);
+		nvlist_free(input);
+		return error;
+	}
 	int error = dataset_options(input, &nomount);
 	nvlist_free(input);
 	if (!error && !nomount)

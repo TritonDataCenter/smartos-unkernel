@@ -81,3 +81,22 @@ zfs get createtxg zones@tree zones/test@tree
 The guest submits all names in a request to illumos `dsl_dataset_snapshot` in one transaction. A name collision fails the entire recursive operation. The snapshots survive a cold restart. Snapshot creation properties, deletion and rollback are unsupported. Snapshots retain changed blocks, so watch the pool's available space while testing.
 
 The browser test in `tests/zones.py` checks a conflicting recursive snapshot, a successful recursive snapshot sharing one transaction group and the list of persistent snapshots.
+
+## Recover files into a writable clone
+
+Create a new filesystem from an existing snapshot. Changes to the clone
+leave the original filesystem and the snapshot intact.
+
+```sh
+zfs clone zones/test@before zones/recovered
+cat /zones/recovered/note
+zfs get origin zones/recovered
+zfs get clones zones/test@before
+```
+
+The stock command invokes the guest's native DMU clone operation. The
+source must be a snapshot of a supported filesystem. Choose a new direct
+child of `zones` as the target. The same mountpoint checks as
+`zfs create` protect existing files and nonempty directories. The browser
+test checks the original snapshot contents and verifies that different
+writes to the source and clone both survive a cold restart.

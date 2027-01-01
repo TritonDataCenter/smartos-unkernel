@@ -47,7 +47,7 @@ test environment in [performance notes](PERFORMANCE.md).
 - [x] Create a [child filesystem](ZPL.md#child-filesystems) with `zfs create zones/test`. Verify independent data after restart.
 - [x] Create recursive filesystem snapshots with the stock `zfs snapshot`
   utility. Check transaction groups and list snapshots after restart.
-- [ ] Verify filesystem clones after a cold restart.
+- [x] Verify independent writes to filesystem clones after a cold restart.
 - [ ] Import the pool directly in the kernel.
 - [x] Expose quota, export, import and recovery controls. Test out-of-space
   errors, two tabs competing for one disk and interrupted writes.

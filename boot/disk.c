@@ -130,7 +130,7 @@ zvol_mutate(struct zvol_query *q)
 				return EIO;
 			/* Metadata operations can target an unmounted root. */
 			if (!verified && root.zp.nomount &&
-			    (q->op == ZQ_DATASET_CREATE || q->op == ZQ_SNAP_CREATE)) {
+			    (q->op == ZQ_DATASET_CREATE || q->op == ZQ_SNAP_CREATE || q->op == ZQ_CLONE)) {
 				q->op |= ZQ_RW;
 				return block_io(DISK_ACTIVE, 0, q, sizeof (*q)) ? EIO : q->error;
 			}

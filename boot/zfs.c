@@ -127,7 +127,7 @@ change_dataset(unsigned cmd, zfs_cmd_t *zc)
 	if (strnlen(zc->zc_name, sizeof (q.name)) >= sizeof (q.name) - 1)
 		return ENAMETOOLONG;
 	strlcpy(q.name, zc->zc_name, sizeof (q.name));
-	q.op = snapshot ? ZQ_SNAP_CREATE : ZQ_DATASET_CREATE;
+	q.op = snapshot ? ZQ_SNAP_CREATE : cmd == ZFS_IOC_CLONE ? ZQ_CLONE : ZQ_DATASET_CREATE;
 	q.cookie = 0;
 	q.size = zc->zc_nvlist_src_size;
 	if (copy_request(zc->zc_nvlist_src, q.size, q.packed))
@@ -155,7 +155,8 @@ boot_zfs_ioctl(unsigned cmd, uint32_t addr)
 	static zfs_cmd_t zc;
 	static int initialized;
 
-	if (cmd != ZFS_IOC_SNAPSHOT && cmd != ZFS_IOC_CREATE && cmd != ZFS_IOC_POOL_CREATE &&
+	if (cmd != ZFS_IOC_CLONE && cmd != ZFS_IOC_SNAPSHOT &&
+	    cmd != ZFS_IOC_CREATE && cmd != ZFS_IOC_POOL_CREATE &&
 	    cmd != ZFS_IOC_POOL_CONFIGS && cmd != ZFS_IOC_POOL_STATS &&
 	    cmd != ZFS_IOC_DATASET_LIST_NEXT && cmd != ZFS_IOC_SNAPSHOT_LIST_NEXT &&
 	    cmd != ZFS_IOC_OBJSET_ZPLPROPS && cmd != ZFS_IOC_OBJSET_STATS && cmd != ZFS_IOC_POOL_GET_PROPS)
@@ -165,7 +166,7 @@ boot_zfs_ioctl(unsigned cmd, uint32_t addr)
 	    copyin(user, &zc, sizeof (zc)))
 		return -EFAULT;
 
-	if (cmd == ZFS_IOC_CREATE || cmd == ZFS_IOC_SNAPSHOT) {
+	if (cmd == ZFS_IOC_CLONE || cmd == ZFS_IOC_CREATE || cmd == ZFS_IOC_SNAPSHOT) {
 		zc.zc_nvlist_dst_filled = B_FALSE;
 		int error = change_dataset(cmd, &zc);
 		if (zc.zc_nvlist_dst_filled && copyout(&zc, user, sizeof (zc)))

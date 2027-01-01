@@ -137,7 +137,7 @@ inspect(void)
 			q.error = writable ? create_snapshots(&q) : ENOTSUP;
 			continue;
 		}
-		if (q.op == ZQ_DATASET_CREATE) {
+		if (q.op == ZQ_DATASET_CREATE || q.op == ZQ_CLONE) {
 			q.error = writable ? create_dataset(&q) : ENOTSUP;
 			continue;
 		}
