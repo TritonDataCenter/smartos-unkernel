@@ -320,3 +320,44 @@ test('local TCP applies backpressure and discards unread bytes on SHUT_RD', pi, 
         for (const fd of [listener, server, client]) assert.equal(file(6, fd), 0);
     }});
 });
+
+test('private HTTP preview selects one listener, bounds replies and releases its client', pi, async () => {
+    const {vm} = guest(cpu);
+    const bytes = new Uint8Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
+    const network = {open() { assert.fail('preview tried to use the relay'); }};
+    await run({vm, network, enter(sys) {
+        const {socketCall: sock, fileCall: file} = sys;
+        function listen(lowByte) {
+            const fd = sock(230, 2, 2, 6);
+            bytes.set([2, 0, 31, lowByte, 127, 0, 0, 1]);
+            assert.equal(sock(232, fd, 4096, 16), 0);
+            assert.equal(sock(233, fd, 1), 0);
+            return fd;
+        }
+        // More than one complete turnover of the kernel endpoint pool.
+        for (let i = 0; i < 40; i++) {
+            sys.previewStart(8080);
+            const other = listen(145);
+            assert.equal(sock(234, other), -11);
+            assert.equal(sys.previewSize(), -146);
+            assert.equal(file(6, other), 0);
+            const listener = listen(144), server = sock(234, listener);
+            assert.ok(server >= 3);
+            const n = file(3, server, 4096, 4096);
+            assert.equal(new TextDecoder().decode(bytes.subarray(0, n)),
+                'GET / HTTP/1.0\r\nConnection: close\r\n\r\n');
+            assert.equal(file(3, server, 4096, 1), 0);
+            assert.equal(sock(233, listener, 1), 0);
+            assert.equal(sock(234, listener), -11);
+            for (let j = 0; j < 4; j++)
+                assert.equal(file(4, server, 4096, 4096), 4096);
+            assert.equal(sys.previewSize(), 16384);
+            assert.equal(new Uint8Array(sys.memory.buffer, Number(sys.previewBytes()), 1)[0], 71);
+            assert.equal(file(4, server, 4096, 1), -32);
+            assert.equal(sys.previewSize(), -79);
+            for (const fd of [server, listener]) assert.equal(file(6, fd), 0);
+            sys.previewStart(0);
+            assert.equal(sys.previewSize(), -146);
+        }
+    }});
+});

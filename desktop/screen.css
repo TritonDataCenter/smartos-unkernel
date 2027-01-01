@@ -92,6 +92,14 @@ article label { display:flex; align-items:center; gap:6px; margin:12px 0 }
 #wispUrl[aria-invalid=true] { border-color:#b54219 }
 #wispError { color:#ad3713; margin-bottom:6px }
 #net label { margin-bottom:5px }
+#net .actions { align-items:center; gap:12px }
+#net .actions label { margin:0 }
+#previewPort { width:6em; font:inherit; padding:5px }
+#queuedGet { margin-top:8px; color:var(--muted); font:14px system-ui,sans-serif }
+#cancelGet { text-decoration:underline }
+#preview { display:flex; flex-direction:column }
+#previewStatus { margin:0 0 10px; overflow-wrap:anywhere }
+#previewBody { flex:1; width:100%; border:1px solid var(--line); background:white }
 article input[type=range] { width:100%; margin:3px 0 }
 output { margin-left:auto }
 .marks { display:flex; justify-content:space-between; color:#566475; font-size:12px }

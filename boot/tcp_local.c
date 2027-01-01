@@ -20,6 +20,53 @@ static struct local_tcp {
 	unsigned char data[16384];
 } pool[32];
 
+/* One optional client, private to this worker and one shell submission.
+ * Connect through the same listener queue as guest applications. The client
+ * owns its endpoint independently of guest descriptor tables. */
+static struct tcp_stream preview;
+static uint16_t preview_port;
+static int too_large;
+
+__attribute__((export_name("previewStart")))
+void
+preview_start(unsigned port)
+{
+	if (preview.local)
+		local_tcp_close(preview.local);
+	bzero(&preview, sizeof (preview));
+	preview_port = port <= 65535 ? __builtin_bswap16(port) : 0;
+	too_large = 0;
+}
+
+__attribute__((export_name("previewSize")))
+int
+preview_size(void)
+{
+	if (too_large)
+		return -EOVERFLOW;
+	return preview.local ? (int)preview.local->used : -ECONNREFUSED;
+}
+
+__attribute__((export_name("previewBytes")))
+uintptr_t
+preview_bytes(void)
+{
+	return preview.local ? (uintptr_t)preview.local->data : 0;
+}
+
+static void
+request_page(uint16_t port)
+{
+	static const char request[] = "GET / HTTP/1.0\r\nConnection: close\r\n\r\n";
+	preview_port = 0;
+	if (local_tcp_connect(&preview, port))
+		return;
+	struct local_tcp *server = preview.local->peer;
+	bcopy(request, server->data, sizeof (request) - 1);
+	server->used = sizeof (request) - 1;
+	preview.local->wr_closed = 1;
+}
+
 static struct local_tcp *
 find(uint16_t port)
 {
@@ -71,6 +118,8 @@ local_tcp_listen(struct tcp_stream *s, int backlog)
 			return rc;
 	}
 	s->local->backlog = MIN(MAX(backlog, 1), BACKLOG);
+	if (s->local->name.sin_port == preview_port)
+		request_page(preview_port);
 	return 0;
 }
 
@@ -142,7 +191,10 @@ local_tcp_events(struct local_tcp *l)
 	    POLLIN | POLLRDNORM : 0;
 	if (!l->peer)
 		return events | POLLHUP;
-	if (!l->wr_closed && !l->peer->rd_closed && l->peer->used < sizeof (l->data))
+	/* The preview is collected at the prompt and cannot drain mid-command.
+	 * Wake writers even when full so the next write reports the limit. */
+	if (!l->wr_closed && !l->peer->rd_closed &&
+	    (l->peer == preview.local || l->peer->used < sizeof (l->data)))
 		events |= POLLOUT;
 	return events;
 }
@@ -170,6 +222,11 @@ local_tcp_io(struct local_tcp *l, int send, void *ptr, unsigned len, int peek)
 	if (send) {
 		if (l->wr_closed || !peer || peer->rd_closed)
 			return -EPIPE;
+		if (peer == preview.local && len > sizeof (peer->data) - peer->used) {
+			too_large = 1;
+			peer->rd_closed = 1;
+			return -EPIPE;
+		}
 		len = MIN(len, sizeof (peer->data) - peer->used);
 		if (!len)
 			return -EAGAIN;

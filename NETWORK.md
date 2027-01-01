@@ -63,8 +63,40 @@ descriptors. An idle local-only poll with a timeout returns zero immediately.
 The netcat test in tests/network.test.mjs runs the PI's own
 `nc -4 -d -l 127.0.0.1 8080` and inserts a guest client at the accept
 syscall boundary. It verifies a request survives client close before
-accept. Running a background web server and opening a browser preview
-still require scheduling and a separate preview bridge.
+accept. Independent background servers still require scheduling.
+
+## Guest HTTP preview
+
+From a ready shell, open **Settings → Network → Prepare preview** and
+press Enter in the console. At an empty prompt the page inserts this
+editable command. The shell runs only when you submit it.
+
+```sh
+printf 'HTTP/1.0 200 OK\r\nContent-Type: text/html\r\n\r\n<h1>Hello from SmartOS</h1><p>%s</p>' "$(uname -a)" | nc -4 -l 127.0.0.1 8080
+```
+
+The guest's netcat receives a single HTTP/1.0 `GET /` through the IPv4
+loopback queue and serves the result of the guest's own `uname` command.
+**Preview** displays the response when the prompt returns. Select
+**Console** to see the request and use the shell again. To serve your own
+response, enter your command before preparing the preview, or edit the
+example before pressing Enter. Match the listener port to the chosen port.
+**Cancel preview** disarms the request and leaves the command editable.
+
+Only the first new listener on that port during the next submission gets
+a request. This works offline, never forwards traffic to Wisp and does
+not expose a host socket. The worker closes the client at the next input
+prompt. Restart clears the last response.
+
+The sandboxed frame has an opaque origin and displays UTF-8 plain text
+or a subset of static HTML. The preview preserves basic headings, lists,
+tables and text formatting. It strips attributes, scripts, forms, links
+and external resources. The response must fit the 16 KiB loopback receive
+buffer including CRLF headers. Compression and transfer encoding are
+unsupported.
+
+After `make site`, run `PI=/path/to/boot_archive python3 tests/preview.py`
+with Playwright. Repeat with `BROWSER=webkit`.
 
 ## Guest loopback
 

@@ -15,7 +15,7 @@ function disk(file) {
         new Uint8Array(reader.readAsArrayBuffer(file.slice(offset, offset + length))));
 }
 
-let pending, runtime, wake, cpuMode;
+let pending, runtime, wake, cpuMode, previewPort;
 
 // The worker yields on guest sleeps and periodically in CPU-bound commands.
 // Interrupt the suspended wait so Stop also works between monitor samples.
@@ -32,6 +32,15 @@ function pause(ns, output) {
     });
 }
 function readLine(output, events, program = '/sbin/sh') {
+    if (previewPort) {
+        const sys = runtime.kernel, size = sys.previewSize();
+        // Copy the bounded response before releasing the loopback client.
+        const response = size > 0 ? new Uint8Array(sys.memory.buffer,
+            Number(sys.previewBytes()), size).slice() : undefined;
+        sys.previewStart(0);
+        postMessage({preview: {port: previewPort, response, size}});
+        previewPort = undefined;
+    }
     if (runtime.disk) postMessage({diskUsed: runtime.disk.storedBytes});
     pending = Promise.withResolvers();
     postMessage({target: 'boot', text: formatBoot(events, program), output, waiting: true, bits: runtime.vm.bits(), cpuMode});
@@ -49,7 +58,7 @@ async function offerDiagnostics(boot, events) {
     if (await pending.promise === true) return output => readLine(output, events, boot.program);
 }
 
-self.onmessage = async ({data: {file, shell, line, inspect, completion, heap, interrupt, wispUrl, dataDisk, pair}}) => {
+self.onmessage = async ({data: {file, shell, line, inspect, completion, preview, heap, interrupt, wispUrl, dataDisk, pair}}) => {
     if (interrupt) {
         if (runtime?.canStop && !pending) {
             runtime.interrupted = true;
@@ -65,6 +74,10 @@ self.onmessage = async ({data: {file, shell, line, inspect, completion, heap, in
         return;
     }
     if (pending) {
+        if (typeof line === 'string' && Number.isInteger(preview) && preview > 0 && preview <= 65535) {
+            runtime.kernel.previewStart(preview);
+            previewPort = preview;
+        }
         pending.resolve(inspect ?? line);
         pending = undefined;
         return;

@@ -37,6 +37,7 @@
 <pre id="output" aria-label="Guest console" role="log"></pre>
 <form hidden><input id="command" aria-label="Shell command" autocomplete="off" spellcheck="false" autocapitalize="off"><button type="submit">Send</button></form>
 <div id="matches" role="status"></div>
+<div id="queuedGet" hidden><span role="status"></span> <button id="cancelGet">Cancel preview</button></div>
 </section>
 <div id="diskError" class="error" role="alert" hidden></div>
 <div id="networkError" class="error" role="alert" hidden></div>
@@ -45,6 +46,10 @@
 </div>
 <pre class="pane" hidden id="boot" aria-label="Kernel startup"></pre>
 <pre class="pane" hidden id="trace" aria-label="Execution trace"></pre>
+<section class="pane" hidden id="preview" aria-label="Guest HTTP response">
+<p id="previewStatus" role="status"></p>
+<iframe hidden id="previewBody" title="Guest page" sandbox="" referrerpolicy="no-referrer"></iframe>
+</section>
 <div id="welcome">
 <div class="prompt" id="choose">
 <span class="badge"><svg><use href="#term"/></svg></span>
@@ -62,6 +67,7 @@
 </div>
 </div>
 <footer><button data-show="screen">Console</button><button data-show="boot">Kernel</button><button data-show="trace">Trace</button>
+<button data-show="preview" id="previewTab" hidden>Preview</button>
 <button id="interrupt" title="Stop foreground command (Ctrl+C)" hidden>Stop</button>
 <span id="state" role="status"></span></footer>
 </section>
@@ -139,6 +145,11 @@ zdb -l /dev/dsk/c0t0d0</pre>
 <input type="url" id="wispUrl" placeholder="wss://relay.example.org/wisp/" disabled autocomplete="off" spellcheck="false" autocapitalize="off" aria-describedby="wispError wispHelp">
 <p id="wispError" role="alert" hidden></p>
 <p id="wispHelp">Use a secure WebSocket URL without credentials. Reloading this page clears the setting.</p>
+<h3>Guest HTTP preview</h3>
+<p>Send one <code>GET /</code> to a local server in your next command. This stays in the guest and works offline. An empty prompt fills with an editable netcat example. Press Enter in the console to run it.</p>
+<div class="actions"><label for="previewPort">Port <input type="number" id="previewPort" required min="1" max="65535" value="8080"></label>
+<button id="queueGet">Prepare preview</button></div>
+<p id="previewHint" role="status">Static HTML and text only, up to 16 KiB including headers.</p>
 <h3>Test the relay</h3>
 <pre>curl -I https://tritoncloud.io/</pre>
 <p>Wisp resolves hostnames at connection time. The guest sees temporary addresses starting at 198.18.0.1.</p>
@@ -157,6 +168,7 @@ ping ::1</pre></section>
 </section>
 <section id="changes" hidden><h2>What’s new</h2>
 <h3>January 1, 2027</h3>
+<p><strong>Guest HTTP preview.</strong> At the shell prompt, open Settings → Network and choose Prepare preview. Press Enter to serve a page with SmartOS netcat and see it in the Preview tab.</p>
 <p><strong>Writable clones.</strong> Once you have a snapshot named first, run <code>zvolctl clone first dev</code>. List origins with <code>zvolctl clones</code> and write to your copy with <code>zvolctl -c dev write 0 hello</code>. Clones retain their origin and cannot yet be deleted.</p>
 <p><strong>Disk backups.</strong> Settings → Storage shows browser usage. Export a detached disk and import it as a separate copy without replacing the original.</p>
 <p><strong>Faster repeat visits.</strong> Choose Start saved image to skip the download. Settings → Storage can open a fresh shell automatically or remove the saved copy.</p>

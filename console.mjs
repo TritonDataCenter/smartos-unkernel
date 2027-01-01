@@ -1,5 +1,6 @@
 import {dataDisk, forgetDisk, limitHeap, directShell, heapSize, networkStatus, show, verbose, wispUrl} from './desktop/window.mjs';
 
+import {preview} from './desktop/preview.mjs';
 import {checkSaved, localImage, publicImage} from './desktop/startup.mjs';
 
 const $ = id => document.getElementById(id);
@@ -36,6 +37,7 @@ function step(text, busy = false) {
 function run(interactive = false) {
     cancelTransfer();
     stop?.();
+    preview.reset();
     const diskError = $('diskError');
     diskError.hidden = true;
     function diskStatus(label, status) {
@@ -150,12 +152,13 @@ function run(interactive = false) {
         command.disabled = true;
         commandDeadline = performance.now() + 180000;
         $('state').textContent = 'Running command';
-        worker.postMessage({line: command.value});
+        worker.postMessage({line: command.value, preview: preview.takePort()});
         command.value = '';
         arm();
     };
     worker.onerror = event => fail(event.message || 'Could not load the startup worker.');
     worker.onmessage = ({data}) => {
+        if (data.preview) return preview.receive(data.preview);
         if (data.compat) return limitHeap();
         if (data.diskError) {
             diskError.hidden = false;

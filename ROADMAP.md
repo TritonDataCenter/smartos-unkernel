@@ -58,8 +58,9 @@ test environment in [performance notes](PERFORMANCE.md).
 - [x] Provide [opt-in Wisp](NETWORK.md) for outbound IPv4 TCP.
 - [x] Support [IPv4 loopback listeners](NETWORK.md#guest-only-ipv4-tcp) without a relay. Verify bind,
   connect, accept, bidirectional I/O, refusal and close.
-- [ ] Run a guest HTTP service and preview it on an isolated browser origin.
-  Keep the service private to the session.
+- [x] Serve a [foreground HTTP response](NETWORK.md) over guest loopback and
+  preview it in an isolated browser origin. One GET per shell submission.
+- [ ] Support repeated requests to a background HTTP service.
 - [ ] Offer a managed, opt-in relay with destination and resource limits.
   Verify real image service downloads, TLS failures and offline behavior.
 

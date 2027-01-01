@@ -1,0 +1,99 @@
+"""After make site, set PI to a trusted local image. No relay or guest disk."""
+import os
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from threading import Thread
+
+from playwright.sync_api import expect, sync_playwright
+
+
+def exercise(page):
+    command = page.locator('#command')
+    queue = page.locator('#queueGet')
+    port = page.locator('#previewPort')
+    status = page.locator('#previewStatus')
+    frame = page.frame_locator('#previewBody')
+    console = page.locator('[data-show="screen"]')
+    page.locator('input[type=file]').set_input_files(Path(os.environ['PI']).resolve(strict=True))
+    expect(command).to_be_focused(timeout=30000)
+
+    page.locator('#network').click()
+    port.fill('65536')
+    queue.click()
+    expect(queue).to_be_visible()
+    port.fill('8123')
+    queue.click()
+    expect(command).to_be_focused()
+    expect(page.locator('#queuedGet')).to_contain_text('8123')
+    assert command.input_value().endswith('nc -4 -l 127.0.0.1 8123')
+    command.press('Enter')
+    expect(status).to_contain_text('127.0.0.1:8123 · HTTP/1.0 200 OK', timeout=20000)
+    expect(frame.locator('h1')).to_have_text('Hello from SmartOS')
+    expect(frame.locator('p')).to_contain_text('SunOS unkernel')
+    assert page.locator('#previewBody').get_attribute('sandbox') == ''
+    assert frame.locator('h1').evaluate('() => window.origin') == 'null'
+    console.click()
+    expect(page.locator('#output')).to_contain_text('GET / HTTP/1.0')
+    expect(command).to_be_focused()
+
+    def send(cmd):
+        command.fill(cmd)
+        page.locator('#network').click()
+        queue.click()
+        assert command.input_value() == cmd
+        command.press('Enter')
+        expect(status).to_be_visible(timeout=20000)
+
+    send('uname -s')
+    expect(status).to_contain_text('No matching guest listener')
+    expect(page.locator('#previewBody')).to_be_hidden()
+    console.click()
+    # Only static formatting and text reach the sandbox. No subresource loads.
+    send(r"""printf 'HTTP/1.0 200 OK\r\nContent-Type: text/html\r\n\r\n"""
+         """<h2 id="a">Preview</h2><img src="/never-fetch"><a href="/">Here</a>' | nc -4 -l 127.0.0.1 8123""")
+    expect(frame.locator('h2')).to_have_text('Preview')
+    assert frame.locator('h2').get_attribute('id') is None
+    expect(frame.locator('img, a')).to_have_count(0)
+    expect(frame.locator('span')).to_have_text('Here')
+    console.click()
+    send(r"""printf 'HTTP/1.0 200 OK\r\nContent-Type: text/plain\r\n\r\n<h1>Text</h1>' | nc -4 -l 127.0.0.1 8123""")
+    expect(frame.locator('pre')).to_have_text('<h1>Text</h1>')
+    expect(frame.locator('h1')).to_have_count(0)
+    console.click()
+    send(r"""printf 'HTTP/1.0 200 OK\r\nContent-Length: 12\r\n\r\nshort' | nc -4 -l 127.0.0.1 8123""")
+    expect(status).to_contain_text('Incomplete HTTP response')
+    console.click()
+    page.locator('#network').click()
+    queue.click()
+    page.locator('#cancelGet').click()
+    expect(page.locator('#queuedGet')).to_be_hidden()
+    command.fill('print done')
+    command.press('Enter')
+    expect(page.locator('#output')).to_contain_text('\ndone\n')
+    expect(command).to_be_focused()
+    page.locator('#restart').click()
+    expect(command).to_be_focused(timeout=30000)
+    expect(page.locator('#previewTab')).to_be_hidden()
+    assert page.locator('#previewBody').get_attribute('srcdoc') is None
+
+
+handler = partial(SimpleHTTPRequestHandler, directory='build/site')
+with ThreadingHTTPServer(('127.0.0.1', 0), handler) as server, sync_playwright() as pw:
+    Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        browser = pw[os.environ.get('BROWSER', 'chromium')].launch()
+        page = browser.new_page(viewport={'width': 375, 'height': 740})
+        requests = []
+        errors = []
+        page.on('request', lambda req: requests.append(req.url))
+        page.on('pageerror', lambda err: errors.append(str(err)))
+        url = os.environ.get('SITE', f'http://127.0.0.1:{server.server_port}/')
+        page.goto(url)
+        exercise(page)
+        assert not errors, errors
+        assert all(r.startswith((url, 'blob:')) and 'never-fetch' not in r for r in requests), requests
+        print(browser.version, 'verified guest HTTP preview on loopback with no guest network')
+        browser.close()
+    finally:
+        server.shutdown()
