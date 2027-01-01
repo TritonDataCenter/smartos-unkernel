@@ -93,7 +93,8 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
     let mappings = [], caller, doorCalls = 0, deferred = 0;
     // fork copies pages, but their virtual ranges remain reserved until
     // the last inheriting process releases them, even after reparenting.
-    const references = new Map();
+    let references = new Map();
+    const waiters = runtime ? runtime.fifoWaiters ??= new Map() : new Map();
     function releaseMappings() {
         for (const m of mappings) {
             const count = references.get(m);
@@ -148,8 +149,22 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
         runtime.vm = vm = parent.vm;
         ({app, linker, fds, mappings} = parent);
         retry = Boolean(parent.retry);
-        if (!retry) vm.pair32(BigInt(parent.pid));
+        if (parent.fifo) references = parent.references;
+        else if (!retry) vm.pair32(BigInt(parent.pid));
         parent = parent.previous;
+    }
+    function runFifo() {
+        const now = sys.monotonic();
+        for (const [pid, job] of waiters) {
+            if ((job.deadline == null || now < job.deadline) && !sys.fifoReady(pid)) continue;
+            waiters.delete(pid);
+            parent = {previous: parent, vm, app, linker, fds, pid, mappings, retry, references, fifo: true};
+            runtime.vm = vm = job.vm;
+            ({app, linker, fds, mappings, references} = job);
+            vm.result32(sys.resumeFifo(pid, job.address));
+            retry = false;
+            return;
+        }
     }
     function resumeChild(pid) {
         const child = suspended.get(pid);
@@ -163,7 +178,7 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
         retry = child.retry;
     }
     function yieldChild(deadline, again = false) {
-        if (!parent || sys.yieldChild()) return false;
+        if (!parent || parent.fifo || sys.yieldChild()) return false;
         const {pid, quantum, background} = parent;
         const owner = parent.previous?.pid ?? rootPid;
         suspended.set(pid, {owner, vm, app, linker, fds, mappings, quantum, background, deadline, retry: again});
@@ -272,7 +287,7 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
         exitChild(125);
         return true;
     }
-    const dispatchLimit = 2_097_152;
+    const dispatchLimit = argv[0] === '/sbin/init' ? 4_194_304 : 2_097_152;
     const progressInterval = 32_000_000n;
     let nextProgress = progressInterval;
     if (readLine && terminal?.onPause)
@@ -280,7 +295,7 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
     for (let step = 0; step <= dispatchLimit; step++) {
         if (readLine && runtime) {
             if (terminal.closing && !caller) { exitCode = 129; break; }
-            terminal.canStop = Boolean((parent || suspended.size) && !caller);
+            terminal.canStop = Boolean((parent || suspended.size) && !parent?.fifo && !caller);
             if (terminal.interrupted && terminal.canStop) {
                 const suspend = terminal.interrupted === 'suspend';
                 terminal.interrupted = false;
@@ -302,7 +317,8 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
         }
         // Slice direct shell children. Nested programs using event ports
         // need their LWP dispatcher to run before the parent blocks.
-        if (!caller && parent && !parent.previous && (runtime.mountUsr || readLine)) {
+        if (!caller && !parent && waiters.size) runFifo();
+        if (!caller && parent && !parent.fifo && !parent.previous && (runtime.mountUsr || readLine)) {
             if (!parent.quantum) setQuantum(sys.adjustNice(0));
             if (!retry && instructions >= parent.until && yieldChild(0n)) continue;
         }
@@ -686,12 +702,21 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
                 vm.result32(await diskCall(call, ...params));
                 continue;
             }
-            // A masked FIFO wait needs an atomic signal-mask change and
-            // a daemon wakeup. Stop at the syscall instead of busy-looping
-            // when a guest retries ENOTSUP indefinitely.
             if (call === 183 && args[3] && sys.fifoPoll(args[0], args[1])) {
-                if (failCommand()) continue;
-                break;
+                const ns = args[2] ? sys.sleepNs(args[2]) : undefined;
+                const result = ns < 0n ? Number(ns) : (caller || !parent) ? -48 :
+                    sys.parkFifo(args[0], args[3], ns === 0n);
+                if (result === -48) {
+                    if (failCommand()) continue;
+                    break;
+                }
+                if (result !== -11) vm.result32(result);
+                else {
+                    const deadline = ns == null ? undefined : sys.monotonic() + ns;
+                    waiters.set(parent.pid, {vm, app, linker, fds, mappings, references, address: args[0], deadline});
+                    restoreParent();
+                }
+                continue;
             }
             const timedBySignal = call === 183 && !args[2] && waitTimer && sys.timerArmed();
             const invoke = () => call === 183 ?
@@ -751,14 +776,21 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
                     vm.result32(-5); // background reader cannot take console input
                     continue;
                 }
-                if (!parent && (suspended.size || pendingLine)) {
+                if (!parent && (suspended.size || pendingLine || waiters.size)) {
                     for (const child of suspended.values()) child.background = true;
                     if (!pendingLine) pendingLine = new PendingLine(readLine(consoleText(sys)));
                     else if (promptSize !== sys.consoleSize()) terminal.onPromptOutput?.(consoleText(sys));
                     promptSize = sys.consoleSize();
                     const next = nextChild();
-                    if (!await terminalWait(pendingLine.wait(next?.delay))) {
-                        if (next.deadline <= sys.monotonic()) resumeChild(next.pid);
+                    let delay = next?.delay;
+                    if (waiters.size) {
+                        const now = sys.monotonic();
+                        for (const {deadline} of waiters.values())
+                            if (deadline != null && (delay == null || deadline - now < delay))
+                                delay = deadline - now;
+                    }
+                    if (!await terminalWait(pendingLine.wait(delay))) {
+                        if (next && next.deadline <= sys.monotonic()) resumeChild(next.pid);
                         else retry = true;
                         continue;
                     }
@@ -820,7 +852,7 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
     }
     const path = event === 256 && vm.ax() === 209n ? readPath(vm, args[0]) : undefined;
     const output = consoleText(sys);
-    const result = {program: argv[0], failures, limit, doorCalls, deferred, pid: caller?.pid ?? parent?.pid ?? rootPid, children, execs, attachments, servers: [...servers.keys()], socketRequests, exitCode, output, path, paths, opens, objects, args, queries, mappings, interpreter: app.interp, entry: linker.entry, clocks, event,
+    const result = {program: argv[0], failures, limit, doorCalls, deferred, pid: caller?.pid ?? parent?.pid ?? rootPid, children, execs, attachments, servers: [...servers.keys()], waiters: [...waiters.keys()], socketRequests, exitCode, output, path, paths, opens, objects, args, queries, mappings, interpreter: app.interp, entry: linker.entry, clocks, event,
         pc: Number(vm.pc()), eax: Number(vm.ax()), fault: event === 2 ? Number(vm.fault()) : undefined,
         instructions: Number(instructions)};
     // Preserve the stopped VM's diagnostics while unwinding every active

@@ -200,6 +200,7 @@ runtime_file(const char *path)
 	return have_run && !strncmp(path, RUNDIR, sizeof (RUNDIR) - 1);
 }
 
+#define CRON_LOG "/var/cron/log"
 #define CRON_FIFO "/etc/cron.d/FIFO"
 #define IMGADM "/var/imgadm"
 
@@ -208,6 +209,9 @@ runtime_file(const char *path)
 int
 ram_config_write(const char *path, int flags)
 {
+	if (!strcmp(path, CRON_LOG))
+		return (flags & (O_CREAT | O_APPEND | O_ACCMODE | O_TRUNC)) ==
+		    (O_CREAT | O_APPEND | O_WRONLY);
 	return !strcmp(path, RCTL_CONFIG) &&
 	    (flags & (O_CREAT | O_TRUNC | O_ACCMODE | O_EXCL)) == (O_CREAT | O_TRUNC | O_WRONLY);
 }
@@ -216,7 +220,7 @@ int
 ram_path(const char *path)
 {
 	const char *leaf, *tmp = temp_prefix(path);
-	if (!strcmp(path, RCTL_CONFIG) || !strcmp(path, CRON_FIFO))
+	if (!strcmp(path, RCTL_CONFIG) || !strcmp(path, CRON_FIFO) || !strcmp(path, CRON_LOG))
 		return find_node(path) != NULL;
 	if (repository_path(path) || ram_mounted(path))
 		return 1;
@@ -303,6 +307,7 @@ int
 ram_open(const char *name, int flags, int mode, ramfile_t **handle)
 {
 	if (curproc->p_cred->cr_uid && (repository_path(name) || !strcmp(name, RCTL_CONFIG) ||
+	    !strcmp(name, CRON_LOG) ||
 	    (runtime_file(name) && (flags & (O_CREAT | O_TRUNC | O_ACCMODE)))))
 		return EACCES;
 	ramfile_t *f = find_node(name);
@@ -515,6 +520,8 @@ ram_remove(const char *path, const char *dest)
 		return EROFS;
 	if (dest && ram_device(path) != ram_device(dest))
 		return EXDEV;
+	if (!strcmp(path, CRON_LOG) || (dest && !strcmp(dest, CRON_LOG)))
+		return EROFS;
 	if (!strcmp(path, RCTL_CONFIG) || (dest && !strcmp(dest, RCTL_CONFIG)))
 		return EROFS;
 	if ((runtime_file(path) || repository_path(path) || (dest && repository_path(dest))) &&

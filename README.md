@@ -892,10 +892,15 @@ production, replay and /dev/sysevent channels remain unavailable.
 On the reference PI, Run init reaches the online single-user milestone.
 Use `svcs -xv svc:/milestone/single-user:default` in the inspection shell.
 This status comes from the SMF repository. Some services still enter
-maintenance. The cron method creates and opens its FIFO and reads the
-root crontab. Its log at /var/cron/log is still read-only. The trace
-stops at its masked pollsys(2) wait, which needs signal-aware wakeups.
-The worker does not run scheduled tasks or provide a multi-user login.
+maintenance. The cron method creates its FIFO and cron reads the root
+crontab. Its log at /var/cron/log lives in a root-only volatile overlay.
+Check with `svcs -H -o state,fmri svc:/system/cron:default` and
+`cat /var/cron/log`. A detached single-threaded daemon can wait in
+pollsys(2) on one FIFO with a temporary signal mask. The worker checks
+for readiness, pending signals and deadlines when it dispatches the
+foreground process or waits for shell input. The test sends two refresh
+records to the stock daemon and checks both log entries. This does not
+establish unattended job execution or a multi-user login.
 
 Named FIFOs use shared, bounded volatile pipe queues for /tmp, mounted
 /var/run and the root-only /etc/cron.d/FIFO. Unlink detaches a name
@@ -925,6 +930,8 @@ Writes go directly to memory. fdsync does not provide persistence.
 The browser caches up to 512 immutable archive chunks of 64 KiB for
 random I/O. The trace distinguishes unhandled calls from the execution
 limits of 2,097,152 dispatches and ten billion instructions between inputs.
+The longer /sbin/init trace allows 4,194,304 dispatches with the same
+instruction limit.
 The Console retains startup steps while Trace displays the latest
 progress update until the full trace is available. The browser reports
 progress every 4096 completed door calls and stops

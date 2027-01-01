@@ -10,6 +10,9 @@
 #include <sys/session.h>
 #include <sys/pgrpsys.h>
 #include <sys/wait.h>
+#include <sys/poll.h>
+#include "pipe.h"
+#include "ports.h"
 #include <vm/as.h>
 
 #include "host.h"
@@ -27,6 +30,8 @@ extern char canonical[MAXPATHLEN];
 extern caddr32_t user_stack;
 extern uint32_t object_base;
 
+enum { PARK_DOOR = 1, PARK_FIFO };
+
 static struct child_slot {
 	struct pid id, group;
 	struct plock lock;
@@ -34,7 +39,10 @@ static struct child_slot {
 	proc_t process;
 	klwp_t lwp;
 	unsigned parent, terminal;
-	int parked, notify_parent, yielded, niceness, shell;
+	int parked, notify_parent, yielded, niceness, shell, detached;
+	struct pipe_end *fifo;
+	k_sigset_t saved_mask;
+	short poll_events;
 } slots[BOOT_CHILDREN + 1];
 
 static struct activation {
@@ -301,10 +309,91 @@ park_server(void)
 	struct child_slot *slot = &slots[boot_slot];
 	if (!boot_slot || slot->parked || !suspended[slot->parent].lwp)
 		return -EINVAL;
-	slot->parked = 1;
+	slot->parked = PARK_DOOR;
 	save_current();
 	resume_process(slot->parent);
 	return 0;
+}
+
+/* A daemon can wait for FIFO activity after its launcher exits. The
+ * masked poll holds the open descriptor and old mask until resumption. */
+extern int poll_files(uint32_t, unsigned, int);
+
+static int
+fifo_interrupted(proc_t *p, k_sigset_t mask)
+{
+	k_sigset_t pending = p->p_sig;
+	sigdiffset(&pending, &mask);
+	sigdiffset(&pending, &p->p_ignore);
+	return !sigisempty(&pending);
+}
+
+__attribute__((export_name("parkFifo")))
+int
+park_fifo(uint32_t addr, uint32_t sigmask, int nowait)
+{
+	struct child_slot *slot = &slots[boot_slot];
+	struct pollfd p;
+	sigset_t mask;
+	if (copyin((void *)(uintptr_t)addr, &p, sizeof (p)) ||
+	    copyin((void *)(uintptr_t)sigmask, &mask, sizeof (mask)))
+		return -EFAULT;
+	k_sigset_t temporary;
+	sigutok(&mask, &temporary);
+	if (fifo_interrupted(curproc, temporary))
+		return -EINTR;
+	int ready = poll_files(addr, 1, 1);
+	if (ready || nowait)
+		return ready;
+	/* Only a detached session leader can outlive its launcher. */
+	if (!boot_slot || slot->parked || !suspended[slot->parent].lwp ||
+	    curproc->p_lwpcnt != 1 || curproc->p_sessp->s_sid != curproc->p_pid)
+		return -ENOTSUP;
+	if (!(slot->fifo = fd_pipe(p.fd)))
+		return -EBADF;
+	slot->saved_mask = curthread->t_hold;
+	curthread->t_hold = temporary;
+	slot->poll_events = p.events | POLLERR | POLLHUP;
+	slot->parked = PARK_FIFO;
+	save_current();
+	resume_process(slot->parent);
+	return -EAGAIN; /* Retry this poll after the worker wakes the daemon. */
+}
+
+static unsigned
+fifo_slot(pid_t pid)
+{
+	for (unsigned i = 1; i <= BOOT_CHILDREN; i++)
+		if (slots[i].parked == PARK_FIFO && slots[i].id.pid_id == pid)
+			return i;
+	return 0;
+}
+
+__attribute__((export_name("fifoReady")))
+int
+fifo_ready(pid_t pid)
+{
+	unsigned i = fifo_slot(pid);
+	return i && ((pipe_ready(slots[i].fifo) & slots[i].poll_events) ||
+	    fifo_interrupted(&slots[i].process, suspended[i].mask));
+}
+
+__attribute__((export_name("resumeFifo")))
+int
+resume_fifo(pid_t pid, uint32_t addr)
+{
+	unsigned i = fifo_slot(pid);
+	if (!i)
+		__builtin_trap();
+	struct child_slot *slot = &slots[i];
+	slot->parent = boot_slot;
+	slot->parked = 0;
+	slot->fifo = NULL;
+	save_current();
+	resume_process(i);
+	int pending = fifo_interrupted(curproc, curthread->t_hold);
+	curthread->t_hold = slot->saved_mask;
+	return pending ? -EINTR : poll_files(addr, 1, 1);
 }
 
 static void
@@ -328,6 +417,8 @@ finish(int code, int reason)
 	/* A waiting daemon outlives the process that launched it. */
 	if (p->p_child && p->p_child->p_stat == SRUN) {
 		proc_t *daemon = p->p_child;
+		struct child_slot *child = process_slot(daemon);
+		child->detached = child->parked == PARK_FIFO;
 		daemon->p_parent = suspended[0].proc;
 		daemon->p_ppid = 1;
 		p->p_child = daemon->p_sibling;
@@ -339,6 +430,10 @@ finish(int code, int reason)
 		freeproc(p->p_child);
 	resume_process(slot->parent);
 	p->p_tlist = NULL;
+	if (slot->detached) {
+		p->p_stat = 0;
+		return;
+	}
 	p->p_stat = SZOMB;
 	p->p_wdata = code & 255;
 	p->p_wcode = reason;
@@ -642,7 +737,7 @@ enter_server(pid_t pid)
 	if (door_caller_slot >= 0)
 		return -EBUSY;
 	for (unsigned i = 1; i <= BOOT_CHILDREN; i++) {
-		if (!slots[i].parked || slots[i].id.pid_id != pid || !suspended[i].lwp)
+		if (slots[i].parked != PARK_DOOR || slots[i].id.pid_id != pid || !suspended[i].lwp)
 			continue;
 		door_caller_slot = boot_slot;
 		save_current();

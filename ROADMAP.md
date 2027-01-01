@@ -71,6 +71,7 @@ test environment in [performance notes](PERFORMANCE.md).
 - [x] Run the guest IP management daemon with reduced credentials and
   answer loopback queries through the service door.
 - [x] Reach the SMF single-user milestone on the reference image.
+- [x] Start the stock cron service and wake it twice through its FIFO.
 - [ ] Complete startup, restart a service and verify a local vminfod endpoint.
 
 ### Networking

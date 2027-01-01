@@ -216,14 +216,67 @@ test('mknodat, named FIFO peer lifetime, poll, unlink and reuse', pi, async () =
     }});
 });
 
-test('stock cron opens its FIFO and reads the root crontab before its masked wait', pi, async () => {
-    const runtime = guest(cpu, undefined, ['/sbin/sh', '-c',
-        'export SMF_FMRI=svc:/system/cron:default; /lib/svc/method/svc-cron; ls -l /etc/cron.d/FIFO']);
+test('the cron daemon wakes on each FIFO refresh and reopens the root crontab', pi, async () => {
+    // illumos cron.h struct message, etype REFRESH and 65 unused bytes.
+    const refresh = "printf 'r%65s' '' >/etc/cron.d/FIFO";
+    const lines = ['export SMF_FMRI=svc:/system/cron:default; /lib/svc/method/svc-cron',
+        'ls -l /etc/cron.d/FIFO /var/cron/log', refresh, refresh, 'cat /var/cron/log', 'exit'];
+    const runtime = guest(cpu, undefined, ['/sbin/sh', '-i', '-p'], () => lines.shift());
     runtime.mountUsr = true;
     const {result} = await run(runtime);
     assert.equal(result.limit, undefined);
-    assert.ok(result.opens.some(o => o.path === '/etc/cron.d/FIFO' && o.result >= 0));
-    assert.ok(result.opens.some(o => o.path === '/etc/cron.d/crontabs/root' && o.result >= 0));
+    assert.deepEqual(result.failures, []);
+    assert.equal(result.exitCode, 0);
+    assert.equal(result.opens.filter(o => o.path === '/etc/cron.d/crontabs/root' && o.result >= 0).length, 3);
     assert.match(result.output, /prw-------\s+1 root.*\/etc\/cron.d\/FIFO/);
-    assert.deepEqual(result.failures.map(f => f.code), [183]);
+    assert.match(result.output, /-rw-------\s+1 root.*\/var\/cron\/log/);
+    const log = result.output.match(/\*\*\* cron started \*\*\*\s+pid = (\d+)/);
+    assert.ok(log, result.output);
+    assert.deepEqual(result.waiters, [Number(log[1])]);
+    assert.equal(result.output.match(/re-scheduling jobs/g)?.length, 2);
+});
+
+test('masked FIFO polling restores the original mask on timeout and readiness', pi, async () => {
+    const {vm} = guest(cpu);
+    const addr = 4096;
+    const page = new Uint8Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
+    const data = new DataView(page.buffer, page.byteOffset, page.length);
+    const poll = addr + 128, mask = addr + 256;
+    page.set(new TextEncoder().encode('/tmp/daemon\0'));
+    await run({vm, enter(sys) {
+        const file = sys.fileCall;
+        assert.equal(file(14, addr, 0o10600), 0);
+        const fd = file(5, addr, 2);
+        assert.ok(fd >= 3);
+        data.setInt32(128, fd, true);
+        data.setInt16(132, 1, true); // POLLIN
+        assert.equal(sys.fork32(0, 0), 2);
+        assert.equal(sys.processInfo(39, 3), 2); // setsid
+        assert.equal(sys.lwpMask(3, 2, 0, 0, 0), 0n);
+        assert.equal(sys.parkFifo(poll, 8192, 0), -14);
+        assert.equal(sys.parkFifo(poll, mask, 1), 0); // zero timeout
+        assert.equal(sys.parkFifo(poll, mask, 0), -11);
+        assert.equal(sys.identity(20), 1n);
+        assert.equal(sys.fifoReady(2), 0);
+        assert.equal(sys.resumeFifo(2, poll), 0); // timer expired
+        assert.equal(sys.lwpMask(3, 2, 0, 0, 0), 2n);
+        assert.equal(sys.parkFifo(poll, mask, 0), -11);
+        assert.equal(file(4, fd, addr, 1), 1);
+        assert.equal(sys.fifoReady(2), 1);
+        assert.equal(sys.resumeFifo(2, poll), 1);
+        assert.equal(data.getInt16(134, true), 1);
+        assert.equal(sys.lwpMask(3, 0, 0, 0, 0), 2n);
+
+        // Pending SIGCLD interrupts poll only if its temporary mask permits it.
+        data.setUint32(324, 0x1234, true);
+        assert.equal(sys.signalCall(98, 18, addr + 320, 0), 0);
+        assert.equal(sys.fork32(0, 0), 3);
+        sys.finishChild(0);
+        assert.equal(sys.parkFifo(poll, mask, 1), -4);
+        data.setUint32(256, 1 << 17, true);
+        assert.equal(sys.parkFifo(poll, mask, 1), 1);
+        sys.finishChild(-1);
+        assert.equal(sys.fifoReady(2), 0);
+        assert.equal(file(6, fd), 0);
+    }});
 });

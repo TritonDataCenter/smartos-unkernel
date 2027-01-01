@@ -292,6 +292,8 @@ test('stock init launches configd and checkpoints the archive repository byte fo
         'svcs -H -o state,fmri svc:/system/manifest-import:default',
         'svcs -H -o state,fmri svc:/system/sysevent:default',
         'svcs -H -o state,fmri svc:/milestone/single-user:default',
+        'svcs -H -o state,fmri svc:/system/cron:default',
+        'cat /var/cron/log',
         'svccfg -s system/filesystem/root:default setprop general/guestcheck = astring: foreground',
         'svcprop -c -p general/guestcheck system/filesystem/root:default',
         'svccfg -s system/filesystem/root:default delprop general/guestcheck',
@@ -377,6 +379,9 @@ test('stock init launches configd and checkpoints the archive repository byte fo
     assert.ok(eventDoor && result.servers.includes(eventDoor.pid));
     assert.match(result.shell.output, /\nonline\s+svc:\/system\/sysevent:default/);
     assert.match(result.shell.output, /\nonline\s+svc:\/milestone\/single-user:default/);
+    assert.match(result.shell.output, /\nonline\s+svc:\/system\/cron:default/);
+    const cron = result.shell.output.match(/cron started \*\*\*\s+pid = (\d+)/);
+    assert.ok(cron && result.waiters.includes(Number(cron[1])));
     assert.match(result.shell.output, /127\.0\.0\.1\/8/);
     assert.match(result.shell.output, /::1\/128/);
     const explain = result.shell.execs.find(e => e.name === '/usr/bin/svcs' && e.argv.includes('-xv'));
