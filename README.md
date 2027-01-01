@@ -954,7 +954,7 @@ serialized, without vfork or full process accounting.
 
 In the reference PI, init launches /sbin/sh as PID 2. It runs the actual
 inittab command /sbin/autopush -f /etc/iu.ap. That command exits 1 because
-the STREAMS administrative device is missing. PID 1 resumes and updates
+the privileged STREAMS autopush device is missing. PID 1 resumes and updates
 its state file. After handling SIGCLD it launches /sbin/soconfig
 as PID 3 through a second /sbin/sh invocation.
 
@@ -1206,9 +1206,9 @@ no fabricated response and the inspection shell uses ordinary command limits.
 The Rust test image gets past the sendmail-client queue runner and reaches
 /usr/vm/sbin/metadata. Its main thread can now park while another
 thread waits indefinitely on the guest TCP event stream. That keeps
-the subscription open when boot reaches console login. In the inspection
-shell, check the service state and the event listener count. Startup
-stops at the sulogin maintenance prompt because console login cannot run.
+the subscription open when boot reaches the [console login prompt](sessions.md#console-login).
+The offline preview pauses at the terminal monitor's input poll. Choose
+**Inspect boot in Korn shell** to check service state and the listener count.
 
     svcs -H -o state,fmri svc:/system/smartdc/metadata:default
     /usr/vm/sbin/vminfo status

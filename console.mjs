@@ -337,7 +337,9 @@ function run(interactive = false, batch = []) {
             clearTimeout(timer);
             progress?.remove();
             $('state').textContent = data.inspect;
-            const reason = data.inspect === 'Maintenance' ?
+            const reason = data.inspect === 'Console login' ?
+                'SmartOS reached the login prompt. This preview pauses before sign-in.' :
+                data.inspect === 'Maintenance' ?
                 'Boot stopped at maintenance. Login is unavailable.' : 'Boot stopped at ' + data.inspect + '.';
             $('message').textContent = reason + ' Inspect the mounted files and service logs in a local developer shell.';
             inspect.hidden = false;

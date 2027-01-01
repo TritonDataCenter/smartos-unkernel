@@ -99,12 +99,17 @@ async function offerDiagnostics(boot, events) {
         !boot.servers.length || boot.servers.includes(boot.pid)) return;
     const maintenance = boot.eax === 3 &&
         boot.execs.some(e => e.pid === boot.pid && e.name === '/sbin/sulogin');
+    const login = boot.eax === 183 && /login: \s*$/.test(boot.output) &&
+        boot.execs.some(e => e.pid === boot.pid && e.name === '/usr/lib/saf/ttymon');
     const stop = boot.pollStop ? boot.pollStop + ' waiting on /dev/poll' :
-        maintenance ? 'Maintenance' : 'PID ' + boot.pid + ' · syscall ' + boot.eax;
+        login ? 'Console login' : maintenance ? 'Maintenance' : 'PID ' + boot.pid + ' · syscall ' + boot.eax;
     pending = Promise.withResolvers();
     const inventory = boot.execs.some(e => e.name === '/usr/vm/sbin/vminfod' &&
         boot.waiters.includes(e.pid));
-    postMessage({target: 'trace', text: describe(boot), output: boot.output, inspect: stop, inventory});
+    // The console is a text transcript. Keep the stock issue banner
+    // readable without interpreting guest escape sequences as markup.
+    const output = login ? boot.output.replace(/\x1b\[[\d;]*m|\f/g, '') : boot.output;
+    postMessage({target: 'trace', text: describe(boot), output, inspect: stop, inventory});
     if (await pending.promise === true) return output => readLine(output, events, boot.program);
 }
 

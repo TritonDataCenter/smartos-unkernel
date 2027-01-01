@@ -40,6 +40,23 @@ After building, run the PI tests with
 PI=/path/to/boot_archive node --experimental-wasm-jspi --test tests/sessions.test.mjs
 ```
 
+## Console login
+
+On the reference image, **Run init** with networking off reaches the
+stock `/usr/lib/saf/ttymon` prompt. The browser displays the guest's
+banner as plain text and pauses at `pollsys`. Select **Inspect boot in
+Korn shell** to examine the guest. This opens a separate local developer
+shell. The preview does not collect login credentials, authenticate a
+user or wait for the multi-user milestone.
+
+`/dev/wscons` shares the boot console. The unprivileged `/dev/sad/user`
+device validates only `ldterm` and `ttcompat` through `SAD_VML`. Each
+terminal tracks up to 16 module names for push, pop, look and find.
+The existing browser line editor and termio adapter handle I/O.
+Input flush discards queued input. Output already written to the
+transcript stays there. General STREAMS processing, administrative
+autopush and physical serial breaks are unavailable.
+
 ## Regular file archives
 
 The guest's `tar` and `pax` can archive and extract regular files in

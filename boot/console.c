@@ -7,9 +7,13 @@
 #include <sys/session.h>
 #include <sys/poll.h>
 #include <sys/termio.h>
+#include <sys/stropts.h>
+#include <sys/sad.h>
 #include "host.h"
 #include "console.h"
 #include "sessions.h"
+
+#define MODULE_LIMIT 16
 
 static const struct termios defaults = {
 	.c_iflag = ICRNL, .c_oflag = OPOST | ONLCR, .c_cflag = B9600 | CREAD | CS8,
@@ -18,6 +22,8 @@ static const struct termios defaults = {
 static struct terminal {
 	struct termios tty;
 	struct winsize win;
+	const char *modules[MODULE_LIMIT];
+	unsigned depth;
 	char output[65536], input[4096];
 	unsigned used, head, tail;
 	pid_t foreground;
@@ -128,10 +134,12 @@ console_stat(const char *path, struct stat64_32 *st)
 {
 	int random = !strcmp(path, "/dev/urandom") || !strcmp(path, "/dev/random");
 	int zero = !strcmp(path, "/dev/zero") || !strcmp(path, "/devices/pseudo/mm@0:zero");
-	if (random || zero || !strcmp(path, "/dev/null")) {
+	int sad = !strcmp(path, "/dev/sad/user");
+	if (sad || random || zero || !strcmp(path, "/dev/null")) {
 		bzero(st, sizeof (*st));
 		st->st_dev = 3;
-		st->st_ino = st->st_rdev = random ? BOOT_RANDOM : zero ? BOOT_ZERO : 2;
+		st->st_ino = st->st_rdev = sad ? BOOT_SAD :
+		    random ? BOOT_RANDOM : zero ? BOOT_ZERO : 2;
 		st->st_nlink = 1;
 		st->st_mode = S_IFCHR | (random ? 0444 : 0666);
 		return 1;
@@ -142,7 +150,8 @@ console_stat(const char *path, struct stat64_32 *st)
 		if (!index || index >= BOOT_TERMINALS || path[10] || !terminals[index].active)
 			return 0;
 	} else if (strcmp(path, "/dev/console") && strcmp(path, "/dev/syscon") &&
-	    strcmp(path, "/dev/tty") && strcmp(path, "/dev/msglog") &&
+	    strcmp(path, "/dev/wscons") && strcmp(path, "/dev/tty") &&
+	    strcmp(path, "/dev/msglog") &&
 	    strcmp(path, "/dev/sysmsg")) {
 		return 0;
 	}
@@ -157,6 +166,43 @@ console_stat(const char *path, struct stat64_32 *st)
 	return 1;
 }
 
+/* The browser terminal implements canonical lines and legacy termio.
+ * Expose just those disciplines, with a stack shared by terminal aliases. */
+static const char *
+discipline(const char *name)
+{
+	if (!strcmp(name, "ldterm"))
+		return "ldterm";
+	if (!strcmp(name, "ttcompat"))
+		return "ttcompat";
+	return NULL;
+}
+
+int
+console_validate(unsigned cmd, uint32_t addr)
+{
+	if (cmd != SAD_VML)
+		return -ENOTTY;
+	union { struct str_list native; struct str_list32 small; } list;
+	int wide = curproc->p_model == DATAMODEL_LP64;
+	if (copyin((void *)(uintptr_t)addr, &list,
+	    wide ? sizeof (list.native) : sizeof (list.small)))
+		return -EFAULT;
+	int count = list.small.sl_nmods;
+	struct str_mlist mods[MODULE_LIMIT];
+	if (count <= 0 || count > MODULE_LIMIT)
+		return -EINVAL;
+	uintptr_t ptr = wide ? (uintptr_t)list.native.sl_modlist : list.small.sl_modlist;
+	if (ptr > UINT32_MAX || copyin((void *)ptr, mods, count * sizeof (*mods)))
+		return -EFAULT;
+	for (int i = 0; i < count; i++) {
+		mods[i].l_name[FMNAMESZ] = 0;
+		if (!discipline(mods[i].l_name))
+			return 1;
+	}
+	return 0;
+}
+
 int
 console_ioctl(unsigned cmd, uint32_t addr)
 {
@@ -166,6 +212,46 @@ console_ioctl(unsigned cmd, uint32_t addr)
 	struct termios next;
 	pid_t group;
 	switch (cmd) {
+	case I_FLUSH:
+		if (addr != FLUSHR && addr != FLUSHW && addr != FLUSHRW)
+			return -EINVAL;
+		if (addr & FLUSHR)
+			t->head = t->tail = t->eof = 0;
+		return 0;
+	case TCSBRK:
+		/* Output is already in the transcript. No physical break. */
+		return addr ? 0 : -ENOTSUP;
+	case I_PUSH:
+	case I_FIND: {
+		char name[FMNAMESZ + 1];
+		int err = copyinstr(buf, name, sizeof (name), NULL);
+		if (err)
+			return -err;
+		const char *module = discipline(name);
+		if (!module)
+			return -EINVAL;
+		if (cmd == I_FIND) {
+			for (unsigned i = 0; i < t->depth; i++)
+				if (!strcmp(module, t->modules[i]))
+					return 1;
+			return 0;
+		}
+		if (t->depth == MODULE_LIMIT)
+			return -ENOSPC;
+		t->modules[t->depth++] = module;
+		return 0;
+	}
+	case I_POP:
+		if (!t->depth)
+			return -EINVAL;
+		t->depth--;
+		return 0;
+	case I_LOOK: {
+		if (!t->depth)
+			return -EINVAL;
+		const char *name = t->modules[t->depth - 1];
+		return -copyout(name, buf, strlen(name) + 1);
+	}
 	case TIOCGPGRP:
 	case TIOCGSID:
 		group = cmd == TIOCGSID ? curproc->p_sessp->s_sid : t->foreground;

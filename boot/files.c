@@ -1263,6 +1263,8 @@ ordinary:
 			return -EBADF;
 		if (S_ISCHR(files[a]->st.st_mode) && files[a]->st.st_rdev == BOOT_SYSEVENT)
 			return evchannel_ioctl(&files[a]->channel, b, c);
+		if (S_ISCHR(files[a]->st.st_mode) && files[a]->st.st_rdev == BOOT_SAD)
+			return console_validate(b, c);
 		if (files[a]->disk)
 			return disk_ioctl(b, c);
 		if (S_ISCHR(files[a]->st.st_mode) && files[a]->st.st_rdev == BOOT_ZFS)
@@ -1350,7 +1352,7 @@ ordinary:
 			return call == SYS_read ? 0 : (c > INT32_MAX ? -EINVAL : (int)c);
 		if (S_ISCHR(files[a]->st.st_mode) &&
 		    (files[a]->st.st_rdev == BOOT_SYSEVENT || files[a]->st.st_rdev == BOOT_KSTAT ||
-		    files[a]->st.st_rdev == LOFI_CONTROL ||
+		    files[a]->st.st_rdev == BOOT_SAD || files[a]->st.st_rdev == LOFI_CONTROL ||
 		    files[a]->st.st_rdev == DLD_CONTROL || files[a]->st.st_rdev == BOOT_ZFS))
 			return -ENXIO;
 		if (S_ISBLK(files[a]->st.st_mode) && files[a]->st.st_rdev == LOFI_VOLUME)

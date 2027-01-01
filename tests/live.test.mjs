@@ -404,8 +404,10 @@ test('stock init launches configd and checkpoints the archive repository byte fo
     assert.match(result.shell.output, /\nonline\s+svc:\/system\/smartdc\/metadata:default/);
     assert.match(result.shell.output, /eventsListeners: \(1 listeners?\)\s+- Metadata Agent .*\/usr\/vm\/sbin\/metadata/);
     assert.match(result.shell.output, /who -b\n[^\n]*system boot/);
-    assert.ok(result.execs.some(e => e.name === '/sbin/sulogin' && e.pid === result.pid));
-    assert.equal(result.eax, 3); // waiting for maintenance input
+    assert.ok(result.execs.some(e => e.name === '/usr/lib/saf/ttymon' && e.pid === result.pid));
+    assert.equal(result.eax, 183); // pollsys on the console
+    assert.match(result.output, /wscons login: \s*$/);
+    assert.doesNotMatch(result.output, /ttymon:|flush_input failed|drain of ouput failed/);
     const watchers = result.execs.filter(e => e.name === '/usr/vm/sbin/fswatcher');
     assert.equal(watchers.length, 1);
     assert.ok(result.opens.some(o => o.path === '/dev/sysevent' && channelFds.has(o.result)));
@@ -624,6 +626,57 @@ test('illumos signal actions and masks round-trip through i386 guest buffers', p
         assert.equal(data.getUint32(132, true), 0x1234);
         assert.equal(data.getUint32(152, true), 0);
     }});
+});
+
+test('ttymon validates and stacks terminal modules on the workstation console', pi, async () => {
+    for (const bits of [32, 64]) {
+        const {vm} = guest(cpu);
+        const page = new Uint8Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
+        const data = new DataView(page.buffer, page.byteOffset, page.length);
+        const put = (offset, value) => page.set(new TextEncoder().encode(value + '\0'), offset);
+        put(0, '/dev/sad/user');
+        put(32, '/dev/wscons');
+        put(128, 'ldterm');
+        put(137, 'ttcompat');
+        put(146, 'unknown');
+        await run({vm, enter(sys) {
+            sys.commitExec(bits);
+            const file = sys.fileCall;
+            const sad = file(5, 4096, 2);
+            const tty = file(5, 4128, 2);
+            assert.ok(sad >= 3 && tty > sad);
+            const validate = count => {
+                data.setInt32(64, count, true);
+                return file(54, sad, 0x4403, 4160);
+            };
+            assert.equal(validate(0), -22);
+            assert.equal(validate(17), -22);
+            assert.equal(validate(2), -14);
+            data.setUint32(64 + bits / 8, 4224, true);
+            assert.equal(validate(2), 0);
+            assert.equal(validate(3), 1);
+            assert.equal(file(3, sad, 4352, 1), -6);
+            assert.equal(file(4, sad, 4352, 1), -6);
+            const ioctl = (op, addr = 0, fd = tty) => file(54, fd, op, addr);
+            assert.equal(sys.feed(8), 0);
+            assert.equal(ioctl(0x5305, 0), -22);
+            assert.equal(ioctl(0x5305, 1), 0);
+            assert.equal(file(3, tty, 4352, 1), -11);
+            assert.equal(ioctl(0x5405, 1), 0);
+            assert.equal(ioctl(0x5405, 0), -48);
+            assert.equal(ioctl(0x5303), -22);
+            assert.equal(ioctl(0x5302, 4242), -22);
+            assert.equal(ioctl(0x5302, 4224), 0);
+            assert.equal(ioctl(0x5302, 4233), 0);
+            assert.equal(ioctl(0x5304, 4352, 1), 0);
+            assert.deepEqual(page.slice(256, 265), page.slice(137, 146));
+            assert.equal(ioctl(0x530b, 4224), 1);
+            assert.equal(ioctl(0x5303), 0);
+            assert.equal(ioctl(0x530b, 4233), 0);
+            assert.equal(ioctl(0x5303), 0);
+            assert.equal(ioctl(0x5304, 4352), -22);
+        }});
+    }
 });
 
 test('console descriptors share settings and capture guest bytes', pi, async () => {

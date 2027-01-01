@@ -102,6 +102,8 @@ test environment in [performance notes](PERFORMANCE.md).
   Require a pong, the vmadm inventory and another pong in one guest.
 - [x] Keep the metadata agent subscribed to VM events during offline
   startup. Check the live listener count in the inspection shell.
+- [x] Reach the stock [workstation login prompt](sessions.md#console-login)
+  with Run init. Verify the guest banner and access to the inspection shell.
 - [ ] Complete startup and restart a service.
 
 ### Networking
