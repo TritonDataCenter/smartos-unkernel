@@ -15,6 +15,8 @@
 #include <sys/modctl.h>
 #include <sys/cpuvar.h>
 #include <sys/zone.h>
+#include <sys/uadmin.h>
+#include <sys/swap.h>
 #include <sys/errno.h>
 #include <vm/as.h>
 
@@ -30,9 +32,18 @@ static struct plock lock;
 static struct as space;
 static zone_t boot_zone = { .zone_id = GLOBAL_ZONEID, .zone_name = "global",
     .zone_status = ZONE_IS_RUNNING };
+zone_t *global_zone = &boot_zone;
+
 static struct cred root = { .cr_ref = 2, .cr_zone = &boot_zone };
 static klwp_t initial;
 static proc_t child;
+
+/* No datasets delegated to non-global zones. */
+int
+zone_dataset_visible(const char *name, int *writable)
+{
+	return 0;
+}
 
 void
 run_process(void)
@@ -120,6 +131,10 @@ process_info(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t 
 	if (curproc->p_zone != &boot_zone)
 		__builtin_trap();
 	switch (call) {
+	case SYS_uadmin:
+		/* libdiskmgt checks for swap consumers before selecting a vdev.
+		 * The bootstrap has no configured swap resources. */
+		return a == A_SWAPCTL && b == SC_GETNSWP ? 0 : -ENOTSUP;
 	case SYS_labelsys:
 		return a == TSOL_SYSLABELING ? 0 : -ENOTSUP;
 	case SYS_modctl: {

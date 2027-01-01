@@ -196,9 +196,9 @@ base-64-lts 24.4.1 UUID comes from smartos-live's build instructions.
     vmadm list
     print '{"brand":"joyent","alias":"browser-test","image_uuid":"2f1dc911-6401-4fa4-8e9d-67ea2e39c271","autoboot":false,"ram":256}' | vmadm create
 
-Import first inventories the host with zoneadm and zfs. This PI's
-zoneadm and the amd64 /usr/sbin/zfs both fail to initialize libzfs. There is
-no ZFS control device or writable pool. Offline, the import
+Import first inventories the host with zoneadm and zfs. The ZFS control
+device provides an empty pool namespace. There is no writable pool.
+Offline, the import
 then reaches image source lookup and exits with getaddrinfo ENOTFOUND. A downloaded
 stream alone does not register a guest image. VM commands require
 vminfod on 127.0.0.1 port 9090, TCP and a working zone lifecycle. This
@@ -768,6 +768,28 @@ Run `make site`, then `PI=/path/to/boot_archive python3 tests/storage.py`
 with Playwright installed. Repeat with `BROWSER=webkit`. These tests
 use a disposable browser profile, write past 2 GiB, check exclusive
 access and read the data back after restarting both guest and browser.
+
+### ZFS control device
+
+The standalone shell runs the platform image's own utilities. Try these
+commands with the data disk enabled.
+
+    zpool status
+    zpool list
+    zfs list
+    zpool create -n zones c0t0d0
+
+The first three inspect the empty imported-pool namespace. The last
+command is a dry run. It checks the proposed layout without creating a
+pool or storing a dataset. Pool creation and import remain unsupported.
+
+The bootstrap initializes the SPA namespace lock and AVL tree. The
+`/dev/zfs` control node calls the illumos `zfs_ioc_pool_configs` handler,
+including its generation cookie and native nvlist packing. Named pool
+and dataset lookups report missing pools through `spa_lookup`. Other
+ioctls return ENOTSUP. The disk checks also query swap usage through
+`A_SWAPCTL/SC_GETNSWP`. The guest has no swap devices. The DMU, ARC,
+transaction groups and vdev I/O are still required for writable pools.
 
 ### Compressed userland volume
 

@@ -48,7 +48,7 @@ with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server, sync_playwright()
         for line, check in [('ipcs', 'command stopped (125)'), ('print status=$?', 'status=125'),
                             ('ping 127.0.0.1', '127.0.0.1 is alive'), ('ping ::1', '::1 is alive'),
                             ('ping 4.2.2.1', 'Network is unreachable'), ('isainfo -b', '\n64\n'), ('ps -ef', '/usr/bin/amd64/ksh93 -i -p'), ('w', 'load average:'),
-                            ('prstat -c -Z 1 1', 'ZONEID'), ('zfs list', 'failed to initialize ZFS library'),
+                            ('prstat -c -Z 1 1', 'ZONEID'), ('zfs list', 'no datasets available'),
                             ('file /sbin/ifconfig', 'ELF 32-bit'), ('df -k / /usr', 'lofi@1:disk'), ('find /etc -name release', '/etc/release'),
                             ('ls -l', 'bin -> usr/bin'), ('uname -a', 'SunOS unkernel'),
                             ('grep SmartOS /etc/release', '20261207T202507Z'),

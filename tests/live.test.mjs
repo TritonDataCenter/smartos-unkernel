@@ -1636,7 +1636,7 @@ test('guest random devices support nonblocking reads, dup and poll', pi, async (
     }});
 });
 
-test('amd64 exec loads its native linker and zfs reaches the missing pool device', pi, async () => {
+test('amd64 exec loads its native linker and zfs queries the empty pool namespace', pi, async () => {
     const shell = guest(cpu, undefined, ['/sbin/sh', '-c',
         "isainfo -b; isalist; /usr/sbin/zfs list -H -p -o name zones/test; print status=$?; uname -s"]);
     shell.mountUsr = true;
@@ -1644,7 +1644,7 @@ test('amd64 exec loads its native linker and zfs reaches the missing pool device
     assert.deepEqual(result.failures, []);
     assert.match(result.output, /^64\namd64 i386\n/);
     assert.ok(result.objects.some(path => path?.endsWith('/64/libc.so.1')));
-    assert.match(result.output, /failed to initialize ZFS library/);
+    assert.match(result.output, /cannot open 'zones\/test': dataset does not exist/);
     assert.match(result.output, /status=1\nSunOS\n/);
     assert.equal(result.exitCode, 0);
 });
@@ -2059,4 +2059,77 @@ test('curl can transfer an immutable file from the guest UFS volume', pi, async 
     const {result} = await run(runtime);
     assert.equal(result.exitCode, 0);
     assert.match(result.output, /SmartOS \d{8}T\d{6}Z/);
+});
+
+test('ZFS control ABI and namespace generation cookies', pi, async () => {
+    const runtime = guest(cpu);
+    const {vm} = runtime;
+    const map = addr => new Uint8Array(vm.memory.buffer, Number(vm.map(BigInt(addr), 6)), 4096);
+    const page = map(4096);
+    map(8192);
+    const dst = map(12288);
+    // zfs_cmd_t has fixed-width pointers in both guest data models.
+    const zc = new DataView(page.buffer, page.byteOffset, page.length);
+    const dest = 1040, size = 1048, filled = 1056, cookie = 3400;
+    runtime.enter = sys => {
+        page.set(new TextEncoder().encode('/dev/zfs\0'));
+        const fd = sys.fileCall(5, 4096, 2);
+        assert.ok(fd >= 3);
+        assert.equal(sys.diskFd(fd), 0);
+        assert.equal(sys.fileCall(3, fd, 4096, 1), -6);
+        assert.equal(sys.fileCall(4, fd, 4096, 1), -6);
+        const ioctl = (cmd, ptr = 4096) => sys.fileCall(54, fd, cmd, ptr);
+        assert.equal(ioctl(0x5a00), -48); // POOL_CREATE
+        assert.equal(ioctl(0x5a02), -48); // POOL_IMPORT
+        assert.equal(ioctl(0x5a04, 0), -14);
+        page.fill(0);
+        assert.equal(ioctl(0x5a04), -12); // required nvlist size
+        const n = Number(zc.getBigUint64(size, true));
+        assert.ok(n > 0 && n < dst.length);
+        assert.equal(zc.getUint32(filled, true), 1);
+        const generation = zc.getBigUint64(cookie, true);
+        assert.notEqual(generation, 0n);
+        zc.setBigUint64(cookie, 0n, true);
+        zc.setBigUint64(dest, 0x100003000n, true);
+        assert.equal(ioctl(0x5a04), -14);
+        zc.setBigUint64(cookie, 0n, true);
+        zc.setBigUint64(dest, 12288n, true);
+        dst.fill(0xff);
+        assert.equal(ioctl(0x5a04), 0);
+        assert.equal(zc.getBigUint64(cookie, true), generation);
+        assert.equal(dst[0], 0); // NV_ENCODE_NATIVE
+        assert.equal(dst[n], 0xff);
+        assert.equal(ioctl(0x5a04), -17); // unchanged namespace
+        assert.equal(sys.processInfo(55, 16, 4), 0); // SC_GETNSWP
+        assert.equal(sys.processInfo(55, 16, 1), -48);
+    };
+    await run(runtime);
+});
+
+test('stock zpool and zfs inspect the namespace and dry-run the disk without creating a pool', pi, async () => {
+    const calls = [];
+    const trace = (event, call, args) => {
+        if (event === 256 && call === 54) calls.push(args[1]);
+    };
+    const runtime = guest(cpu, trace, ['/sbin/sh', '-c',
+        'zpool status; zpool list; zfs list; zpool create -n zones c0t0d0; print dry=$?; ' +
+        'zpool create zones c0t0d0; print actual=$?; zpool status zones']);
+    runtime.mountUsr = true;
+    let writes = 0;
+    runtime.disk = {
+        size: 2 ** 32,
+        async read(off, [bytes]) { bytes.fill(0); },
+        async write() { writes++; },
+        async flush() {}
+    };
+    const {result} = await run(runtime, 128);
+    assert.deepEqual(result.failures, []);
+    assert.match(result.output, /no pools available\nno pools available\nno datasets available/);
+    assert.match(result.output, /would create 'zones'[\s\S]*c0t0d0\ndry=0/);
+    assert.match(result.output, /cannot create 'zones':[\s\S]*actual=1/);
+    assert.match(result.output, /cannot open 'zones': no such pool/);
+    assert.ok(calls.includes(0x5a04));
+    assert.ok(calls.includes(0x5a00));
+    assert.ok(calls.includes(0x5a05));
+    assert.equal(writes, 0);
 });

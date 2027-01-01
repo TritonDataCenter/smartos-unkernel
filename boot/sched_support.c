@@ -66,6 +66,7 @@ pri_t smt_adjust_cpu_score(kthread_t *t, cpu_t *cpu, pri_t pri) { __builtin_trap
 int pg_cmt_can_migrate(cpu_t *a, cpu_t *b) { __builtin_trap(); }
 
 void __dtrace_probe_steal(uintptr_t t, uintptr_t a, uintptr_t b) { __builtin_trap(); }
+void __dtrace_probe_set__error(uintptr_t error) {}
 void __dtrace_probe___sched_sleep(void) {}
 void __dtrace_probe___sched_wakeup(uintptr_t t) {}
 int new_mstate(kthread_t *t, int state) { __builtin_trap(); }

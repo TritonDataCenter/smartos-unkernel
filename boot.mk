@@ -1,9 +1,10 @@
 # Link only services reachable from the early boot entry. Missing services
 # referenced before our explicit halt are fatal link errors.
 ZLIB = $(UTS)/../contrib/zlib
-BOOT_FLAGS = $(CORE_FLAGS) -I$(ZLIB) -DSMARTOS_BOOT -I$(UTS)/../common
+BOOT_FLAGS = $(CORE_FLAGS) -I$(ZLIB) -DSMARTOS_BOOT -I$(UTS)/../common \
+    -I$(UTS)/../common/zfs -I$(UTS)/common/fs/zfs/lua
 BOOT_LOCAL = boot/entry.c boot/platform.c boot/heap.c boot/cache.c \
-    boot/procfs.c boot/sessions.c \
+    boot/procfs.c boot/sessions.c boot/zfs.c boot/spa.c \
     boot/threads.c boot/switch.c boot/sched_support.c boot/clock.c boot/timers.c boot/ufs.c boot/lofi.c boot/datalink.c boot/loopback.c boot/tcp.c boot/dns.c boot/udp.c boot/icmp.c boot/counter.c boot/kstats.c \
     boot/support.c boot/signals.c boot/fork.c boot/lwp.c boot/credentials.c boot/process.c boot/config.c boot/context32.c boot/console.c boot/contracts.c boot/events.c boot/ports.c boot/doors.c boot/rpc.c boot/pipe.c boot/locks.c boot/mounts.c boot/files.c boot/disk.c boot/ramfile.c boot/object.c boot/paths.c kernel.c arena.c early.c
 build/priv_impl_info.c: $(PRIV)/privs.awk $(PRIV)/priv_defs
@@ -15,6 +16,8 @@ BOOT_SRC = $(BOOT_LOCAL) build/priv_impl_info.c \
     $(UTS)/common/os/condvar.c $(UTS)/common/os/sleepq.c \
     $(UTS)/common/syscall/lgrpsys.c $(UTS)/common/syscall/resolvepath.c \
     $(addprefix $(UTS)/common/syscall/,getpid.c uid.c gid.c sigpending.c sigprocmask.c umask.c time.c) \
+    $(UTS)/common/fs/zfs/spa_config.c $(UTS)/common/os/nvpair_alloc_system.c \
+    $(UTS)/../common/nvpair/nvpair.c $(UTS)/../common/nvpair/fnvpair.c \
     $(UTS)/common/fs/pathname.c \
     $(UTS)/common/disp/disp.c $(UTS)/common/disp/disp_lock.c $(UTS)/common/disp/sysclass.c \
     $(addprefix $(ZLIB)/,adler32.c crc32.c inffast.c inflate.c inftrees.c zutil.c) \

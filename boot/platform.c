@@ -56,3 +56,5 @@ startup(void)
 struct lgrp_stats lgrp_stats[1];
 lgrp_t *lgrp_plat_alloc(lgrp_id_t id) { return NULL; }
 void assfail(const char *expr, const char *file, int line) { __builtin_trap(); }
+void assfail3(const char *expr, uintmax_t lhs, const char *op, uintmax_t rhs,
+    const char *file, int line) { assfail(expr, file, line); }

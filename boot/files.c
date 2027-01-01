@@ -17,6 +17,7 @@
 #include "ramfile.h"
 #include "lofi.h"
 #include "disk.h"
+#include "zfs.h"
 #include "datalink.h"
 #include <sys/socket.h>
 #include <netinet/in.h>
@@ -607,7 +608,8 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t hig
 		error = boot_ct_file(name, b, &f->st, &f->endpoint);
 		if (error < 0)
 			return error;
-		if (disk_stat(name, &f->st)) {
+		int data_device = disk_stat(name, &f->st);
+		if (data_device || boot_zfs_stat(name, &f->st)) {
 			if ((b & O_ACCMODE) > O_RDWR)
 				return -EINVAL;
 			if ((b & O_DIRECTORY) && !S_ISDIR(f->st.st_mode))
@@ -616,7 +618,7 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t hig
 				return -EISDIR;
 			if ((b & (O_CREAT | O_EXCL)) == (O_CREAT | O_EXCL))
 				return -EEXIST;
-			f->disk = !S_ISDIR(f->st.st_mode);
+			f->disk = data_device && !S_ISDIR(f->st.st_mode);
 		} else if (session_stat(name, &f->st)) {
 			if (b & (O_ACCMODE | O_TRUNC))
 				return -EACCES;
@@ -658,7 +660,7 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t hig
 	case SYS_access:
 		if (b & ~7)
 			return -EINVAL;
-		if (disk_stat(name, &st))
+		if (boot_zfs_stat(name, &st) || disk_stat(name, &st))
 			return b & (S_ISDIR(st.st_mode) ? 2 : 1) ? -EACCES : 0;
 		if (session_stat(name, &st) || kstats_stat(name, &st))
 			return b & 3 ? -EACCES : 0;
@@ -770,6 +772,8 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t hig
 			return -EBADF;
 		if (files[a]->disk)
 			return disk_ioctl(b, c);
+		if (S_ISCHR(files[a]->st.st_mode) && files[a]->st.st_rdev == BOOT_ZFS)
+			return boot_zfs_ioctl(b, c);
 		if (S_ISCHR(files[a]->st.st_mode) && files[a]->st.st_rdev == BOOT_KSTAT)
 			return kstats_ioctl(b, c);
 		if (S_ISCHR(files[a]->st.st_mode) && files[a]->st.st_rdev == LOFI_CONTROL)
@@ -836,7 +840,8 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t hig
 		if (S_ISCHR(files[a]->st.st_mode) && files[a]->st.st_rdev == 2)
 			return call == SYS_read ? 0 : (c > INT32_MAX ? -EINVAL : (int)c);
 		if (S_ISCHR(files[a]->st.st_mode) &&
-		    (files[a]->st.st_rdev == BOOT_KSTAT || files[a]->st.st_rdev == LOFI_CONTROL || files[a]->st.st_rdev == DLD_CONTROL))
+		    (files[a]->st.st_rdev == BOOT_KSTAT || files[a]->st.st_rdev == LOFI_CONTROL ||
+		    files[a]->st.st_rdev == DLD_CONTROL || files[a]->st.st_rdev == BOOT_ZFS))
 			return -ENXIO;
 		if (S_ISBLK(files[a]->st.st_mode) && files[a]->st.st_rdev == LOFI_VOLUME)
 			return call == SYS_write ? -EROFS : lofi_copy(&files[a]->offset, b, c);
@@ -868,7 +873,7 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t hig
 				st = files[0]->st;
 			break;
 		}
-		if (disk_stat(name, &st) || session_stat(name, &st) || kstats_stat(name, &st) || console_stat(name, &st) || lofi_stat(name, &st) || datalink_stat(name, &st) || counter_stat(name, &st))
+		if (boot_zfs_stat(name, &st) || disk_stat(name, &st) || session_stat(name, &st) || kstats_stat(name, &st) || console_stat(name, &st) || lofi_stat(name, &st) || datalink_stat(name, &st) || counter_stat(name, &st))
 			break;
 		if (named_door(name)) {
 			door_stat(named_door(name), &st);
