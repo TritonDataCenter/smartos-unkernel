@@ -184,7 +184,7 @@ zdb -l /dev/dsk/c0t0d0</pre>
 <p>To try it, insert a background server and press Enter in the console. Then choose Preview now. For a single response, prepare a preview and run the command at the prompt.</p>
 <div class="actions"><button id="backgroundExample">Insert background server</button>
 <button id="queueGet">Prepare preview</button></div>
-<p id="previewHint" role="status">Static HTML, plain text and JSON up to 1 MiB including headers.</p>
+<p id="previewHint" role="status">HTML, text, JSON and PNG up to 1 MiB including headers.</p>
 <h3>Test the relay</h3>
 <pre>curl -I https://tritoncloud.io/</pre>
 <p>Wisp resolves hostnames at connection time. The guest sees temporary addresses starting at 198.18.0.1.</p>
@@ -206,6 +206,7 @@ ping ::1</pre></section>
 <p><strong>Zone updates.</strong> Edit an existing configuration with <code>zonecfg -R /zones -z demo "set autoboot=true; verify; commit"</code>. The stock tool now uses a ZFS hard link for its backup.</p>
 <p><strong>Persistent zone configuration.</strong> With a mounted pool, use <code>zonecfg -R /zones</code> to keep a joyent configuration across restarts. See Storage for the commands. Installation and boot are still pending.</p>
 <p><strong>Guest API responses.</strong> The Browser tab can now display JSON and chunked responses up to 1 MiB.</p>
+<p><strong>Guest images.</strong> See PNGs served by your guest. Select <strong>Load image</strong> above a page to fetch a picture from the same guest port, or enter its address directly.</p>
 <p><strong>Guest browser.</strong> Open the globe next to Terminal to visit a guest HTTP server. Enter a local address or follow a page link. Back, Forward and Refresh each request a fresh page.</p>
 <p><strong>Writable /zones.</strong> Attach either disk in Storage and restart. On a blank disk, run <code>zpool create zones c0t0d0</code>. Reattach the same disk to reopen your files. Both disks refuse creation if they contain data, even with <code>-f</code>.</p>
 <p><strong>Child filesystems.</strong> Try <code>zfs create zones/test</code> and write a file under <code>/zones/test</code>. Reattach the disk after a restart to reopen the filesystem.</p>

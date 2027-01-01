@@ -1,3 +1,4 @@
+import {guestDocument} from './document.mjs';
 import {parse} from './response.mjs';
 import {guestURL, Visits} from './guest-url.mjs';
 import {show} from './window.mjs';
@@ -9,6 +10,7 @@ const hint = $('previewHint').textContent;
 const refresh = $('refreshGet'), get = $('getNow');
 const address = $('guestAddress'), links = $('pageLinks'), status = $('previewStatus');
 const back = $('guestBack'), forward = $('guestForward');
+let render, insertImage;
 let nextPort, request, pending, visits = new Visits();
 
 function cancel() {
@@ -31,6 +33,16 @@ function controls(busy) {
     address.disabled = $('guestGo').disabled = get.disabled = $('queueGet').disabled = locked;
 }
 
+function loadImage(url, insert) {
+    if (!request || get.disabled || !render) return;
+    cancel();
+    pending = url;
+    insertImage = insert;
+    controls(true);
+    status.textContent = 'Waiting for the guest image…';
+    request(Number(url.port || 80), url.pathname + url.search);
+}
+
 function fetchPage(url, step = 0) {
     if (!request || get.disabled) return;
     if (!url) {
@@ -40,6 +52,7 @@ function fetchPage(url, step = 0) {
     cancel();
     if (step) visits.move(step);
     else visits.add(url);
+    render = undefined;
     pending = url;
     controls(true);
     address.value = url.href;
@@ -110,48 +123,6 @@ $('queueGet').onclick = () => {
     $('screen').scrollTop = $('screen').scrollHeight;
 };
 
-// Parse in an inert template. Rebuild only static structure and text, stripping
-// all attributes, links, active content, refresh directives and resource URLs.
-const allowed = new Set(('article section header main footer div p h1 h2 h3 h4 h5 h6 ' +
-    'ul ol li br hr span b strong i em s small blockquote code pre table thead tbody tr th td').split(' '));
-function copyText(source, dest) {
-    for (const child of source.childNodes) {
-        if (child.nodeType === Node.TEXT_NODE) dest.append(child.data);
-        else if (allowed.has(child.localName) || child.localName === 'a') {
-            const tag = document.createElement(child.localName === 'a' ? 'span' : child.localName);
-            // Keep guest URLs out of the frame. Only a deliberate click in
-            // the toolbar can send a new GET to this same guest listener.
-            if (child.localName === 'a' && links.childElementCount < 16) {
-                const url = guestURL(child.getAttribute('href'), visits.current);
-                if (url) {
-                    const link = document.createElement('button');
-                    link.textContent = (child.textContent.trim() || url.pathname).slice(0, 72);
-                    link.title = url.href;
-                    link.onclick = () => fetchPage(url);
-                    links.append(link);
-                }
-            }
-            copyText(child, tag);
-            dest.append(tag);
-        }
-    }
-}
-
-function page({body, html}) {
-    const output = document.createElement('div');
-    if (html) {
-        const template = document.createElement('template');
-        template.innerHTML = body;
-        copyText(template.content, output);
-    } else {
-        const pre = document.createElement('pre');
-        pre.textContent = body;
-        output.append(pre);
-    }
-    return '<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" ' +
-        'content="default-src \'none\'; form-action \'none\'; base-uri \'none\'">' + output.innerHTML;
-}
-
 export const preview = {
     connect(send) {
         request = send;
@@ -163,7 +134,7 @@ export const preview = {
         frame.removeAttribute('srcdoc');
         frame.hidden = tab.hidden = true;
         visits = new Visits();
-        pending = undefined;
+        pending = render = insertImage = undefined;
         address.value = '';
         links.replaceChildren();
         $('previewStatus').textContent = '';
@@ -177,9 +148,10 @@ export const preview = {
     },
     receive({port, size, response}) {
         if (!pending) visits.add(guestURL('127.0.0.1:' + port));
-        pending = undefined;
+        const insert = insertImage;
+        pending = insertImage = undefined;
         address.value = visits.current.href;
-        links.replaceChildren();
+        if (!insert) links.replaceChildren();
         controls(false);
         const label = '127.0.0.1:' + port + ' · ';
         tab.hidden = false;
@@ -191,13 +163,23 @@ export const preview = {
             if (size < 0) throw Error('Response exceeds 1 MiB.');
             if (!size) throw Error('The server sent no response.');
             const result = parse(response);
-            frame.srcdoc = page(result);
+            if (insert) {
+                if (!result.png || !/^HTTP\/1\.[01] 200\b/.test(result.status))
+                    throw Error('Expected a PNG image from this server.');
+                insert(result.png);
+            } else {
+                render = guestDocument(result, visits.current, links, fetchPage, loadImage);
+            }
+            frame.srcdoc = render();
             frame.hidden = false;
             status.textContent = label + result.status;
         } catch (error) {
-            frame.hidden = true;
-            frame.removeAttribute('srcdoc');
-            links.replaceChildren();
+            if (!insert) {
+                render = undefined;
+                frame.hidden = true;
+                frame.removeAttribute('srcdoc');
+                links.replaceChildren();
+            }
             status.textContent = label + error.message;
         }
         if (!document.querySelector('dialog').open) show('preview');

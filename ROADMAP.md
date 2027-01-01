@@ -121,7 +121,8 @@ AdminUI and see the result of that action.
   [guest browser](NETWORK.md#guest-browser). Test links and history in
   Chromium and WebKit with external requests disabled.
 - [x] Read JSON and chunked responses up to 1 MiB.
-- [ ] Load static assets and support application API requests.
+- [x] Load PNG images on request from the current guest port without fetching host URLs.
+- [ ] Load guest stylesheets and support application API requests.
 - [ ] Run a scripted app on an origin isolated from the main site and
   its disk. Verify guest sessions cannot read the parent page or access
   other visitors' sessions.

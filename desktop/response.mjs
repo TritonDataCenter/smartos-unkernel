@@ -61,8 +61,24 @@ export function parse(bytes) {
     const raw = bytes.subarray(pos);
     if (length !== undefined && (chunked || length !== raw.length))
         throw Error('Incomplete HTTP response.');
+    const data = chunked ? unchunk(raw) : raw;
+    if (type === 'image/png') {
+        // The sandbox only receives self-contained raster data. Limit the
+        // decoded dimensions as well as the already bounded wire size.
+        const signature = [137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82];
+        if (data.length < 33 || !signature.every((b, i) => data[i] === b))
+            throw Error('Invalid PNG header.');
+        const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+        const width = view.getUint32(16), height = view.getUint32(20);
+        if (!width || !height || width > 2048 || height > 2048)
+            throw Error('PNG dimensions must be between 1 and 2048 pixels.');
+        let text = '';
+        for (let i = 0; i < data.length; i += 8192)
+            text += String.fromCharCode(...data.subarray(i, i + 8192));
+        return {status, png: 'data:image/png;base64,' + btoa(text)};
+    }
     if (type && !['text/html', 'text/plain', 'application/json'].includes(type))
-        throw Error('Only HTML, plain text and JSON can be displayed.');
-    const body = decoder.decode(chunked ? unchunk(raw) : raw);
+        throw Error('Only PNG, HTML, plain text and JSON can be displayed.');
+    const body = decoder.decode(data);
     return {status, body, html: type === 'text/html'};
 }

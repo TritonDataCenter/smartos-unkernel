@@ -21,3 +21,16 @@ test('reject truncated and ambiguous HTTP replies', () => {
         'Transfer-Encoding: chunked', 'Content-Type: application/javascript'])
         assert.throws(() => parse(encode(header + field + '\r\n\r\n0\r\n\r\n')));
 });
+
+test('the guest browser accepts bounded PNGs and refuses oversized or mislabeled data', () => {
+    const response = body => parse(Buffer.concat([
+        encode('HTTP/1.0 200 OK\r\nContent-Type: image/png\r\n\r\n'), body
+    ]));
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
+    assert.equal(response(png).png, 'data:image/png;base64,' + png.toString('base64'));
+    assert.throws(() => response(encode('<svg/>')), /Invalid PNG/);
+    png.writeUInt32BE(2049, 16);
+    assert.throws(() => response(png), /dimensions/);
+    png.writeUInt32BE(0, 16);
+    assert.throws(() => response(png), /dimensions/);
+});
