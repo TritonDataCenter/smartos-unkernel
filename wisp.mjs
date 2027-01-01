@@ -1,7 +1,8 @@
 // Wisp v1 TCP for a single guest worker. CONNECT has no acknowledgement.
 // A failed connection arrives as CLOSE and becomes a pending socket error.
 const CONNECT = 1, DATA = 2, CONTINUE = 3, CLOSE = 4;
-const STREAMS = 16, FRAME = 65536, HIGH = 512 * 1024, CAPACITY = 1024 * 1024;
+const STREAMS = 16, FRAME = 65536, HIGH = 512 * 1024, MIB = 1024 * 1024;
+const MIN_RING = 256 * 1024, MAX_RING = 8 * MIB, TOTAL = 16 * MIB;
 const EAGAIN = 11, EINVAL = 22, ENETDOWN = 127, ECONNRESET = 131,
     ENOBUFS = 132, ENOTCONN = 134;
 const reasons = new Map([
@@ -31,11 +32,29 @@ function packet(type, id, length) {
 
 // Wisp has no server-to-client flow control. A byte ring bounds both
 // storage and bookkeeping even for a stream of single-byte messages.
-function enqueue(s, bytes) {
-    if (bytes.length > CAPACITY - s.length) return false;
-    s.ring ??= new Uint8Array(CAPACITY);
-    const tail = (s.head + s.length) % CAPACITY;
-    const first = Math.min(bytes.length, CAPACITY - tail);
+// Wisp v1 has no server-to-client flow control. Let a busy stream
+// absorb a burst while reserving space for every other descriptor.
+function enqueue(streams, s, bytes) {
+    const needed = s.length + bytes.length;
+    if (needed > (s.ring?.length ?? 0)) {
+        let size = s.ring?.length ?? MIN_RING;
+        while (size < needed) size *= 2;
+        if (size > MAX_RING || size * streams.size > TOTAL) return false;
+        let reserved = (STREAMS - streams.size) * MIN_RING;
+        for (const peer of streams.values())
+            if (peer !== s) reserved += peer.ring?.length ?? MIN_RING;
+        if (reserved + size > TOTAL) return false;
+        const ring = new Uint8Array(size);
+        if (s.length) {
+            const first = Math.min(s.length, s.ring.length - s.head);
+            ring.set(s.ring.subarray(s.head, s.head + first));
+            ring.set(s.ring.subarray(0, s.length - first), first);
+        }
+        s.ring = ring;
+        s.head = 0;
+    }
+    const tail = (s.head + s.length) % s.ring.length;
+    const first = Math.min(bytes.length, s.ring.length - tail);
     s.ring.set(bytes.subarray(0, first), tail);
     s.ring.set(bytes.subarray(first));
     s.length += bytes.length;
@@ -111,7 +130,7 @@ export function wisp(url, status = () => {}) {
         const s = active.get(wire);
         if (!s) return; // A reply can cross a local CLOSE.
         if (type === DATA && size) {
-            if (!enqueue(s, new Uint8Array(data, 5))) {
+            if (!enqueue(streams, s, new Uint8Array(data, 5))) {
                 finishStream(s, ENOBUFS);
                 return drop(s, 3);
             }
@@ -195,12 +214,13 @@ export function wisp(url, status = () => {}) {
         if (!dst.length) return 0;
         if (!s.length) return s.error ? -s.error : s.done ? 0 : -EAGAIN;
         const n = Math.min(dst.length, s.length);
-        const first = Math.min(n, CAPACITY - s.head);
+        const first = Math.min(n, s.ring.length - s.head);
         dst.set(s.ring.subarray(s.head, s.head + first));
         dst.set(s.ring.subarray(0, n - first), first);
         if (!peek) {
-            s.head = (s.head + n) % CAPACITY;
+            s.head = (s.head + n) % s.ring.length;
             s.length -= n;
+            if (!s.length && s.ring.length > MIB) s.ring = undefined;
         }
         return n;
     }

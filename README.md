@@ -273,7 +273,7 @@ base-64-lts 24.4.1 manifest and gzip file alongside the Rust PI.
 This opt-in test gives the kernel a 512 MiB heap and a disposable 4 GiB
 disk. The local relay feeds at most four 64 KiB frames at a time, pausing
 until the guest consumes them. This measures the guest import path with
-a paced source. A remote relay can still overrun Wisp's 1 MiB input ring.
+a paced source. A remote relay can still overrun the bounded Wisp input queues.
 After import the test checks the saved manifest in a fresh kernel,
 clones @final, and reads the release file from the clone offline.
 When a full pipe blocks the guest writer, a ready child can run before

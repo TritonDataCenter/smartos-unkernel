@@ -28,7 +28,11 @@ Wisp carries outbound TCP only. It does not expose guest listeners,
 external UDP, external ICMP, or Tailscale. The relay controls which hosts
 and ports are reachable. Wisp v1 has no connect acknowledgement or TCP
 half-close. Refusals arrive as socket errors after connect. The client
-limits each worker to 16 streams, 1 MiB of queued input per stream and
+limits each worker to 16 streams, 16 MiB of receive buffers in total and
+up to 8 MiB on a single stream. Buffers grow from 256 KiB as bursts
+arrive. Growth is limited to a share of the budget based on the number
+of open streams. Empty buffers above 1 MiB are released. A relay can
+still outrun a guest, which closes that stream with ENOBUFS. Allow
 15 seconds per blocking wait. A guest read can consume several 16 KiB
 chunks of queued data. This lets edge-triggered clients drain a burst
 before waiting for another read notification. Peeking leaves the stream
