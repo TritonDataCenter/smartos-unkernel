@@ -112,3 +112,62 @@ test('netstat warning thread sleeps without blocking its caller', pi, async () =
     assert.deepEqual(result.failures, []);
     assert.match(result.output, /finished\n/);
 });
+
+test('times reports elapsed and user ticks across exec and reaped children', pi, async () => {
+    const {vm} = guest(cpu);
+    const bytes = new Uint8Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
+    let ms = 0;
+    const clock = {now: () => ms, async idle(ns) { ms += Number(ns) / 1e6; }};
+    await run({vm, enter(sys) {
+        function check(wide, self, children) {
+            bytes.fill(0xff);
+            assert.equal(sys.times(4096), BigInt(Math.floor(ms / 10)));
+            const Type = wide ? BigInt64Array : Int32Array;
+            const tms = new Type(bytes.buffer, bytes.byteOffset, 4);
+            assert.deepEqual(Array.from(tms, Number), [self, 0, children, 0]);
+            assert.equal(bytes[tms.byteLength], 0xff);
+            assert.equal(sys.times(8192), -14n);
+        }
+        ms += 125;
+        sys.userTime(25999999n);
+        check(false, 2, 0);
+        sys.commitExec(64);
+        ms += 10;
+        sys.userTime(4000001n);
+        check(true, 3, 0);
+        assert.equal(sys.fork32(0, 0), 2);
+        check(true, 0, 0);
+        ms += 50;
+        sys.userTime(50000000n);
+        assert.equal(sys.fork32(0, 0), 3);
+        ms += 20;
+        sys.userTime(20000000n);
+        sys.finishChild(0);
+        assert.equal(sys.wait32(0, 3, 4352, 1), 0);
+        check(true, 5, 2);
+        sys.finishChild(0);
+        check(true, 3, 0);
+        assert.equal(sys.wait32(0, 2, 4352, 129), 0); // WNOWAIT
+        check(true, 3, 0);
+        assert.equal(sys.wait32(0, 2, 4352, 1), 0);
+        check(true, 3, 7);
+        assert.equal(sys.wait32(0, 2, 4352, 1), -10);
+        check(true, 3, 7);
+    }}, clock);
+});
+
+test('both the amd64 shell time builtin and /usr/bin/time return to a working prompt', pi, async () => {
+    const lines = ['time /usr/bin/true', '/usr/bin/time /usr/bin/true', 'print resumed', 'exit 0'];
+    const modes = new Set();
+    const runtime = guest(cpu, (event, call, args, vm) => {
+        if (event === 256 && call === 43) modes.add(vm.bits());
+    }, ['/sbin/sh', '-i', '-p'], () => lines.shift());
+    runtime.mountUsr = true;
+    const {result} = await run(runtime);
+    assert.equal(result.exitCode, 0);
+    assert.deepEqual(result.failures, []);
+    assert.deepEqual([...modes].sort(), [32, 64]);
+    for (const field of ['real', 'user', 'sys'])
+        assert.equal(result.output.match(new RegExp('^' + field + '\\s+', 'gm'))?.length, 2, result.output);
+    assert.match(result.output, /\nresumed\n/);
+});

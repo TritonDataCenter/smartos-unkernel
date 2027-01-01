@@ -10,6 +10,7 @@
 #include <sys/syscall.h>
 #include <sys/systm.h>
 #include <sys/time.h>
+#include <sys/times.h>
 #include "sessions.h"
 
 __attribute__((import_module("host"), import_name("now")))
@@ -29,11 +30,36 @@ hrtime_t
 user_time(hrtime_t elapsed)
 {
 	hrtime_t *ns = &curthread->t_lwp->lwp_mstate.ms_acct[LMS_USER];
-	if (elapsed > 0 && elapsed <= INT64_MAX - *ns) {
+	hrtime_t *total = &curproc->p_acct[LMS_USER];
+	if (elapsed > 0 && elapsed <= INT64_MAX - *ns && elapsed <= INT64_MAX - *total) {
 		*ns += elapsed;
+		*total += elapsed;
 		session_account(elapsed);
 	}
 	return *ns;
+}
+
+/* One worker charges each kwemu interval directly to the process as
+ * well as its LWP. No separate system-mode time source is available. */
+hrtime_t
+mstate_aggr_state(proc_t *p, int state)
+{
+	return p->p_acct[state];
+}
+
+extern clock32_t times32(struct tms32 *);
+extern int syscall_errno(void);
+
+__attribute__((export_name("times")))
+int64_t
+boot_times(uint32_t addr)
+{
+	void *out = (void *)(uintptr_t)addr;
+	(void) set_errno(0);
+	clock_t ticks = curproc->p_model == DATAMODEL_LP64 ?
+	    times(out) : (uint32_t)times32(out);
+	int error = syscall_errno();
+	return error ? -error : ticks;
 }
 
 hrtime_t gethrtime_unscaled(void) { return gethrtime(); }

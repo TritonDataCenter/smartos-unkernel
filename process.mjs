@@ -4,7 +4,7 @@
 // dispatching to the low-address guest mappings.
 const addressArgs = {
     3:[1,2], 4:[1,2], 5:[0], 10:[0], 12:[0], 15:[0], 16:[0], 17:[0],
-    18:[0,1], 28:[1], 33:[0], 45:[1], 57:[0], 59:[0,1,2], 66:[1,2], 67:[1,2],
+    18:[0,1], 28:[1], 33:[0], 43:[0], 45:[1], 57:[0], 59:[0,1,2], 66:[1,2], 67:[1,2],
     68:[1], 69:[1], 80:[0], 81:[1,2], 88:[0,1], 90:[0,1,2], 95:[1,2], 96:[0],
     98:[1,2], 99:[1], 100:[1], 103:[0,1], 104:[1], 105:[0], 107:[2],
     113:[0], 115:[0,1,5], 116:[0,1], 117:[0,1], 126:[0,1],
@@ -28,6 +28,9 @@ export function processCall(vm, sys, args, top, size) {
     const [a, b, c] = args;
     const call = Number(vm.ax());
     switch (call) {
+        case 43: // times
+            vm.result64(sys.times(a));
+            break;
         case 36: // sync: UFS is read-only, volatile writes complete synchronously.
             vm.result32(0);
             break;

@@ -251,8 +251,12 @@ wait32(int type, int pid, uint32_t addr, int flags)
 	if (curproc->p_model == DATAMODEL_LP64 ?
 	    copyout(&native, out, sizeof (native)) : copyout(&info, out, sizeof (info)))
 		return -EFAULT;
-	if (!(flags & WNOWAIT))
+	if (!(flags & WNOWAIT)) {
+		/* Include already-reaped descendants once, as in exit.c. */
+		curproc->p_cutime += NSEC_TO_TICK(p->p_acct[LMS_USER]) + p->p_cutime;
+		curproc->p_cstime += NSEC_TO_TICK(p->p_acct[LMS_SYSTEM]) + p->p_cstime;
 		freeproc(p);
+	}
 	return 0;
 }
 

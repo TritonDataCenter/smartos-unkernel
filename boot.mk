@@ -15,7 +15,7 @@ BOOT_SRC = $(BOOT_LOCAL) build/priv_impl_info.c \
     $(addprefix $(UTS)/common/os/,cpu.c priv.c lgrp_topo.c vmem.c strext.c bitmap.c project.c sig.c schedctl.c) \
     $(UTS)/common/os/condvar.c $(UTS)/common/os/sleepq.c \
     $(UTS)/common/syscall/lgrpsys.c $(UTS)/common/syscall/resolvepath.c \
-    $(addprefix $(UTS)/common/syscall/,getpid.c uid.c gid.c sigpending.c sigprocmask.c umask.c time.c) \
+    $(addprefix $(UTS)/common/syscall/,getpid.c uid.c gid.c sigpending.c sigprocmask.c umask.c time.c times.c) \
     $(UTS)/common/fs/zfs/spa_config.c $(UTS)/common/os/nvpair_alloc_system.c \
     $(UTS)/../common/nvpair/nvpair.c $(UTS)/../common/nvpair/fnvpair.c \
     $(UTS)/common/fs/pathname.c \
