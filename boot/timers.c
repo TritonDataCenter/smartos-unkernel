@@ -30,13 +30,53 @@ remaining(struct timer_slot *t, uint32_t addr)
 	return -copyout(value, (void *)(uintptr_t)addr, sizeof (value));
 }
 
+/* ITIMER_REAL is independent of timer_create. The worker cannot yet
+ * schedule asynchronous interval alarms, but it can store and query a
+ * disarmed interval on the process. Copy out the previous setting before
+ * reading the replacement, as in illumos common/os/timers.c. */
+static int
+real_interval(int op, unsigned which, uint32_t addr, uint32_t old)
+{
+	struct itimerval32 value;
+	struct itimerval *current = &curproc->p_realitimer;
+	if (which != ITIMER_REAL)
+		return which <= ITIMER_REALPROF ? -ENOTSUP : -EINVAL;
+	if (op == SYS_getitimer || old) {
+		ITIMERVAL_TO_ITIMERVAL32(&value, current);
+		uint32_t out = op == SYS_getitimer ? addr : old;
+		if (copyout(&value, (void *)(uintptr_t)out, sizeof (value)))
+			return -EFAULT;
+	}
+	if (op == SYS_getitimer || !addr)
+		return 0;
+	if (copyin((void *)(uintptr_t)addr, &value, sizeof (value)))
+		return -EFAULT;
+	/* Match itimerfix: invalid intervals are ignored for disarm.
+	 * Round valid positive sub-tick intervals to one tick. */
+	int active = value.it_value.tv_sec || value.it_value.tv_usec;
+	if ((unsigned)value.it_value.tv_sec > 100000000 ||
+	    (unsigned)value.it_value.tv_usec >= MICROSEC ||
+	    (active && ((unsigned)value.it_interval.tv_sec > 100000000 ||
+	    (unsigned)value.it_interval.tv_usec >= MICROSEC)))
+		return -EINVAL;
+	if (active)
+		return -ENOTSUP;
+	if (!value.it_interval.tv_sec && value.it_interval.tv_usec > 0 &&
+	    value.it_interval.tv_usec < MICROSEC / hz)
+		value.it_interval.tv_usec = MICROSEC / hz;
+	ITIMERVAL32_TO_ITIMERVAL(current, &value);
+	return 0;
+}
+
 __attribute__((export_name("timerCall")))
 int
 timer_call(int op, unsigned id, unsigned flags, uint32_t addr, uint32_t old)
 {
 	struct timer_slot *t = &timers[boot_slot];
+	if (op == SYS_getitimer || op == SYS_setitimer)
+		return real_interval(op, id, flags, addr);
 	if (op == SYS_alarm)
-		return id ? -ENOTSUP : 0; /* alarm(0) cancels ITIMER_REAL only */
+		return id ? -ENOTSUP : 0; /* alarm uses a separate p_alarmid */
 	if (op == SYS_timer_create) {
 		if (id != CLOCK_REALTIME || flags)
 			return -ENOTSUP;

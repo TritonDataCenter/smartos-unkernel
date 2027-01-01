@@ -123,7 +123,8 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
     let {app, linker} = initialize(vm, executable, native ? runtime.linker64 : interpreter,
         argv[0], argv, initialEnvironment(argv[0], runtime?.network));
     if (sys && rootPid === 1 && !sys.initArenas()) throw Error('vmem_init failed');
-    if (rootPid === 1 && argv[0] === '/sbin/init') sys?.initServices?.();
+    const initTrace = rootPid === 1 && argv[0] === '/sbin/init';
+    if (initTrace) sys?.initServices?.();
     if (native) sys.commitExec(64);
     function recordArgs(vector) {
         if (!sys?.procArgs) return;
@@ -365,7 +366,8 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
         exitChild(125);
         return true;
     }
-    const dispatchLimit = argv[0] === '/sbin/init' ? 4_194_304 : 2_097_152;
+    const dispatchLimit = initTrace ? 4_194_304 : 2_097_152;
+    const instructionLimit = initTrace ? 10_500_000_000n : 10_000_000_000n;
     // Bound stalled programs as before. A large receive needs multiple
     // windows for the producer and the isolated libzpool writer.
     let pulse = transferPulse(runtime, sys);
@@ -425,7 +427,7 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
             vm.result32(-14);
             continue;
         }
-        if (step === dispatchLimit || instructions - budgetStart >= 10_000_000_000n) {
+        if (step === dispatchLimit || instructions - budgetStart >= instructionLimit) {
             if (!extend()) {
                 limit = step === dispatchLimit ? 'dispatch' : 'instruction';
                 break;
@@ -680,7 +682,8 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
             vm.result32(Math.min(0, to));
             if (to > 0) vm.switchLwp(from, to);
         } else if (sys?.timerCall && !app.wide && event === 256 &&
-            (vm.ax() === 27n || (vm.ax() >= 194n && vm.ax() <= 198n))) {
+            (vm.ax() === 27n || vm.ax() === 157n || vm.ax() === 158n ||
+            (vm.ax() >= 194n && vm.ax() <= 198n))) {
             vm.result32(sys.timerCall(Number(vm.ax()), ...args));
         } else if (clockCall && sys?.sleepLwp && event === 256 && vm.ax() === 199n) {
             const from = Number(sys.identity(164));

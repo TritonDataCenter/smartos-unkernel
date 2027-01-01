@@ -386,6 +386,9 @@ test('stock init launches configd and checkpoints the archive repository byte fo
     const cron = result.shell.output.match(/cron started \*\*\*\s+pid = (\d+)/);
     assert.ok(cron && result.waiters.includes(Number(cron[1])));
     assert.ok(result.execs.some(e => e.name === '/usr/vm/sbin/vminfod'));
+    const mail = result.execs.filter(e => e.name === '/usr/lib/smtp/sendmail/sendmail');
+    assert.ok(mail.some(e => e.argv.includes('-bi')), 'SMTP method tried to rebuild aliases');
+    assert.ok(mail.some(e => e.argv.includes('-Ac')), 'sendmail-client launched its queue runner');
     const watchers = result.execs.filter(e => e.name === '/usr/vm/sbin/fswatcher');
     assert.equal(watchers.length, 1);
     assert.ok(result.opens.some(o => o.path === '/dev/sysevent'));

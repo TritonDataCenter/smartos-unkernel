@@ -52,6 +52,59 @@ test('one i386 relative timer per process with validated copyin, disarm and dele
     }}, clock);
 });
 
+test('i386 ITIMER_REAL disarm preserves independent timers and validates buffers', pi, async () => {
+    const {vm} = guest(cpu);
+    const words = new Int32Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 12);
+    await run({vm, enter(sys) {
+        const timer = sys.timerCall;
+        assert.equal(timer(157, 0, 8192), -14);
+        assert.equal(timer(158, 0, 8192), -14);
+        assert.equal(timer(158, 0, 0, 8192), -14);
+        assert.equal(timer(158, 1, 4096), -48);
+        assert.equal(timer(158, 4, 4096), -22);
+        words.set([5, 0, 0, 1e6]);
+        assert.equal(timer(158, 0, 4096), -22);
+        words[3] = 10000;
+        assert.equal(timer(158, 0, 4096), -48);
+        words[3] = 0;
+        assert.equal(timer(158, 0, 4096, 4112), 0);
+        assert.deepEqual([...words.slice(4, 8)], [0, 0, 0, 0]);
+        assert.equal(timer(27, 0), 0);
+        assert.equal(sys.fork32(0, 0), 2);
+        assert.equal(timer(157, 0, 4096), 0);
+        assert.deepEqual([...words.slice(0, 4)], [0, 0, 0, 0]);
+        sys.finishChild(0);
+        assert.equal(timer(158, 0, 0, 4112), 0);
+        assert.deepEqual([...words.slice(4, 8)], [5, 0, 0, 0]);
+        assert.equal(timer(194, 3, 0, 4128), 0);
+        words.set([0, 0, 2, 0], 8);
+        assert.equal(timer(196, 0, 0, 4128), 0);
+        assert.equal(timer(158, 0, 4096, 4112), 0);
+        assert.deepEqual([...words.slice(4, 8)], [5, 0, 0, 0]);
+        assert.equal(sys.timerArmed(), 1);
+        assert.equal(timer(157, 0, 4112), 0);
+        assert.deepEqual([...words.slice(4, 8)], [0, 0, 0, 0]);
+        words[1] = 1;
+        assert.equal(timer(158, 0, 4096), 0);
+        assert.equal(timer(157, 0, 4112), 0);
+        assert.deepEqual([...words.slice(4, 8)], [0, 10000, 0, 0]);
+    }});
+});
+
+test('sendmail address test queries load and disarms its interval timer during exit', pi, async () => {
+    const calls = [];
+    const runtime = guest(cpu, (_, call, args) => {
+        if ((call === 207 && args[0] === 5) || (call === 158 && !args[0]))
+            calls.push(call);
+    }, ['/sbin/sh', '-c', '/usr/lib/smtp/sendmail/sendmail -bt </dev/null']);
+    runtime.mountUsr = true;
+    const {result} = await run(runtime);
+    assert.match(result.output, /ADDRESS TEST MODE/);
+    assert.deepEqual(result.failures, []);
+    assert.equal(result.exitCode, 0);
+    assert.ok(calls.includes(207) && calls.includes(158));
+});
+
 test('nanosleep yields to a runnable LWP without consuming its unpark permit', pi, async () => {
     const {vm} = guest(cpu);
     const words = new Uint32Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 1024);
