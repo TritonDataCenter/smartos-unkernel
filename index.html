@@ -135,6 +135,8 @@
 <pre>zvolctl create
 zvolctl write 0 hello
 zvolctl read 0 5
+zpool status
+zpool list
 zdb -l /dev/dsk/c0t0d0</pre>
 <p>Reattach the same disk after a reload to read your data. The 64 MiB volume is exported between commands. There is no mounted filesystem or zone storage yet.</p>
 <h3>Session</h3><p>You can save the kernel and execution logs locally.</p>
@@ -170,6 +172,7 @@ ping ::1</pre></section>
 </section>
 <section id="changes" hidden><h2>What’s new</h2>
 <h3>January 1, 2027</h3>
+<p><strong>Pool status.</strong> After creating a volume on the ZFS disk, try <code>zpool status</code> and <code>zpool list</code>. The inspector opens the pool read-only. You can still write to volumes with <code>zvolctl</code>.</p>
 <p><strong>Guest archives.</strong> Save and restore regular files with <code>tar</code> or <code>pax</code> in <code>/tmp</code>. Use a ZFS volume to keep an archive across restarts.</p>
 <p><strong>Quick start.</strong> Try the January image with a 5.6 MiB initial download. Additional reads fetch verified blocks on demand. The full download still supports saved images.</p>
 <p><strong>Binary volume transfers.</strong> Use <code>zvolctl load OFFSET FILE</code> to write up to 1 MiB. Save the offset and file size for <code>zvolctl read OFFSET SIZE &gt; /tmp/restored</code>. This replaces bytes at the selected offset.</p>

@@ -89,8 +89,13 @@ with TemporaryDirectory() as profile, ThreadingHTTPServer(('127.0.0.1', 0), hand
         if os.environ.get('ZVOL'):
             volume = boot(context, url, zfs=True)
             expect(volume.locator('#diskStatus')).to_contain_text('Attached')
+            assert 'no pools available' in command(volume, 'zpool status')
             assert 'Created zones/browser' in command(volume, 'zvolctl create')
             assert 'Creation refused' in command(volume, 'zvolctl create')
+            allocated = 'zpool list -Hp -o alloc zones'
+            initial = int(command(volume, allocated).splitlines()[1])
+            assert command(volume, 'zpool get -Hp -o value readonly zones').splitlines()[1] == 'on'
+            assert 'no such pool' in command(volume, 'zpool status unrelated')
             assert 'write=0' in command(volume, 'zvolctl write 8189 SmartOS; echo write=$?')
             assert 'Invalid snapshot name' in command(volume, 'zvolctl snapshot bad/name')
             assert 'snap=0' in command(volume, 'zvolctl snapshot first; echo snap=$?')
@@ -109,12 +114,17 @@ with TemporaryDirectory() as profile, ThreadingHTTPServer(('127.0.0.1', 0), hand
             assert 'seekable' in command(volume, 'zvolctl load 8189 /dev/null')
             assert 'seekable' in command(volume, 'echo x >> /tmp/sample; zvolctl load 8189 /tmp/sample')
             assert 'within the 64 MiB volume' in command(volume, 'zvolctl read 8196 1048577')
+            used = int(command(volume, allocated).splitlines()[1])
+            assert used > initial
             assert 'labels = 0 1 2 3' in command(volume, f'zdb -l {disk}')
             assert 'SmartOS' in command(reopened, read)
             context.close()
             context = playwright[engine].launch_persistent_context(profile)
             volume = boot(context, url, zfs=True)
             assert 'Creation refused' in command(volume, 'zvolctl create')
+            status = command(volume, 'zpool status')
+            assert 'pool: zones' in status and 'state: ONLINE' in status and 'c0t0d0' in status
+            assert int(command(volume, allocated).splitlines()[1]) == used
             names = command(volume, 'zvolctl snapshots').splitlines()[1:-1]
             assert sorted(names) == ['first', 'second'], names
             assert command(volume, 'zvolctl clones').splitlines()[1:-1] == ['dev\tzones/browser@first']

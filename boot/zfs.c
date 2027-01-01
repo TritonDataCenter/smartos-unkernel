@@ -5,6 +5,8 @@
 #include <zfs_ioctl.c>
 #pragma clang diagnostic pop
 #include "zfs.h"
+#include "disk.h"
+#include "../zvol/device.h"
 
 int
 boot_zfs_stat(const char *name, struct stat64_32 *st)
@@ -30,22 +32,60 @@ ddi_copyout(const void *from, void *to, size_t n, int flags)
 	return copyout(from, to, n);
 }
 
+/* libzpool in the isolated reader already packed the native nvlist.
+ * Follow put_nvlist's size negotiation and never pass guest pointers. */
+static int
+inspect_pool(unsigned cmd, zfs_cmd_t *zc)
+{
+	static struct zvol_query q;
+	switch (cmd) {
+	case ZFS_IOC_POOL_CONFIGS: q.op = ZQ_CONFIGS; break;
+	case ZFS_IOC_POOL_STATS: q.op = ZQ_STATS; break;
+	case ZFS_IOC_POOL_GET_PROPS: q.op = ZQ_PROPS; break;
+	default: return ENOENT;
+	}
+	q.cookie = zc->zc_cookie;
+	zc->zc_name[sizeof (zc->zc_name) - 1] = 0;
+	if (strlcpy(q.name, zc->zc_name, sizeof (q.name)) >= sizeof (q.name))
+		return ENOENT;
+	if (zvol_query(&q) || q.size > sizeof (q.packed))
+		return EIO;
+	if (q.error)
+		return q.error;
+	zc->zc_cookie = q.cookie;
+	int error = 0;
+	if (q.size > zc->zc_nvlist_dst_size)
+		error = ENOMEM;
+	else if (ddi_copyout(q.packed, (void *)(uintptr_t)zc->zc_nvlist_dst,
+	    q.size, 0))
+		error = EFAULT;
+	zc->zc_nvlist_dst_size = q.size;
+	zc->zc_nvlist_dst_filled = B_TRUE;
+	return error;
+}
+
 int
 boot_zfs_ioctl(unsigned cmd, uint32_t addr)
 {
-	/* One cooperative caller, no suspension in this path. Keep zfs_cmd_t
+	/* The worker waits for each ioctl to finish. Keep zfs_cmd_t
 	 * off the kernel stack, just as the regular driver does. */
 	static zfs_cmd_t zc;
 	static int initialized;
 
 	if (cmd != ZFS_IOC_POOL_CONFIGS && cmd != ZFS_IOC_POOL_STATS &&
-	    cmd != ZFS_IOC_OBJSET_STATS)
+	    cmd != ZFS_IOC_OBJSET_STATS && cmd != ZFS_IOC_POOL_GET_PROPS)
 		return -ENOTSUP;
 	void *user = (void *)(uintptr_t)addr;
 	if ((uint64_t)addr + sizeof (zc) > (1ULL << 32) ||
 	    copyin(user, &zc, sizeof (zc)))
 		return -EFAULT;
 
+	if (zvol_active()) {
+		int error = inspect_pool(cmd, &zc);
+		if (copyout(&zc, user, sizeof (zc)))
+			return -EFAULT;
+		return -error;
+	}
 	if (!initialized) {
 		boot_spa_init();
 		initialized = 1;

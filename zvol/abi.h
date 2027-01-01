@@ -8,6 +8,13 @@ typedef struct objset objset_t;
 typedef struct dmu_tx dmu_tx_t;
 
 extern void kernel_init(int), kernel_fini(void);
+extern nvlist_t *spa_all_configs(u64 *);
+extern int spa_get_stats(const char *, nvlist_t **, char *, u64);
+extern int spa_open(const char *, void **, void *);
+extern void spa_close(void *, void *);
+extern int spa_prop_get(void *, nvlist_t **);
+extern int nvlist_pack(nvlist_t *, char **, u64 *, int, int);
+extern void nvlist_free(nvlist_t *);
 extern int spa_create(const char *, nvlist_t *, nvlist_t *, nvlist_t *, void *);
 extern int spa_export(char *, nvlist_t **, int, int);
 extern int spa_import(const char *, nvlist_t *, nvlist_t *, u64);

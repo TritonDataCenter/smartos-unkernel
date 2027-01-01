@@ -82,7 +82,7 @@ create_pool(int fd)
 }
 
 static void
-import_pool(int fd)
+import_pool(int fd, int readonly)
 {
 	nvlist_t *cfg = 0, *leaf;
 	u64 guid;
@@ -101,7 +101,12 @@ import_pool(int fd)
 	CHECK(nvlist_add_uint64(root, "guid", guid));
 	CHECK(nvlist_add_uint64(root, "id", 0));
 	CHECK(nvlist_add_nvlist(cfg, "vdev_tree", root));
-	CHECK(spa_import(POOL, cfg, 0, 0));
+	nvlist_t *props = 0;
+	if (readonly) {
+		CHECK(nvlist_alloc(&props, 1, 0));
+		CHECK(nvlist_add_uint64(props, "readonly", 1));
+	}
+	CHECK(spa_import(POOL, cfg, props, 0));
 }
 
 static u64
@@ -289,9 +294,13 @@ parse(long argc, char **argv, int selected)
 	    "load OFFSET FILE\n");
 }
 
+#include "inspect.h"
+
 void
 run(long argc, char **argv)
 {
+	if (argc == 2 && !strcmp(argv[1], "--inspect"))
+		inspect();
 	const char *selected = 0;
 	if (argc >= 3 && !strcmp(argv[1], "-c")) {
 		selected = argv[2];
@@ -325,7 +334,7 @@ run(long argc, char **argv)
 	if (op == CREATE) {
 		create_pool(fd);
 	} else {
-		import_pool(fd);
+		import_pool(fd, 0);
 		dmu_objset_stats_t stat;
 		if (op == SNAPSHOTS || op == SNAPSHOT)
 			error = snapshots(name);

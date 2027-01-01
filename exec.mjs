@@ -538,7 +538,8 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
             if (app.wide && (call === 173 || call === 174)) {
                 params[4] = Number(vm.arg64(3) >> 32n);
             }
-            if (diskCall && [3, 4, 54, 58, 173, 174, 222, 223].includes(call) && sys.diskFd(params[0])) {
+            if (diskCall && ((call === 54 && (args[1] >>> 8) === 0x5a) ||
+                ([3, 4, 54, 58, 173, 174, 222, 223].includes(call) && sys.diskFd(params[0])))) {
                 vm.result32(await diskCall(call, ...params));
                 continue;
             }

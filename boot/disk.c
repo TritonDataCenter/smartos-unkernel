@@ -13,7 +13,7 @@ static int zvol, blank;
 static uint64_t capacity;
 static uint8_t buffer[65536];
 
-enum { DISK_READ, DISK_WRITE, DISK_FLUSH };
+enum { DISK_READ, DISK_WRITE, DISK_FLUSH, DISK_QUERY, DISK_REPLY };
 __attribute__((import_module("host"), import_name("block")))
 extern int block_io(unsigned, uint64_t, void *, unsigned);
 
@@ -83,6 +83,18 @@ disk_stat(const char *path, struct stat64_32 *st)
 }
 
 int
+zvol_active(void)
+{
+	return zvol == 1 && !blank;
+}
+
+int
+zvol_query(struct zvol_query *q)
+{
+	return block_io(DISK_QUERY, 0, q, sizeof (*q));
+}
+
+int
 disk_flush(void)
 {
 	return block_io(DISK_FLUSH, 0, NULL, 0);
@@ -97,6 +109,16 @@ disk_ioctl(unsigned cmd, uint32_t addr)
 		.dki_capacity = capacity / DEV_BSIZE, .dki_pbsize = 4096
 	};
 	switch (cmd) {
+	case ZVOL_EXCHANGE: {
+		static struct zvol_query q;
+		if (zvol != 2)
+			return -ENOTTY;
+		if (copyin(dst, &q, sizeof (q)))
+			return -EFAULT;
+		if (block_io(DISK_REPLY, 0, &q, sizeof (q)))
+			return -EIO;
+		return -copyout(&q, dst, sizeof (q));
+	}
 	case ZVOL_BLANK:
 		return blank ? 0 : -EPERM;
 	case DKIOCFLUSHWRITECACHE:
@@ -143,6 +165,8 @@ disk_io(int write, size_t *off, uint32_t addr, unsigned len)
 		if (n > sizeof (buffer))
 			n = sizeof (buffer);
 		void *ptr = (void *)(uintptr_t)(addr + done);
+		if (write && zvol == 2)
+			return -EROFS;
 		if (write && copyin(ptr, buffer, n))
 			return done ? (int)done : -EFAULT;
 		if (write)

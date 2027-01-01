@@ -1,4 +1,7 @@
 #pragma once
+struct zvol_query;
+extern int zvol_query(struct zvol_query *);
+extern int zvol_active(void);
 #define DISK_DIR 24
 #define DISK_NAME "c0t0d0"
 extern int zvol_command(const char *);

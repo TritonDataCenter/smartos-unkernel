@@ -1,3 +1,4 @@
+import {inspectPool} from './inspect.mjs';
 import {blockIO} from './block.mjs';
 import {transport} from './transport.mjs';
 import {random} from '../process.mjs';
@@ -25,6 +26,20 @@ export async function start(module, mib = 128, read, {clock = realtime, guest} =
     let result;
     const program = guest?.program ?? '/sbin/init';
     const paths = {6: program, 7: '/lib/ld.so.1'};
+    let inspector;
+    async function block(op, offset, ptr, size) {
+        const view = () => new Uint8Array(kernel.memory.buffer, Number(ptr), size);
+        if (op === 4) return guest.exchange(view);
+        if (op === 3) {
+            inspector ??= inspectPool(guest, isolated => start(module, 32, read, {guest: isolated}));
+            return inspector.query(view);
+        }
+        if (op === 1 && inspector) {
+            await inspector.close();
+            inspector = undefined;
+        }
+        return blockIO(guest?.disk, kernel.memory, op, offset, ptr, size);
+    }
     const user = {
         load8: addr => guest?.vm?.load8(addr) ?? -1,
         random: (ptr, len) => random(guest.vm, ptr >>> 0, len >>> 0, 0),
@@ -40,7 +55,7 @@ export async function start(module, mib = 128, read, {clock = realtime, guest} =
             result = await guest?.enter(kernel, files, events, bridge.promising);
         }),
         park: threads.park,
-        block: bridge.suspend((...args) => blockIO(guest?.disk, kernel.memory, ...args)),
+        block: bridge.suspend(block),
         tcp: (...args) => transport(guest?.network, kernel.memory, ...args),
         now: () => BigInt(Math.trunc((clock.now() - origin) * 1e6)),
         seconds: () => BigInt(Math.floor(Date.now() / 1000)),
@@ -82,7 +97,7 @@ export async function start(module, mib = 128, read, {clock = realtime, guest} =
     }});
     bridge.setup?.(kernel);
     if (guest?.disk) kernel.attachDisk(BigInt(guest.disk.size),
-        guest.zvol === true, guest.disk.extents === 0);
+        guest.exchange ? 2 : guest.zvol === true, guest.disk.extents === 0);
     const name = new TextEncoder().encode(program + '\0');
     if (!program.startsWith('/') || program.includes('\0') || name.length > 1024)
         throw RangeError('Invalid guest executable path');
@@ -92,6 +107,8 @@ export async function start(module, mib = 128, read, {clock = realtime, guest} =
     } catch (error) {
         if (error !== halt) throw error;
         return {events, files, result};
+    } finally {
+        await inspector?.close();
     }
     throw Error('Kernel returned from main');
 }

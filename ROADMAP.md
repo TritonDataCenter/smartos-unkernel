@@ -38,6 +38,8 @@ test environment in [performance notes](PERFORMANCE.md).
   bytes after a cold restart. The caller tracks the offset and length.
 - [x] Create and extract regular file archives in guest temporary storage
   using stock [tar and pax](sessions.md#regular-file-archives).
+- [x] Inspect a [read-only pool import](ZFS.md#inspect-the-imported-pool) with stock
+  `zpool status`, `zpool list` and `zpool get readonly zones`.
 - [ ] Import a pool in the kernel, mount a filesystem at `/zones` and
   exercise `zpool status`, `zfs list` and `zfs create zones/test`.
   Confirm ordinary file writes, snapshots and clones after a cold restart.

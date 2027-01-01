@@ -22,6 +22,30 @@ commands export the pool before returning. Wait for the shell prompt before
 closing the tab. This exposes volume bytes only. There is no mounted ZFS
 filesystem, persistent kernel pool or support for zone datasets.
 
+## Inspect the imported pool
+
+After creating or reopening a dedicated ZFS disk, use the stock SmartOS
+commands to inspect it.
+
+    zpool status
+    zpool list
+    zpool get readonly zones
+
+The first query starts an isolated amd64 helper with read-only access
+to the same disk. It imports the existing pool with illumos libzpool.
+The worker routes three read-only /dev/zfs requests to that live import.
+The guest utilities format the real configuration, statistics and pool
+properties. A blank or detached disk still shows no pools. A disk with
+unrecognized content returns an I/O error and remains untouched.
+
+The query helper receives only a read callback. It shuts down before a
+write reaches the disk. The next query reopens the pool so allocation
+figures reflect new writes. This is why the pool shows readonly=on even
+while zvolctl can write a volume. The inspector accepts a single file
+vdev and up to 64 KiB of native nvlist data per response. The worker
+still has no writable kernel SPA or mounted filesystem. Pool mutations
+such as upgrades, scrubs and export are unsupported.
+
 ## Saving guest files
 
 On a disposable volume, save a binary file from the guest. Record the
@@ -114,7 +138,9 @@ browser profile. It writes across an 8 KiB block boundary, checks all four
 labels, takes two snapshots, modifies a clone and relaunches the
 browser. It checks the clone's origin and verifies the independent clone,
 both snapshots and the live bytes after duplicate creation attempts and
-an out-of-bounds write.
+an out-of-bounds write. The test checks stock zpool output, verifies
+that allocation increases after a binary write and compares the exact
+allocation after a cold browser restart.
 
     ZVOL=1 PI=/path/to/boot_archive python3 tests/storage.py
 

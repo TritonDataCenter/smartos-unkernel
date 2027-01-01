@@ -49,7 +49,7 @@ site: all build/cpu-jit32.wasm
 	set -e; for name in sha2 _md _u64 utils; do \
 	    sed "/^import /s/\.js'/\.mjs'/g" build/compat/node_modules/@noble/hashes/$$name.js >build/site/boot/hashes/$$name.mjs; \
 	done
-	cp boot/ranges.mjs boot/quick.mjs boot/smp.mjs boot/peer.mjs boot/jit.mjs boot/storage.mjs boot/backup.mjs boot/block.mjs boot/transport.mjs boot/start.mjs boot/continuations.mjs boot/stacks.mjs boot/worker.mjs boot/complete.mjs build/site/boot/
+	cp boot/inspect.mjs boot/ranges.mjs boot/quick.mjs boot/smp.mjs boot/peer.mjs boot/jit.mjs boot/storage.mjs boot/backup.mjs boot/block.mjs boot/transport.mjs boot/start.mjs boot/continuations.mjs boot/stacks.mjs boot/worker.mjs boot/complete.mjs build/site/boot/
 	cp index.html wisp.mjs release.mjs rust-image.mjs image.mjs spawn.mjs console.mjs process.mjs exec.mjs archive.mjs build/cpu-jit32.wasm build/cpu.wasm build/kernel.wasm build/boot.wasm build/boot32.wasm build/cpu32.wasm build/site/
 
 serve: site
