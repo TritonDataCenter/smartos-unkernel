@@ -14,6 +14,7 @@ extern int zpl_directory(int);
 extern int zpl_busy(void);
 extern int zpl_cwd_busy(void);
 extern int zpl_stat(const char *, struct stat64_32 *);
+extern int zpl_access(const struct stat64_32 *, unsigned, int);
 extern int zpl_statfs(uint32_t, int);
 extern int zpl_open(const char *, unsigned, unsigned, struct stat64_32 *);
 extern int zpl_io(const char *, ino_t, int, int, size_t *, uint32_t, unsigned);

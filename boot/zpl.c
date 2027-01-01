@@ -9,6 +9,7 @@
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <sys/mount.h>
+#include <sys/ucontext.h>
 #include <sys/fcntl.h>
 #include <sys/syscall.h>
 #include <sys/errno.h>
@@ -70,15 +71,55 @@ request(unsigned op, const char *name, uint64_t object, uint64_t off, uint64_t s
 	return q.error;
 }
 
+/* mount(2) passes arguments 7 and 8 on the user stack. On amd64 they
+ * follow the return address, on i386 the first six arguments are also
+ * on the stack. libzfs puts "-o ro" here instead of setting MS_RDONLY. */
+__attribute__((import_module("user"), import_name("reg32")))
+extern uint32_t reg32(unsigned);
+
+static int
+mount_options(unsigned *flags)
+{
+	uint64_t sp = reg32(UESP), addr;
+	uint32_t size;
+	if (curproc->p_model == DATAMODEL_LP64) {
+		uint64_t tail[2];
+		if (sp + 24 > 1ULL << 32 || copyin((void *)(uintptr_t)(sp + 8), tail, sizeof (tail)))
+			return EFAULT;
+		addr = tail[0];
+		size = tail[1];
+	} else {
+		uint32_t tail[2];
+		if (sp + 36 > 1ULL << 32 || copyin((void *)(uintptr_t)(sp + 28), tail, sizeof (tail)))
+			return EFAULT;
+		addr = tail[0];
+		size = tail[1];
+	}
+	char options[MAXPATHLEN];
+	if (!size || size > sizeof (options))
+		return EINVAL;
+	if (addr > UINT32_MAX || copyinstr((void *)(uintptr_t)addr, options, size, NULL))
+		return EFAULT;
+	if (!strcmp(options, "ro"))
+		*flags |= MS_RDONLY;
+	else if (*options && strcmp(options, "rw"))
+		return ENOTSUP;
+	return 0;
+}
+
 int
 zpl_mount(const char *src, const char *dst, unsigned flags)
 {
 	if (strcmp(src, "zones") || strcmp(dst, ZPL_ROOT) ||
 	    flags & ~(MS_FSS | MS_DATA | MS_OPTIONSTR | MS_RDONLY | MS_NOSUID))
 		return -ENOTSUP;
+	if (curproc->p_cred->cr_uid)
+		return -EPERM;
 	if (mounted || zpl_busy())
 		return -EBUSY;
-	int error = request(ZQ_STAT, ZPL_ROOT, 0, 0, 0);
+	int error = flags & MS_OPTIONSTR ? mount_options(&flags) : 0;
+	if (!error)
+		error = request(ZQ_STAT, ZPL_ROOT, 0, 0, 0);
 	if (error)
 		return -error;
 	if (!S_ISDIR(q.zp.mode) || q.zp.nomount)
@@ -100,6 +141,8 @@ restore_zones(void)
 int
 zpl_directory(int call)
 {
+	if (curproc->p_cred->cr_uid)
+		return -EPERM;
 	if (call == SYS_mkdir) {
 		if (present)
 			return -EEXIST;
@@ -163,6 +206,31 @@ zpl_stat(const char *name, struct stat64_32 *st)
 	return err;
 }
 
+/* The supported ZPL v2 objects have trivial ACLs derived from mode.
+ * Descriptor I/O keeps the access granted at open, including after fork. */
+int
+zpl_access(const struct stat64_32 *st, unsigned bits, int effective)
+{
+	if (readonly && (bits & 2))
+		return EROFS;
+	const cred_t *cr = curproc->p_cred;
+	uid_t uid = effective ? cr->cr_uid : cr->cr_ruid;
+	if (uid == 0)
+		return (bits & 1) && !S_ISDIR(st->st_mode) && !(st->st_mode & 0111) ? EACCES : 0;
+	unsigned shift = 0;
+	if (uid == st->st_uid) {
+		shift = 6;
+	} else {
+		const credgrp_t *g = cr->cr_grps;
+		if ((effective ? cr->cr_gid : cr->cr_rgid) == st->st_gid)
+			shift = 3;
+		for (int i = 0; g && i < g->crg_ngroups; i++)
+			if (g->crg_groups[i] == st->st_gid)
+				shift = 3;
+	}
+	return ((st->st_mode >> shift) & bits) == bits ? 0 : EACCES;
+}
+
 int
 zpl_open(const char *name, unsigned flags, unsigned mode, struct stat64_32 *st)
 {
@@ -174,12 +242,20 @@ zpl_open(const char *name, unsigned flags, unsigned mode, struct stat64_32 *st)
 		return err;
 	if (!err && (flags & (O_CREAT | O_EXCL)) == (O_CREAT | O_EXCL))
 		return EEXIST;
-	if (!err && S_ISDIR(st->st_mode))
-		return (acc != O_RDONLY && acc != O_SEARCH) || (flags & O_TRUNC) ? EISDIR : 0;
+	if (!err && S_ISDIR(st->st_mode)) {
+		if ((acc != O_RDONLY && acc != O_SEARCH) || (flags & O_TRUNC))
+			return EISDIR;
+		return zpl_access(st, acc == O_SEARCH ? 1 : 4, 1);
+	}
 	if (flags & O_DIRECTORY || acc == O_SEARCH)
 		return ENOTDIR;
-	if (!mounted || readonly)
-		return acc != O_RDONLY || (flags & (O_CREAT | O_TRUNC)) ? EROFS : err;
+	if (!err) {
+		int denied = zpl_access(st, acc == O_RDWR ? 6 : acc == O_WRONLY ? 2 : 4, 1);
+		if (denied)
+			return denied;
+	}
+	if (!mounted || (readonly && (err || (flags & O_TRUNC))))
+		return EROFS;
 	if ((flags & O_TRUNC) && acc == O_RDONLY)
 		return EINVAL;
 	if (!err && !(flags & O_TRUNC))

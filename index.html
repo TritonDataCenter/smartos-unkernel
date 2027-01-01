@@ -185,6 +185,7 @@ ping ::1</pre></section>
 <section id="changes" hidden><h2>What’s new</h2>
 <h3>January 1, 2027</h3>
 <p><strong>Writable /zones.</strong> Attach either disk in Storage and restart. On a blank disk, run <code>zpool create zones c0t0d0</code>. Reattach the same disk to reopen your files. Both disks refuse creation if they contain data, even with <code>-f</code>.</p>
+<p><strong>Read-only mounts.</strong> After leaving <code>/zones</code>, use <code>zfs unmount zones</code> and <code>zfs mount -o ro zones</code> to inspect files without allowing writes.</p>
 <p><strong>Multiple terminals.</strong> Choose New tab to run up to four shells in the same guest. Processes and files are shared. Each tab keeps its own command history.</p>
 <p><strong>Background jobs.</strong> Try <code>(sleep 2; print finished) &amp; print parent</code>. You can keep typing at the prompt while the job runs.</p>
 <p><strong>Volume details.</strong> On the ZFS disk, use <code>zfs list -r -t all zones/browser</code> to see a volume and its snapshots. Use the full dataset name on older volume disks.</p>

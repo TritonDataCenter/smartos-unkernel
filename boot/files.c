@@ -604,6 +604,7 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t hig
 	struct stat64_32 st;
 	int error;
 	unsigned dir = AT_FDCWD;
+	int effective = call == SYS_faccessat && (d & AT_EACCESS);
 	/* Translate the *at ABI once, before path resolution. Immutable
 	 * mounts are already local (_AT_TRIGGER). The SMF backup link
 	 * has its own bounded lookup below. */
@@ -888,7 +889,9 @@ ordinary:
 		    !strcmp(name, "/etc/svc/volatile/") ||
 		    !strcmp(name, "/tmp") || !strcmp(name, "/tmp/")))
 			return 0;
-		if ((b & 2) && (IS_BOOT_FS(st.st_dev) || (st.st_dev == ZPL_FS && zpl_readonly())))
+		if (st.st_dev == ZPL_FS || st.st_dev == ZPL_DIR)
+			return -zpl_access(&st, b, effective);
+		if ((b & 2) && IS_BOOT_FS(st.st_dev))
 			return -EROFS;
 		if ((b & 1) && !S_ISDIR(st.st_mode) && !(st.st_mode & 0111))
 			return -EACCES;
