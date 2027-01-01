@@ -512,6 +512,11 @@ copy_path(unsigned dir, uint32_t addr, char *path)
 		if (*src != '/' || dst == path || dst[-1] != '/')
 			*dst++ = *src;
 	*dst = 0;
+	if (dst > path + 1 && dst[-1] == '/') {
+		dst[-1] = 0;
+		if (!ram_mounted(path))
+			dst[-1] = '/';
+	}
 	if (*path == '/' || dir == AT_FDCWD)
 		return boot_absolute(path);
 	if (!valid(dir))
@@ -765,14 +770,14 @@ ordinary:
 	case SYS_statvfs64:
 		if (ram_path(name)) {
 			error = ram_stat(name, NULL, &st);
-			return error ? -error : ram_statfs(b, call == SYS_statvfs64);
+			return error ? -error : ram_statfs(b, st.st_dev, call == SYS_statvfs64);
 		}
 		if ((error = lookup(name, &st, 1)) != 0)
 			return -error;
 		if (IS_ZPL(st.st_dev))
 			return zpl_statfs(name, b, call == SYS_statvfs64);
 		if (st.st_dev == ZPL_DIR)
-			return ram_statfs(b, call == SYS_statvfs64);
+			return ram_statfs(b, st.st_dev, call == SYS_statvfs64);
 		return boot_statfs(b, st.st_dev, call == SYS_statvfs64);
 	case SYS_chdir:
 		if (ram_path(name)) {
@@ -1025,7 +1030,7 @@ ordinary:
 		if (IS_ZPL(files[a]->st.st_dev))
 			return zpl_statfs(files[a]->path, b, call == SYS_fstatvfs64);
 		if (files[a]->ram || files[a]->st.st_dev == ZPL_DIR)
-			return ram_statfs(b, call == SYS_fstatvfs64);
+			return ram_statfs(b, files[a]->st.st_dev, call == SYS_fstatvfs64);
 		return IS_BOOT_FS(files[a]->st.st_dev) ? boot_statfs(b, files[a]->st.st_dev, call == SYS_fstatvfs64) : -ENOTSUP;
 	case SYS_getdents:
 	case SYS_getdents64:

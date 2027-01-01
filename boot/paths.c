@@ -19,7 +19,8 @@ static int mount_usr(void);
 
 __attribute__((export_name("mountUfs")))
 int
-mount_ufs(uint32_t spec, uint32_t path, unsigned flags, uint32_t type)
+mount_ufs(uint32_t spec, uint32_t path, unsigned flags, uint32_t type,
+    uint32_t data, uint32_t length, uint32_t options)
 {
 	char fs[16], src[MAXPATHLEN], dst[MAXPATHLEN];
 	if (copyinstr((void *)(uintptr_t)type, fs, sizeof (fs), NULL) ||
@@ -28,6 +29,19 @@ mount_ufs(uint32_t spec, uint32_t path, unsigned flags, uint32_t type)
 		return -EFAULT;
 	if (!strcmp(fs, "zfs"))
 		return zpl_mount(src, dst, flags);
+	if (!strcmp(fs, "tmpfs") && !strcmp(src, "swap") &&
+	    !(flags & ~(MS_OVERLAY | MS_OPTIONSTR))) {
+		if (data || length)
+			return -ENOTSUP;
+		if (flags & MS_OPTIONSTR) {
+			char option;
+			if (!options || copyin((void *)(uintptr_t)options, &option, 1))
+				return -EFAULT;
+			if (option)
+				return -ENOTSUP;
+		}
+		return -ram_mount(dst);
+	}
 	/* fs-root's remount enables only the in-memory SMF overlay.
 	 * The underlying UFS and all other archive files remain read-only. */
 	if (!strcmp(fs, "ufs") && !strcmp(src, "/devices/ramdisk:a") &&

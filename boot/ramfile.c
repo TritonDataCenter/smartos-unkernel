@@ -26,7 +26,7 @@ extern int load8(uint32_t);
 
 static struct ramfile {
 	char name[MAXPATHLEN];
-	unsigned refs;
+	unsigned refs, dev;
 	mode_t mode;
 	uid_t uid;
 	gid_t gid;
@@ -130,15 +130,74 @@ ram_symlink(const char *target, const char *path)
 }
 
 #define TEMP "/tmp/"
+#define RUNDIR "/var/run/"
+static int have_tmp, have_run;
+
+int
+ram_mounted(const char *path)
+{
+	return (!strcmp(path, "/tmp") && have_tmp) ||
+	    (!strcmp(path, "/var/run") && have_run);
+}
+
+static unsigned
+ram_device(const char *path)
+{
+	if (have_tmp && (!strcmp(path, "/tmp") ||
+	    !strncmp(path, TEMP, sizeof (TEMP) - 1)))
+		return BOOT_TMPFS;
+	if (have_run && (!strcmp(path, "/var/run") ||
+	    !strncmp(path, RUNDIR, sizeof (RUNDIR) - 1)))
+		return BOOT_RUNFS;
+	return 2;
+}
+
+/* Publish the bootstrap RAM tree through fs-minimal's two mountpoints.
+ * Existing temporary files remain visible to their owners. */
+int
+ram_mount(const char *path)
+{
+	if (curproc->p_cred->cr_uid)
+		return EPERM;
+	if (strcmp(path, "/tmp") && strcmp(path, "/var/run"))
+		return ENOTSUP;
+	if (ram_mounted(path))
+		return EBUSY;
+	ramfile_t *dir;
+	int err = ram_open(path, O_CREAT | O_EXCL, 0, &dir);
+	if (err)
+		return err;
+	if (!strcmp(path, "/tmp")) {
+		dir->mode = S_IFDIR | 01777;
+		have_tmp = 1;
+	} else {
+		dir->mode = S_IFDIR | 0755;
+		have_run = 1;
+	}
+	for (ramfile_t *f = nodes; f < nodes + NODE_COUNT; f++)
+		if (f->name[0])
+			f->dev = ram_device(f->name);
+	ram_close(dir);
+	return 0;
+}
+
+static int
+runtime_file(const char *path)
+{
+	return have_run && !strncmp(path, RUNDIR, sizeof (RUNDIR) - 1);
+}
+
 #define IMGADM "/var/imgadm"
 
 int
 ram_path(const char *path)
 {
 	const char *leaf;
-	if (repository_path(path))
+	if (repository_path(path) || ram_mounted(path))
 		return 1;
-	if (!strncmp(path, VOLATILE, sizeof (VOLATILE) - 1))
+	if (runtime_file(path))
+		leaf = path + sizeof (RUNDIR) - 1;
+	else if (!strncmp(path, VOLATILE, sizeof (VOLATILE) - 1))
 		leaf = path + sizeof (VOLATILE) - 1;
 	else if (!strncmp(path, TEMP, sizeof (TEMP) - 1))
 		leaf = path + sizeof (TEMP) - 1;
@@ -218,7 +277,8 @@ ram_touch(ramfile_t *f, uint32_t addr)
 int
 ram_open(const char *name, int flags, int mode, ramfile_t **handle)
 {
-	if (repository_path(name) && curproc->p_cred->cr_uid)
+	if (curproc->p_cred->cr_uid && (repository_path(name) ||
+	    (runtime_file(name) && (flags & (O_CREAT | O_TRUNC | O_ACCMODE)))))
 		return EACCES;
 	ramfile_t *f = find_node(name);
 	if ((flags & O_SEARCH) || (f && S_ISDIR(f->mode) &&
@@ -249,6 +309,7 @@ ram_open(const char *name, int flags, int mode, ramfile_t **handle)
 		if (f == nodes + NODE_COUNT)
 			return ENOSPC;
 		f->atime = f->mtime = f->ctime = now();
+		f->dev = ram_device(name);
 		f->uid = curproc->p_cred->cr_uid;
 		f->gid = curproc->p_cred->cr_gid;
 		f->mode = S_IFREG | (mode & 0777 & ~PTOU(curproc)->u_cmask);
@@ -296,7 +357,10 @@ ram_setattr(const char *name, int call, uint32_t a, uint32_t b)
 	if (curproc->p_cred->cr_uid)
 		return EPERM;
 	if (call == SYS_mkdir) {
-		const char *base = !strncmp(name, TEMP, sizeof (TEMP) - 1) ? TEMP : VOLATILE;
+		if (ram_mounted(name))
+			return EEXIST;
+		const char *base = runtime_file(name) ? RUNDIR :
+		    !strncmp(name, TEMP, sizeof (TEMP) - 1) ? TEMP : VOLATILE;
 		if (strcmp(name, IMGADM) && (strncmp(name, base, strlen(base)) ||
 		    strchr(name + strlen(base), '/')))
 			return ENOTSUP;
@@ -350,6 +414,10 @@ ram_rmdir(const char *path)
 {
 	if (!ram_path(path))
 		return EROFS;
+	if (ram_mounted(path))
+		return EBUSY;
+	if (runtime_file(path) && curproc->p_cred->cr_uid)
+		return EACCES;
 	ramfile_t *dir = find_node(path);
 	if (!dir)
 		return ENOENT;
@@ -388,7 +456,9 @@ ram_remove(const char *path, const char *dest)
 {
 	if (!ram_path(path) || (dest && !ram_path(dest)))
 		return EROFS;
-	if ((repository_path(path) || (dest && repository_path(dest))) &&
+	if (dest && ram_device(path) != ram_device(dest))
+		return EXDEV;
+	if ((runtime_file(path) || repository_path(path) || (dest && repository_path(dest))) &&
 	    curproc->p_cred->cr_uid)
 		return EACCES;
 	ramfile_t *f = find_node(path);
@@ -467,7 +537,7 @@ ram_stat(const char *name, ramfile_t *f, struct stat64_32 *st)
 	if (!f && !(f = find_node(name)))
 		return ENOENT;
 	bzero(st, sizeof (*st));
-	st->st_dev = 2;
+	st->st_dev = f->dev;
 	st->st_ino = 1 + (f - nodes);
 	st->st_mode = f->mode;
 	st->st_uid = f->uid;
@@ -533,7 +603,7 @@ done:
 /* Report the writable tree from the same node pool and kernel heap that
  * back writes. Guest statvfs uses three different record layouts. */
 int
-ram_statfs(uint32_t buf, int wide)
+ram_statfs(uint32_t buf, unsigned dev, int wide)
 {
 	size_t free = vmem_size(heap_arena, VMEM_FREE) / CHUNK_SIZE;
 	size_t blocks = free, slots = 0;
@@ -547,7 +617,7 @@ ram_statfs(uint32_t buf, int wide)
 #define RAM_STAT { .f_bsize = CHUNK_SIZE, .f_frsize = CHUNK_SIZE, \
 	.f_blocks = blocks, .f_bfree = free, .f_bavail = free, \
 	.f_files = NODE_COUNT, .f_ffree = slots, .f_favail = slots, \
-	.f_fsid = 2, .f_basetype = "tmpfs", .f_namemax = 255 }
+	.f_fsid = dev, .f_basetype = "tmpfs", .f_namemax = 255 }
 	void *dst = (void *)(uintptr_t)buf;
 	if (curproc->p_model == DATAMODEL_LP64) {
 		statvfs_t native = RAM_STAT;

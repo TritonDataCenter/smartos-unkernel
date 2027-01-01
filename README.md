@@ -388,8 +388,8 @@ source the full /lib/sdc/config.sh and /lib/sdc/usb-key.sh scripts in
 one read each.
 Opening /dev/stdin or /dev/fd/N for reading duplicates a readable
 descriptor, including pipes from Bash process substitution. Writable files
-are limited to /tmp, /etc/svc/volatile and one level of subdirectories in
-each, direct children of /var/imgadm for temporary configuration, and the
+are limited to /tmp, /etc/svc/volatile, /var/run after its mount and one
+level of subdirectories in each, direct children of /var/imgadm and the
 [SMF repository](#writable-smf-repository) during init. These files do not persist across
 reboots. The guest has no image dataset store. boot/ramfile.c
 supports 256 private files so SMF logs can coexist with SQLite journals
@@ -400,8 +400,8 @@ The guest can use futimens on volatile descriptors, including the
 boot-archive method's touch of /etc/svc/volatile/boot_archive_needs_update.
 Explicit timestamps retain nanoseconds. Automatic timestamps have one
 second resolution and reads do not update atime. Path-based utimensat
-is unsupported. The files disappear on restart. This is an in-memory tree with no
-vnode or tmpfs mount. The process heap can grow by up to 32 MiB from
+is unsupported. The files disappear on restart.
+The process heap can grow by up to 32 MiB from
 the last ELF load segment. Shrinking it currently returns ENOMEM.
 
 The command-line `make probe` still uses the independent JS UFS reader.
@@ -778,9 +778,22 @@ and attach its door before waiting for a signal. fstatat accepts absolute paths 
 optional AT_SYMLINK_NOFOLLOW. The _AT_TRIGGER flag used by find has no
 side effects on local UFS volumes. Try `find /etc -name release`.
 The read-only /etc/mnttab view supplies text and i386 mount entries for
-the root boot archive and, once mounted, the lofi device at /usr. Mount
-times use the epoch because bootstrap records no mount time. Try
-`mount` and `df -k / /usr`. Available space is zero on read-only volumes.
+the root boot archive, the lofi device at /usr and the two RAM mounts
+as they become available. Mount times use the epoch. Available space
+is zero on read-only volumes.
+
+The stock fs-minimal method mounts swap on /tmp and /var/run with the
+default tmpfs options, and retains the read-only /var/run/tzsync mapping. The guest RAM
+file adapter supplies these mountpoints with distinct device IDs. They
+share the kernel heap and node budget. Existing temporary files remain
+accessible. Custom mount options, arbitrary mountpoints and unmount are
+unsupported. In the init inspection shell, try the following commands.
+
+    svcs -H -o state,fmri svc:/system/filesystem/minimal:default
+    mount
+    df -k /tmp /var/run
+    ls -l /var/run/tzsync
+
 pread and pread64 use independent offsets for regular boot and RAM
 files. pwrite and pwrite64 support volatile files, including the
 configuration written by imgadm. They leave the shared offset unchanged

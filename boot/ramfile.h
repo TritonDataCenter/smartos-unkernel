@@ -3,10 +3,14 @@
 
 typedef struct ramfile ramfile_t;
 int ram_enable_repository(void);
+#define BOOT_TMPFS 13
+#define BOOT_RUNFS 14
+int ram_mount(const char *);
+int ram_mounted(const char *);
 int ram_symlink(const char *, const char *);
 const char *ram_link_target(const char *);
 int ram_truncate(ramfile_t *, uint32_t);
-int ram_statfs(uint32_t, int);
+int ram_statfs(uint32_t, unsigned, int);
 int ram_touch(ramfile_t *, uint32_t);
 int ram_chown(ramfile_t *, uint32_t, uint32_t);
 int ram_chmod(ramfile_t *, uint32_t);

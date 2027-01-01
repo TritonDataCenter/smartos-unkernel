@@ -288,6 +288,7 @@ test('stock init launches configd and checkpoints the archive repository byte fo
         'ipadm show-addr',
         'svcs -H -o state,fmri svc:/network/early-admin:default',
         'svcs -H -o state,fmri svc:/system/kbmd:default',
+        'svcs -H -o state,fmri svc:/system/filesystem/minimal:default',
         'svccfg -s system/filesystem/root:default setprop general/guestcheck = astring: foreground',
         'svcprop -c -p general/guestcheck system/filesystem/root:default',
         'svccfg -s system/filesystem/root:default delprop general/guestcheck',
@@ -367,6 +368,7 @@ test('stock init launches configd and checkpoints the archive repository byte fo
     const kbmd = result.attachments.find(e => e.path === '/etc/svc/volatile/kbmd/kbmd_door');
     assert.ok(kbmd && result.servers.includes(kbmd.pid));
     assert.match(result.shell.output, /\nonline\s+svc:\/system\/kbmd:default/);
+    assert.match(result.shell.output, /\nonline\s+svc:\/system\/filesystem\/minimal:default/);
     assert.match(result.shell.output, /127\.0\.0\.1\/8/);
     assert.match(result.shell.output, /::1\/128/);
     const explain = result.shell.execs.find(e => e.name === '/usr/bin/svcs' && e.argv.includes('-xv'));
@@ -2160,6 +2162,56 @@ test('positioned reads preserve shared offsets and retain the high word of pread
     assert.equal(result.exitCode, 0);
     assert.match(result.output, /ELF 32-bit/);
     assert.match(result.output, /ascii text/i);
+});
+
+test('tmpfs boot mounts reject unsupported options, duplicate mounts and cross-device moves', pi, async () => {
+    const {vm} = guest(cpu);
+    const page = new Uint8Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
+    const words = new Uint32Array(page.buffer, page.byteOffset);
+    for (const [i, text] of ['swap', '/tmp', '/var/run', 'tmpfs', '/tmp/file',
+        '/var/run/file', '/etc/mnttab', '/etc', 'size=10m', '/tmp/'].entries()) {
+        page.set(new TextEncoder().encode(text + '\0'), 32 * i);
+    }
+    await run({vm, enter({fileCall: f, methodCred, mountUfs}) {
+        const mount = (dir, options = 5000) => mountUfs(4096, dir, 384, 4192, 0, 0, options);
+        assert.equal(mount(4128, 4352), -48);
+        assert.equal(mount(4128, 8192), -14);
+        assert.equal(mount(4320), -48);
+        assert.equal(mount(4128), 0);
+        assert.equal(mount(4128), -16);
+        assert.equal(f(79, 4128), -16);
+        assert.equal(f(6, f(5, 4224, 0x502, 0o600)), 0);
+        assert.equal(f(5, 4256, 0x502, 0o600), -30);
+        assert.equal(mount(4160), 0);
+        assert.equal(f(134, 4224, 4256), -18);
+        assert.equal(f(6, f(5, 4256, 0x502, 0o600)), 0);
+        assert.equal(f(217, f(5, 4384, 0), 4608), 0);
+        assert.equal(words[128], 13);
+        assert.equal(words[134] & 0o7777, 0o1777);
+        const fd = f(5, 4288, 0);
+        assert.equal(f(54, fd, 0x6d01, 4608), 0);
+        assert.equal(words[128], 3);
+        assert.equal(methodCred(141, 15), 0);
+        assert.equal(mount(4160), -1);
+        assert.equal(f(5, 4256, 2), -13);
+    }});
+});
+
+test('stock fs-minimal mounts both RAM trees and retains the timezone sync file', pi, async () => {
+    const runtime = guest(cpu, undefined, ['/sbin/sh', '-c',
+        'export SMF_FMRI=svc:/system/filesystem/minimal:default; ' +
+        '/lib/svc/method/fs-minimal && test -f /var/run/tzsync && ' +
+        'echo ready >/var/run/status && cat /var/run/status && ' +
+        'cat /etc/mnttab && df -k /tmp /var/run']);
+    runtime.mountUsr = true;
+    const {result} = await run(runtime, 128);
+    assert.equal(result.exitCode, 0, result.output);
+    assert.deepEqual(result.failures, []);
+    assert.match(result.output, /^ready\n/);
+    for (const path of ['/tmp', '/var/run']) {
+        assert.ok(result.output.includes('swap\t' + path + '\ttmpfs\trw\t0\n'));
+        assert.match(result.output, new RegExp('^swap\\s+\\d+.*\\s' + path + '$', 'm'));
+    }
 });
 
 test('mnttab reports active UFS volumes and retries short buffers without skipping rows', pi, async () => {

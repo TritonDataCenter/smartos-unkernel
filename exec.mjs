@@ -503,8 +503,9 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
         } else if (sys?.brk32 && event === 256 && vm.ax() === 17n) {
             vm.result32(sys.brk32(app.end, args[0]));
         } else if (sys?.attachDoor && event === 256 && vm.ax() === 21n) {
+            const options = app.wide ? 0 : Number(vm.arg32(6));
             const rc = !args[0] ? sys.attachDoor(...args) :
-                zones ? await promising(sys.mountUfs)(...args) : sys.mountUfs(...args);
+                zones ? await promising(sys.mountUfs)(...args, options) : sys.mountUfs(...args, options);
             if (!rc && !args[0]) attachments.push({pid: parent?.pid ?? rootPid, path: readPath(vm, args[1])});
             vm.result32(rc);
         } else if (park && event === 256 && vm.ax() === 77n && !args[0]) {

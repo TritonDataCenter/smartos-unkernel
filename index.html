@@ -194,6 +194,7 @@ ping ::1</pre></section>
 <p><strong>Multiple terminals.</strong> Choose New tab to run up to four shells in the same guest. Processes and files are shared. Each tab keeps its own command history.</p>
 <p><strong>Background jobs.</strong> Try <code>(sleep 2; print finished) &amp; print parent</code>. You can keep typing at the prompt while the job runs.</p>
 <p><strong>Volume details.</strong> On the ZFS disk, use <code>zfs list -r -t all zones/browser</code> to see a volume and its snapshots. Use the full dataset name on older volume disks.</p>
+<p><strong>Temporary filesystems.</strong> Run init now mounts writable <code>/tmp</code> and <code>/var/run</code>. Use <code>df -k /tmp /var/run</code> to inspect their shared RAM budget.</p>
 <p><strong>64-bit services.</strong> The stock guest key management daemon now starts under SMF. Check its state with <code>svcs kbmd</code> after Run init.</p>
 <p><strong>Service directories.</strong> Boot methods can enter temporary directories by descriptor and change ownership of RAM files. Both CPU modes enforce the fixed descriptor and core limits.</p>
 <p><strong>Service identity.</strong> Process contracts now tell <code>svcadm</code> which service requested a change. The init path reaches the early network administration milestone.</p>

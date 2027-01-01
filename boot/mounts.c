@@ -9,12 +9,16 @@
 #include "lofi.h"
 #include "volume.h"
 #include "zpl.h"
+#include "ramfile.h"
 
 #define ROOT_ROW "boot_archive\t/\tufs\tro\t0\n"
 #define ROOT_SIZE (sizeof (ROOT_ROW) - 1)
 #define USR_ROW USR_DEVICE "\t/usr\tufs\tro\t0\n"
 #define ZPL_ROW(mode) "zones\t/zones\tzfs\t" mode "\t0\n"
-static char mounts[sizeof (ROOT_ROW USR_ROW ZPL_ROW("rw")) + ZPL_CHILDREN * ZPL_ROW_MAX] = ROOT_ROW;
+#define TMP_ROW "swap\t/tmp\ttmpfs\trw\t0\n"
+#define RUN_ROW "swap\t/var/run\ttmpfs\trw\t0\n"
+static char mounts[sizeof (ROOT_ROW USR_ROW TMP_ROW RUN_ROW ZPL_ROW("rw")) +
+    ZPL_CHILDREN * ZPL_ROW_MAX] = ROOT_ROW;
 
 size_t
 mount_table_size(void)
@@ -23,6 +27,14 @@ mount_table_size(void)
 	if (boot_volume("/usr") == USR_FS) {
 		bcopy(USR_ROW, mounts + end, sizeof (USR_ROW) - 1);
 		end += sizeof (USR_ROW) - 1;
+	}
+	if (ram_mounted("/tmp")) {
+		bcopy(TMP_ROW, mounts + end, sizeof (TMP_ROW) - 1);
+		end += sizeof (TMP_ROW) - 1;
+	}
+	if (ram_mounted("/var/run")) {
+		bcopy(RUN_ROW, mounts + end, sizeof (RUN_ROW) - 1);
+		end += sizeof (RUN_ROW) - 1;
 	}
 	if (zpl_mounted()) {
 		bcopy(zpl_readonly() ? ZPL_ROW("ro") : ZPL_ROW("rw"),
@@ -54,7 +66,9 @@ mount_table_ioctl(size_t *off, unsigned cmd, uint32_t arg)
 {
 	size_t end = mount_table_size();
 	if (cmd == MNTIOC_NMNTS) {
-		uint32_t count = 1 + (boot_volume("/usr") == USR_FS) + zpl_mounted() + zpl_child_count();
+		uint32_t count = 1 + (boot_volume("/usr") == USR_FS) +
+		    ram_mounted("/tmp") + ram_mounted("/var/run") +
+		    zpl_mounted() + zpl_child_count();
 		return copyout(&count, (void *)(uintptr_t)arg, sizeof (count)) ? -EFAULT : 0;
 	}
 	if (cmd != MNTIOC_GETMNTENT && cmd != MNTIOC_GETEXTMNTENT)
@@ -97,8 +111,13 @@ mount_table_ioctl(size_t *off, unsigned cmd, uint32_t arg)
 		}
 	}
 	row[n - 1] = 0;
+	const char *path = row + strlen(row) + 1;
 	if (dev == ZPL_FS)
-		dev = zpl_device(row + strlen(row) + 1);
+		dev = zpl_device(path);
+	else if (!strcmp(path, "/tmp"))
+		dev = BOOT_TMPFS;
+	else if (!strcmp(path, "/var/run"))
+		dev = BOOT_RUNFS;
 	fields[wide ? 11 : 6] = dev;
 	size_t size = 5 * (wide ? 8 : 4);
 	if (cmd == MNTIOC_GETEXTMNTENT)
