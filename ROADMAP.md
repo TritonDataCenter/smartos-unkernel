@@ -105,6 +105,9 @@ test environment in [performance notes](PERFORMANCE.md).
 - [x] Import pinned base-64-lts 24.4.1 with Rust `imgadm import` and a
   paced local Wisp source in Node. Check the persisted manifest digest,
   snapshot GUID and cloned release file after a cold restart.
+- [x] Install the pinned base image offline in Chromium using Storage and
+  a 512 MiB kernel heap. Reopen the disk, check the digest and snapshot
+  GUID and read the release file from a clone.
 - [ ] Verify the full import in a browser with a real relay.
 
 1. Run `vmadm create` with a joyent-brand manifest. Check the zone through

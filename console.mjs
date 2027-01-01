@@ -39,8 +39,20 @@ function step(text, busy = false) {
 // Only this explicit reboot shares selected files with the current image.
 // Closing Settings, changing images and normal restarts discard the batch.
 let selected = [];
+const install = $('installCommand'), example = install.textContent;
+let sessionExample = example;
+function installExample(files) {
+    const manifest = files.find(f => /\.json$/i.test(f.name));
+    const dataset = files.find(f => /\.gz$/i.test(f.name));
+    if (files.length !== 2 || !manifest || !dataset) return example;
+    // Only interpolate portable file names accepted by the worker.
+    try { validateFiles(files, heapSize()); } catch { return example; }
+    return 'imgadm install -m /var/tmp/' + manifest.name + ' -f /var/tmp/' +
+        dataset.name + '\nimgadm list';
+}
 function resetFiles() {
     selected = [];
+    install.textContent = sessionExample;
     $('copyFiles').disabled = true;
     $('fileStatus').textContent = '';
 }
@@ -53,6 +65,7 @@ $('pickFiles').onclick = () => {
         resetFiles();
         if (!picker.files.length) return;
         selected = Array.from(picker.files);
+        install.textContent = installExample(selected);
         $('fileStatus').textContent = selected.map(f => f.name).join(', ');
         $('copyFiles').disabled = false;
     };
@@ -75,6 +88,7 @@ $('copyFiles').onclick = () => {
 };
 
 function run(interactive = false, batch = []) {
+    sessionExample = installExample(batch);
     resetFiles();
     $('localFiles').hidden = !file;
     cancelTransfer();

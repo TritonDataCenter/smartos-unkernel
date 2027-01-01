@@ -96,7 +96,7 @@ def stage_image(page):
 
 
 def install_image(page):
-    data = stage_image(page)
+    data = base64.b64decode(Path(__file__).with_name('source-before.zfs.gz.b64').read_bytes())
     uuid = holder.removeprefix('zones/').removesuffix('-partial')
     manifest = json.dumps({
         'v': 2, 'uuid': uuid, 'owner': '00000000-0000-0000-0000-000000000000',
@@ -104,8 +104,20 @@ def install_image(page):
         'state': 'active', 'public': True, 'disabled': False,
         'files': [{'sha1': hashlib.sha1(data).hexdigest(), 'size': len(data), 'compression': 'gzip'}]
     })
-    command(page, f"print -r -- '{manifest}' >/tmp/manifest")
-    command(page, 'imgadm install -m /tmp/manifest -f /tmp/fixture.gz')
+    page.locator('#storage').click()
+    with page.expect_file_chooser() as picker:
+        page.locator('#pickFiles').click()
+    picker.value.set_files([
+        {'name': 'fixture.gz', 'mimeType': 'application/gzip', 'buffer': data},
+        {'name': 'image.json', 'mimeType': 'application/json', 'buffer': manifest.encode()}
+    ])
+    line = page.locator('#installCommand').text_content().splitlines()[0]
+    assert line == 'imgadm install -m /var/tmp/image.json -f /var/tmp/fixture.gz'
+    page.locator('#copyFiles').click()
+    expect(page.locator('#steps')).to_contain_text('Copied to /var/tmp', timeout=90000)
+    expect(page.locator('#command')).to_be_focused(timeout=90000)
+    assert page.locator('#installCommand').text_content().splitlines()[0] == line
+    command(page, line)
     check_image_metadata(page)
 
 

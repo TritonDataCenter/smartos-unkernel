@@ -153,8 +153,12 @@ cat /zones/note</pre>
 <p id="fileStatus" role="status"></p>
 <details><summary>Install a local SmartOS image</summary>
 <p>Choose a 512 MiB heap in Machine, attach a ZFS disk and select the image manifest and compressed dataset together. Use the Rust tools image. Create the pool only if the disk is blank. Adjust the names below to match your files.</p>
-<pre>imgadm install -m /var/tmp/base-64-lts.json -f /var/tmp/base-64-lts.zfs.gz
+<pre id="installCommand">imgadm install -m /var/tmp/base-64-lts.json -f /var/tmp/base-64-lts.zfs.gz
 imgadm list</pre>
+<p>For base-64-lts 24.4.1, reopen the disk after restart and inspect a read-only clone. Choose an unused clone name.</p>
+<pre>imgadm get 2f1dc911-6401-4fa4-8e9d-67ea2e39c271
+zfs clone zones/2f1dc911-6401-4fa4-8e9d-67ea2e39c271@final zones/guest
+cat /zones/guest/root/etc/release</pre>
 </details>
 </section>
 <h3>Configure a zone</h3>
@@ -218,6 +222,7 @@ ping ::1</pre></section>
 <p><strong>Zone updates.</strong> Edit an existing configuration with <code>zonecfg -R /zones -z demo "set autoboot=true; verify; commit"</code>. The stock tool now uses a ZFS hard link for its backup.</p>
 <p><strong>Persistent zone configuration.</strong> With a mounted pool, use <code>zonecfg -R /zones</code> to keep a joyent configuration across restarts. See Storage for the commands. Installation and boot are still pending.</p>
 <p><strong>Guest API responses.</strong> The Browser tab can now display JSON and chunked responses up to 1 MiB.</p>
+<p><strong>Offline image install.</strong> Chromium installed base-64-lts 24.4.1 from local files and read a clone after restart. Choose a JSON manifest and a gzip dataset in Storage to see the command with their file names.</p>
 <p><strong>Local files.</strong> Open Storage after starting a shell. Choose files and select <strong>Reboot with files</strong> to copy them into <code>/var/tmp</code> for one session.</p>
 <p><strong>Guest styles.</strong> Select <strong>Load styles</strong> above a guest page for basic colors, fonts and alignment from its first local stylesheet. Scripts stay disabled.</p>
 <p><strong>Guest images.</strong> See PNGs served by your guest. Select <strong>Load image</strong> above a page to fetch a picture from the same guest port, or enter its address directly.</p>

@@ -297,6 +297,12 @@ the zones pool once on a blank disk. Adjust the names as needed.
     imgadm install -m /var/tmp/base-64-lts.json -f /var/tmp/base-64-lts.zfs.gz
     imgadm list
 
+With exactly one .json and one .gz file selected, Storage shows the
+command for those names before and after the file-copy reboot. The page never
+executes it automatically. The Chromium preview installed base-64-lts
+24.4.1 and a fresh browser process verified the saved manifest digest,
+snapshot GUID and the release file on a read-only clone.
+
 To exercise staging with Playwright after building the site, run
 `PI=/path/to/boot_archive python3 tests/staging.py`.
 
