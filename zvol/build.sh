@@ -36,6 +36,7 @@ native zvol/read.c read
 [ "$mode" = "build" ] || exit 0
 stub libzpool dmu_recv_begin dmu_recv_stream dmu_recv_end dsl_prop_set_string dsl_prop_set_int \
     spa_strdup dmu_objset_is_snapshot dmu_objset_id dmu_objset_snap_cmtime dsl_dataset_snapshot dmu_objset_ds dmu_free_range dmu_object_free dmu_object_alloc dmu_tx_hold_bonus dmu_tx_hold_zap dmu_tx_hold_free zap_add \
+    dmu_objset_userspace_present dsl_prop_get_int_ds dmu_tx_hold_sa sa_bulk_update dmu_buf_hold \
     dsl_dir_set_quota dsl_destroy_head sa_setup sa_handle_get sa_handle_destroy sa_lookup sa_size \
     dmu_objset_space dsl_prop_get zap_cursor_advance zap_cursor_fini \
     zap_cursor_init_serialized zap_cursor_retrieve zap_cursor_serialize \

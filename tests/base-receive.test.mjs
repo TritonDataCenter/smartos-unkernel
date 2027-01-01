@@ -123,4 +123,27 @@ test('receive a full SmartOS base image on a disposable pool', {
     assert.match(await shell(release), /SmartOS x86_64/);
     assert.match(await shell('echo unsafe >/zones/readback/bad || echo refused'), /Read-only file system/);
     assert.match(await shell(release), /SmartOS x86_64/);
+
+    // Only an explicit rw mount of a clone allows single-block appends.
+    const file = root + '/etc/hosts';
+    const mount = 'zfs unmount zones/readback && zfs mount -o rw zones/readback && ';
+    const before = '/zones/readback/.zfs/snapshot/before/root/etc/inet/hosts';
+    await shell('zfs snapshot zones/readback@before');
+    const entry = '192.0.2.11 testclone';
+    await shell(mount + 'echo "' + entry + '" >>' + file);
+    // The next kernel sees the update but the write opt-in has expired.
+    const saved = hosts + entry + '\n';
+    assert.equal(await shell('cat ' + file), saved);
+    assert.match(await shell('echo unsafe >>' + file + ' || echo refused'), /Read-only file system/);
+    const refused = await shell(mount + 'cd ' + root + ' || exit 1\n' + [
+        'echo unsafe >etc/hosts', 'echo unsafe >>new', 'echo unsafe >>etc/resolv.conf',
+        'echo unsafe >>' + before, 'cat etc/passwd >>etc/hosts', 'rm etc/hosts'
+    ].map(cmd => '(' + cmd + ') && exit 1 || echo refused').join('\n'));
+    assert.equal(refused.match(/^refused$/gm)?.length, 6, refused);
+    assert.match(refused, /Operation not supported/);
+    assert.match(refused, /File too large/);
+    assert.equal(await shell('cat ' + file), saved);
+    assert.equal(await shell('cat ' + before), hosts);
+    await shell('zfs clone zones/base@snap89562 zones/original');
+    assert.equal(await shell('cat /zones/original/root/etc/hosts'), hosts);
 });

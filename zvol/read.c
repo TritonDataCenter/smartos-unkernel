@@ -1,4 +1,4 @@
-/* Resolve paths in legacy and read-only SA filesystems. Reject other object
+/* Resolve paths in legacy and SA filesystems. Reject other object
  * types before reading their bonus data as a legacy znode. */
 #include <sys/types.h>
 #include <sys/param.h>
@@ -181,6 +181,7 @@ read_dir(objset_t *os, struct zvol_query *q)
 }
 
 #include "ctldir.h"
+#include "append.h"
 
 int
 zpl_query(struct zvol_query *q)
@@ -233,8 +234,11 @@ zpl_query(struct zvol_query *q)
 		if (!*path) {
 			uint64_t version;
 			error = zap_lookup(os, MASTER_NODE_OBJ, ZPL_VERSION_STR, 8, 1, &version);
-			if (!error && version == ZPL_VERSION_SA)
-				q->zp.nomount |= ZPL_READONLY;
+			if (!error && version == ZPL_VERSION_SA) {
+				q->zp.nomount |= ZPL_IMAGE;
+				if (writable_clone(os))
+					q->zp.nomount |= ZPL_CAN_APPEND;
+			}
 		}
 	} else if (!error && q->op == ZQ_READLINK) {
 		error = readlink_sa(os, q);

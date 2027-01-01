@@ -167,6 +167,11 @@ inspect(void)
 	import_pool(fd, !writable);
 	do {
 		q.op &= ~ZQ_RW;
+		if (q.op == ZQ_APPEND_SA) {
+			extern int append_sa(struct zvol_query *);
+			q.error = writable ? append_sa(&q) : ENOTSUP;
+			continue;
+		}
 		if (q.op == ZQ_DROP_HOLDER) {
 			extern int drop_empty_holder(const char *);
 			q.error = ENOTSUP;

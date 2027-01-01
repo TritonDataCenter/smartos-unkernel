@@ -54,6 +54,8 @@ test environment in [performance notes](PERFORMANCE.md).
   and verify its snapshot GUID after restart. The test decompresses the stream in Node.
 - [x] Read a ZPL v5 clone of the base image after restart. Verify its release file,
   follow relative links within the dataset and refuse writes to the read-only mount.
+- [x] Opt a ZPL v5 clone into [single-block appends](ZPL.md#receive-a-full-filesystem-stream)
+  and verify the saved hosts file and unchanged snapshot after restart.
 - [ ] Import the pool directly in the kernel.
 - [x] Expose quota, export, import and recovery controls. Test out-of-space
   errors, two tabs competing for one disk and interrupted writes.

@@ -48,7 +48,7 @@ unsigned
 zpl_image_prefix(const char *path)
 {
 	struct child_mount *m = find_mount(path);
-	return m && m->image && m->readonly ? m->len : 0;
+	return m && m->image ? m->len : 0;
 }
 
 unsigned
@@ -68,7 +68,7 @@ zpl_ro(const char *path)
 }
 
 static int
-child_mount(const char *src, const char *dst, unsigned flags, int automatic)
+child_mount(const char *src, const char *dst, unsigned flags, int automatic, int rw)
 {
 	if (!zpl_mounted() || strncmp(dst, ZPL_ROOT "/", sizeof (ZPL_ROOT)) ||
 	    !dst[sizeof (ZPL_ROOT)] ||
@@ -96,24 +96,30 @@ child_mount(const char *src, const char *dst, unsigned flags, int automatic)
 		return -EIO;
 	if (q.error)
 		return -q.error;
-	unsigned policy = q.zp.nomount & ~ZPL_READONLY;
+	unsigned policy = q.zp.nomount & ~(ZPL_IMAGE | ZPL_CAN_APPEND);
 	if (!S_ISDIR(q.zp.mode) || policy == ZPL_NEVER ||
 	    (automatic && policy == ZPL_MANUAL))
 		return -EINVAL;
+	/* A received image stays read-only on auto and default mounts.
+	 * Only explicit -o rw may opt a writable clone into SA append. */
+	int image = q.zp.nomount & ZPL_IMAGE;
+	int ro = zpl_readonly() || (flags & MS_RDONLY);
+	if (image && rw && (ro || !(q.zp.nomount & ZPL_CAN_APPEND)))
+		return -EROFS;
 	struct child_mount *m = children;
 	while (m->len)
 		m++;
 	m->len = strlcpy(m->path, dst, sizeof (m->path));
-	m->image = q.zp.nomount & ZPL_READONLY;
-	m->readonly = zpl_readonly() || m->image || (flags & MS_RDONLY);
+	m->image = image;
+	m->readonly = ro || (image && !rw);
 	count++;
 	return 0;
 }
 
 int
-zpl_child_mount(const char *src, const char *dst, unsigned flags)
+zpl_child_mount(const char *src, const char *dst, unsigned flags, int rw)
 {
-	return child_mount(src, dst, flags, 0);
+	return child_mount(src, dst, flags, 0, rw);
 }
 
 int
@@ -144,7 +150,7 @@ zpl_restore_children(void)
 			break;
 		char dst[ZPL_PATH_MAX] = "/";
 		if (strlcat(dst, q.name, sizeof (dst)) < sizeof (dst))
-			(void) child_mount(q.name, dst, 0, 1);
+			(void) child_mount(q.name, dst, 0, 1, 0);
 	}
 }
 

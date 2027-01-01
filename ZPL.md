@@ -183,20 +183,38 @@ fresh kernel, reads the SmartOS release file and verifies that creating
 a file fails with a read-only filesystem error.
 
 Received ZPL v5 children use the guest libzpool system attribute (SA)
-table and mount read-only, including clones. For example, after receiving
+table and mount read-only by default, including clones. For example, after receiving
 the pinned stream as zones/base, run
 
     zfs clone zones/base@snap89562 zones/readback
     cat /zones/readback/root/etc/release
 
-Read-only ZPL v5 image mounts follow relative symlinks in file and
+ZPL v5 image mounts follow relative symlinks in file and
 directory paths. For example, `readlink /zones/readback/root/etc/hosts`
 returns `inet/hosts` and `cat /zones/readback/root/etc/hosts` reads
 that file. The clone's `root/bin` points at `./usr/bin` and remains
 dangling until the zone's `/usr` is available. Absolute targets, paths
 that leave the dataset or enter its snapshot tree through a link, and
 more than 20 link expansions fail. The browser-created ZPL v2 datasets
-remain writable. Modifying SA files and booting a zone are unsupported.
+remain writable.
+
+To append to the hosts file on this disposable clone, run
+
+    zfs unmount zones/readback
+    zfs mount -o rw zones/readback
+    echo '192.0.2.11 testclone' >>/zones/readback/root/etc/hosts
+    cat /zones/readback/root/etc/hosts
+
+The record survives restart. The clone returns to a read-only mount at
+restart. Only root may append, and only to a nonempty, single-link SA
+regular file owned by root with mode 0644, a trivial ACL and ordinary
+file flags. The write must fit in its existing data block and one 64 KiB
+request. The helper updates bytes, size, modification and change times,
+and archive flags in one transaction and waits for sync. File creation,
+replacement, truncation, deletion, ACL changes and zone boot remain
+unsupported on these images. Source images and snapshots stay read-only.
+The helper refuses a read-only dataset and cannot update a dataset with
+complete userspace accounting because libzpool lacks the ZPL callback.
 
     BASE_ZFS=build/base-64-lts.zfs.gz PI=/path/to/boot_archive node --experimental-wasm-jspi --test tests/base-receive.test.mjs
 

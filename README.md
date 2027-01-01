@@ -340,7 +340,8 @@ larger heap. Rust imgadm can install the small gzip-compressed filesystem
 fixture in tests/source-before.zfs.gz.b64. The guest receives the stream,
 renames the snapshot to @final and removes the empty holder. The full base-64-lts 24.4.1
 image has passed a paced local import and offline install in Node and Chromium.
-Its v5 clone is read-only. Booting a zone remains unverified.
+Its v5 clone mounts read-only by default. The [explicit writable mount](ZPL.md#receive-a-full-filesystem-stream)
+permits single-block appends to eligible files. Booting a zone remains unverified.
 
 After building the site, run
 `IMGADM_INSTALL=1 PI=/path/to/rust.ufs python3 tests/zones.py`

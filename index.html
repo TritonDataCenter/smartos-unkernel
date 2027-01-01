@@ -166,6 +166,12 @@ imgadm list</pre>
 <pre>imgadm get 2f1dc911-6401-4fa4-8e9d-67ea2e39c271
 zfs clone zones/2f1dc911-6401-4fa4-8e9d-67ea2e39c271@final zones/guest
 cat /zones/guest/root/etc/release</pre>
+<p>To test an append on this disposable clone, save a snapshot first. An explicit read-write mount allows small appends to eligible existing files only. The clone returns to read-only on restart.</p>
+<pre>zfs snapshot zones/guest@before
+zfs unmount zones/guest &amp;&amp; zfs mount -o rw zones/guest
+echo '192.0.2.11 testclone' &gt;&gt;/zones/guest/root/etc/hosts
+cat /zones/guest/root/etc/hosts
+cat /zones/guest/.zfs/snapshot/before/root/etc/inet/hosts</pre>
 </details>
 <h3>Save a file from the shell</h3>
 <p>At the main shell prompt, put a regular file up to 8 MiB in <code>/var/tmp</code>. For example, run <code>uname -a &gt; /var/tmp/system.txt</code>.</p>
@@ -301,9 +307,10 @@ zvolctl read 0 5</pre>
 <p><strong>Import cleanup.</strong> After a failed image import, <code>imgadm</code> can delete its empty temporary ZFS dataset so a retry can reuse the name. A dataset with files is preserved.</p>
 <p><strong>ZFS rename.</strong> Rename a filesystem or its snapshot with <code>zfs rename</code>. You can now move a received image into place and clone its <code>@final</code> snapshot.</p>
 <p><strong>File downloads.</strong> Open Storage to save a file from <code>/var/tmp</code> without restarting. The limit is 8 MiB per file.</p>
-<p><strong>SmartOS image files.</strong> Mount modern ZPL v5 clones read-only. Read relative links such as <code>root/etc/hosts</code> inside the same dataset with <code>cat</code>. Inspect the target with <code>readlink</code>. Running a zone still requires more work.</p>
+<p><strong>Image clone writes.</strong> On a disposable ZPL v5 clone, an explicit <code>zfs mount -o rw</code> allows root to append within a single block of certain existing files. See Storage for an example. Creation and replacement remain unsupported on these clones.</p>
+<p><strong>SmartOS image files.</strong> Modern ZPL v5 clones mount read-only by default. Read relative links such as <code>root/etc/hosts</code> inside the same dataset with <code>cat</code>. Inspect the target with <code>readlink</code>. Running a zone still requires more work.</p>
 <p><strong>Large ZFS streams.</strong> The receiver gets more execution time as data arrives. A tool-level test received the full base-64-lts stream and verified the snapshot after restart. Node and Chromium imported the full base image with a local Wisp test source and a 512 MiB heap. After restarting offline, both read the release file from a clone. A public relay is still pending.</p>
-<p><strong>ZFS receive.</strong> Use <code>zfs receive -u zones/target &lt;/tmp/stream</code> with a trusted full filesystem stream, or pipe a decompressor into the command. Full base image installation remains in progress.</p>
+<p><strong>ZFS receive.</strong> Use <code>zfs receive -u zones/target &lt;/tmp/stream</code> with a trusted full filesystem stream, or pipe a decompressor into the command.</p>
 <p><strong>ZFS staging datasets.</strong> Create a child with <code>zfs create -o canmount=noauto -o quota=1G zones/stage</code>. It stays unmounted across restarts until you run <code>zfs mount zones/stage</code>.</p>
 <p><strong>Image cache.</strong> A mounted zones pool now protects the parent directory of the persistent image catalog from removal.</p>
 <p><strong>Import metadata.</strong> Rust <code>imgadm</code> now saves a temporary image manifest and asks ZFS for a staging dataset. It removes the manifest when dataset creation fails.</p>

@@ -50,7 +50,7 @@ follow_leaf(int call, unsigned flags)
 	    call == SYS_access || call == SYS_statvfs || call == SYS_statvfs64;
 }
 
-/* Resolve links only inside read-only image mounts. Insert the target
+/* Resolve links only inside image mounts. Insert the target
  * before the unconsumed suffix, then check each new component normally. */
 static int
 image_link(char *name, char *part, char *end, unsigned *floor, unsigned *links)
@@ -187,9 +187,11 @@ request(unsigned op, const char *name, uint64_t object, uint64_t off, uint64_t s
 	q.cookie = off;
 	q.size = size;
 	q.zp = (struct zvol_stat){ .mtime = gethrestime_sec() };
+	if (op == ZQ_APPEND_SA)
+		return zvol_mutate(&q);
 	if (op == ZQ_LINK || op == ZQ_UNLINK || op == ZQ_RMDIR || op == ZQ_RENAME ||
 	    op == ZQ_CHMOD || op == ZQ_MKDIR || op == ZQ_OPEN || op == ZQ_WRITE || op == ZQ_TRUNCATE)
-		return zvol_mutate(&q);
+		return zpl_image_prefix(name) ? EROFS : zvol_mutate(&q);
 	if (zvol_query(&q))
 		return EIO;
 	return q.error;
@@ -202,7 +204,7 @@ __attribute__((import_module("user"), import_name("reg32")))
 extern uint32_t reg32(unsigned);
 
 static int
-mount_options(unsigned *flags)
+mount_options(unsigned *flags, int *rw)
 {
 	uint64_t sp = reg32(UESP), addr;
 	uint32_t size;
@@ -226,7 +228,9 @@ mount_options(unsigned *flags)
 		return EFAULT;
 	if (!strcmp(options, "ro"))
 		*flags |= MS_RDONLY;
-	else if (*options && strcmp(options, "rw"))
+	else if (!strcmp(options, "rw"))
+		*rw = 1;
+	else if (*options)
 		return ENOTSUP;
 	return 0;
 }
@@ -238,11 +242,12 @@ zpl_mount(const char *src, const char *dst, unsigned flags)
 		return -ENOTSUP;
 	if (curproc->p_cred->cr_uid)
 		return -EPERM;
-	int error = flags & MS_OPTIONSTR ? mount_options(&flags) : 0;
+	int rw = 0;
+	int error = flags & MS_OPTIONSTR ? mount_options(&flags, &rw) : 0;
 	if (error)
 		return -error;
 	if (strcmp(src, "zones") || strcmp(dst, ZPL_ROOT))
-		return zpl_child_mount(src, dst, flags);
+		return zpl_child_mount(src, dst, flags, rw);
 	if (mounted || zpl_busy(ZPL_ROOT))
 		return -EBUSY;
 	error = request(ZQ_STAT, ZPL_ROOT, 0, 0, 0);
@@ -445,6 +450,11 @@ zpl_open(const char *name, unsigned flags, unsigned mode, struct stat64_32 *st)
 		return EROFS;
 	if ((flags & O_TRUNC) && acc == O_RDONLY)
 		return EINVAL;
+	if (zpl_image_prefix(name) && (err || acc != O_RDONLY)) {
+		if (err || !(flags & O_APPEND) || (flags & O_TRUNC) || curproc->p_cred->cr_uid)
+			return EROFS;
+		return request(ZQ_APPEND_SA, name, st->st_ino, st->st_size, 0);
+	}
 	if (!err && !(flags & O_TRUNC))
 		return S_ISREG(st->st_mode) ? 0 : ENOTSUP;
 	if (curproc->p_cred->cr_uid != 0)
@@ -468,6 +478,11 @@ zpl_io(const char *name, ino_t ino, int write, int append, size_t *pos,
 		return 0;
 	if ((uint64_t)buf + n > 1ULL << 32)
 		return -EFAULT;
+	int image = write && zpl_image_prefix(name);
+	if (image && (!append || curproc->p_cred->cr_uid))
+		return -EROFS;
+	if (image && n > sizeof (q.packed))
+		return -EFBIG;
 	uint64_t off = *pos;
 	if (write && append) {
 		int err = request(ZQ_STAT, name, 0, 0, 0);
@@ -481,7 +496,7 @@ zpl_io(const char *name, ino_t ino, int write, int append, size_t *pos,
 		void *addr = (void *)(uintptr_t)(buf + done);
 		if (write && copyin(addr, q.packed, chunk))
 			return done ? (int)done : -EFAULT;
-		int err = request(write ? ZQ_WRITE : ZQ_READ, name, ino, off, chunk);
+		int err = request(image ? ZQ_APPEND_SA : write ? ZQ_WRITE : ZQ_READ, name, ino, off, chunk);
 		if (!err && (q.size > chunk || (write && !q.size)))
 			err = EIO;
 		if (!err && !write && q.size && copyout(q.packed, addr, q.size))

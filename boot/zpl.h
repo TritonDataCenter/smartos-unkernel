@@ -29,7 +29,7 @@ extern unsigned zpl_prefix(const char *);
 extern unsigned zpl_image_prefix(const char *);
 extern unsigned zpl_device(const char *);
 extern int zpl_ro(const char *);
-extern int zpl_child_mount(const char *, const char *, unsigned);
+extern int zpl_child_mount(const char *, const char *, unsigned, int);
 extern int zpl_child_unmount(const char *);
 extern int zpl_mkdir(const char *, unsigned);
 extern void zpl_restore_children(void);
