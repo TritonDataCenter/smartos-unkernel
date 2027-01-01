@@ -7,6 +7,7 @@
 #include <sys/cred_impl.h>
 #include "zfs.h"
 #include "disk.h"
+#include "doors.h"
 #include "zpl.h"
 #include "../zvol/staging.h"
 #include "../zvol/device.h"
@@ -304,6 +305,9 @@ boot_zfs_ioctl(unsigned cmd, uint32_t addr)
 	if (cmd == ZFS_IOC_CLONE || cmd == ZFS_IOC_CREATE || cmd == ZFS_IOC_SNAPSHOT) {
 		zc.zc_nvlist_dst_filled = B_FALSE;
 		int error = change_dataset(cmd, &zc);
+		if (!error && cmd != ZFS_IOC_SNAPSHOT)
+			return zfs_history_event(zc.zc_name,
+			    cmd == ZFS_IOC_CLONE ? "clone" : "create");
 		if (zc.zc_nvlist_dst_filled && copyout(&zc, user, sizeof (zc)))
 			return -EFAULT;
 		return -error;

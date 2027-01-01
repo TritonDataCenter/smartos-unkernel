@@ -225,7 +225,7 @@ until a peer wakes and retries the same exit. An untimed pipe still needs
 a producer or consumer to make progress.
 Pipe watches track read and write edges independently. Sixteen pipe
 pairs allow four vminfod watchers to each open stdin, stdout and stderr.
-The service still needs ZFS history events.
+The service waits for all four watchers before it loads the VM inventory.
 IPv4 TCP streams support read and write watches and vectored writes.
 Unbounded sleeps without a runnable peer remain unsupported.
 
@@ -918,9 +918,13 @@ The SmartOS vminfod method starts the amd64 daemon through ctrun.
 Its fswatcher worker blocks on input and its main thread calls
 `thr_join(0)`. The scheduler lets vminfod run while the watcher waits.
 The daemon starts three sysevent subscribers for zone status, zone
-configuration and ZFS history. The zone status subscriber can register a callback.
-A second watcher listens for configuration changes. The ZFS history
-feed still needs registration and delivery.
+configuration and ZFS history. All three register callback doors.
+The Rust daemon logs `global watchers ready` once it has received
+readiness from them and fswatcher. A pending /dev/poll wait lets
+its pipe worker answer requests and block again on stdin. File
+associations still return ENOTSUP. The daemon can now request
+the zone inventory, but the init worker can run out of child slots
+when it tries to launch zoneadm.
 VM management remains unavailable. At forksys, the worker copies the stopped kwemu instance into a second instance. Like
 Unkernel's snapshot handling of free pages, it skips untouched RAM.
 Before resuming the child it clears private anonymous pages marked with
@@ -1086,8 +1090,17 @@ subscriber for all EC_zone subclasses. Its door enqueues the event
 and wakes a separate handler thread. The worker runs that thread before
 acknowledging the post. Restart the session to clear the watcher.
 
-This path bypasses the syseventd publisher cache. General publisher
-registration, replay and ZFS history delivery remain unsupported.
+A separate watcher can run alongside EC_zone. Start it with
+`/usr/sbin/sysevent -rj EC_zfs ESC_ZFS_history_event`.
+A successful `zfs create` or `zfs clone` emits a best-effort history
+record with the pool, dataset name, operation and timestamp. The
+browser bridge posts the event after the ZFS operation commits.
+Failed creates and other operations, including snapshots, renames
+and receives, do not emit events. Use `ZFS_HISTORY=1 ZONECFG=1`
+with the test below to exercise both subscribers on an empty disk.
+
+Each class supports one listener. This path bypasses the syseventd
+publisher cache. General publisher registration and replay remain unsupported.
 A configuration event does not indicate that a zone has started.
 Use `ZONECFG=1 PI=/path/to/boot_archive python3 tests/zones.py` to
 verify the two events and the saved configuration after restart.

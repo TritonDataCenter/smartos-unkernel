@@ -8,7 +8,8 @@ struct boot_door {
 };
 int legacy_registration(uint32_t, uint32_t, uint32_t);
 int legacy_post(uint32_t, uint32_t, uint32_t);
-struct boot_door *legacy_listener(const char *);
+struct boot_door *legacy_listener(const char *, const char *);
+int zfs_history_event(const char *, const char *);
 void legacy_events_exit(void);
 int boot_events(unsigned, uint32_t);
 int begin_event(struct boot_door *, const void *, unsigned);

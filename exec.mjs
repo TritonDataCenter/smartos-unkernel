@@ -222,10 +222,10 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
         restoreParent();
         return true;
     }
-    function dispatchDoor(pid, legacy = false) {
+    function dispatchDoor(pid, legacy = false, committed = false) {
         const server = servers.get(pid);
         if (!server) throw Error('Missing door server address space');
-        caller = {vm, app, linker, fds, mappings, server, pid, legacy, tid: sys.identity(164)};
+        caller = {vm, app, linker, fds, mappings, server, pid, legacy, committed, tid: sys.identity(164)};
         ({vm, app, linker, fds, mappings} = server);
         runtime.vm = vm;
         const sp = Number(sys.dispatchCall(server.args[3], server.args[4]));
@@ -234,7 +234,7 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
             ({vm, app, linker, fds, mappings} = caller);
             runtime.vm = vm;
             caller = undefined;
-            vm.result32(sp);
+            vm.result32(committed ? 0 : sp);
         } else vm.doorFrame(sp);
     }
     function runWaiter() {
@@ -327,7 +327,7 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
             vm.switchLwp(from, to);
             return true;
         }
-        return (runtime?.mountUsr || readLine) && blockProcess();
+        return (runtime?.mountUsr || readLine || (initTrace && parent && !write)) && blockProcess();
     }
     async function blockProcess() {
         const next = nextChild();
@@ -516,6 +516,7 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
                     vm.result32(rc);
                     continue;
                 }
+                const committed = caller.committed;
                 caller.server.args = args;
                 ({vm, app, linker, fds, mappings} = caller);
                 runtime.vm = vm;
@@ -525,7 +526,7 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
                     runtime.progress?.(events, 'Completed door calls · ' + doorCalls +
                         '\nInstructions retired by kwemu · ' + instructions);
                 }
-                vm.result32(result);
+                vm.result32(committed ? 0 : result);
                 continue;
             }
         }
@@ -836,6 +837,10 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
             if (diskCall && ((call === 54 && (args[1] >>> 8) === 0x5a) ||
                 ([3, 4, 54, 58, 173, 174, 222, 223].includes(call) && sys.diskFd(params[0])))) {
                 const response = await diskCall(call, ...params);
+                if (call === 54 && response > 0 && (args[1] === 0x5a17 || args[1] === 0x5a42)) {
+                    dispatchDoor(response, true, true);
+                    continue;
+                }
                 if (response === -11 && call === 54 && args[1] === 0x5a1b &&
                     !caller && await blockProcess()) continue;
                 vm.result32(response);
@@ -899,6 +904,9 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
             }
             if (call === 54 && result === -11 && args[1] === 0xd001) {
                 const from = Number(sys.identity(164));
+                // Before sleeping in /dev/poll give a pipe worker a chance
+                // to consume commands and write its reply.
+                if (!caller && nextChild()?.delay === 0n && await blockProcess()) continue;
                 const inspect = initTrace && !runtime?.network && !caller;
                 const to = await promising(sys.waitDevpoll)(args[0], args[2], inspect);
                 if (inspect && to === -62) {

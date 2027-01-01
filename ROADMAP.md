@@ -92,7 +92,9 @@ test environment in [performance notes](PERFORMANCE.md).
   subscriber door. Check two JSON responses and a subsequent shell command.
 - [x] Deliver legacy EC_zone create and sync events from stock zonecfg.
   Verify the watcher output and the saved configuration after a restart.
-- [ ] Produce native zone status changes and deliver the ZFS history events
+- [x] Report successful dataset creates and clones to the ZFS history
+  watcher. Verify all four vminfod watchers register during startup.
+- [ ] Produce native zone status changes and cover other ZFS history events
   used by vminfod. Its service status alone cannot prove readiness.
 - [ ] Complete startup, restart a service and verify a local vminfod endpoint.
 

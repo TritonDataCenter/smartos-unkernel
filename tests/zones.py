@@ -43,6 +43,17 @@ def command(page, line, success=True):
     return data
 
 
+def check_history(output, action, dataset):
+    events = [json.loads(line) for line in output.splitlines() if line.startswith('{')]
+    assert len(events) == 1, output
+    event = events[0]
+    assert event['class'] == 'EC_zfs' and event['subclass'] == 'ESC_ZFS_history_event'
+    assert event['publisher'] == 'zfs' and event['pid'] == 0
+    data = event['data']
+    assert data['pool_name'] == 'zones' and data['history_time'] > 0
+    assert data['history_dsname'] == dataset and data['history_internal_name'] == action
+
+
 def zone_event(output, subclass):
     events = [json.loads(line) for line in output.splitlines() if line.startswith('{')]
     assert len(events) == 1, output
@@ -278,11 +289,18 @@ with TemporaryDirectory() as profile, ThreadingHTTPServer(('127.0.0.1', 0), hand
         command(page, 'zfs create zones/note', success=False)
         command(page, 'zfs list zones/note', success=False)
         assert 'short\nresult=0' in command(page, 'cat /zones/note')
-        command(page, 'zfs create zones/test')
+        history = os.environ.get('ZFS_HISTORY')
+        if history:
+            ready = command(page, '/usr/sbin/sysevent -rj EC_zfs ESC_ZFS_history_event')
+            assert json.loads(ready.splitlines()[0])['type'] == 'ready'
+        created = command(page, 'zfs create zones/test')
+        if history:
+            check_history(created, 'create', 'zones/test')
         command(page, 'zfs create zones/test/nested', success=False)
         command(page, 'zfs list zones/test/nested', success=False)
         command(page, 'zfs create -o mountpoint=none zones/unmounted')
-        command(page, 'zfs create zones/test', success=False)
+        duplicate = command(page, 'zfs create zones/test', success=False)
+        assert 'ESC_ZFS_history_event' not in duplicate
         command(page, 'zfs create -o compression=on zones/invalid', success=False)
         command(page, 'zfs list zones/invalid', success=False)
         command(page, 'print child > /zones/test/note')
@@ -307,7 +325,9 @@ with TemporaryDirectory() as profile, ThreadingHTTPServer(('127.0.0.1', 0), hand
         check_snapshot_views(page)
         command(page, 'zfs clone zones/test@first zones/note', success=False)
         command(page, 'zfs list zones/note', success=False)
-        command(page, 'zfs clone zones/test@first zones/recovered')
+        cloned = command(page, 'zfs clone zones/test@first zones/recovered')
+        if history:
+            check_history(cloned, 'clone', 'zones/recovered')
         assert 'original\nresult=0' in command(page, 'cat /zones/recovered/sample')
         command(page, 'print independent > /zones/recovered/sample')
         command(page, 'zfs clone zones/test@first zones/recovered', success=False)

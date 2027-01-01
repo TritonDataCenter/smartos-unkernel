@@ -255,6 +255,7 @@ ping ::1</pre></section>
 </section>
 <section id="changes" hidden><h2>What’s new</h2>
 <h3>January 1, 2027</h3>
+<p><strong>ZFS events.</strong> Run <code>sysevent -rj EC_zfs ESC_ZFS_history_event</code> in the shell. Successful dataset creates and clones now print a JSON event with the dataset name and time.</p>
 <p><strong>Activity monitor.</strong> Choose the pulse icon beside Settings to follow guest processes, memory and CPU time while commands run.</p>
 <p><strong>Zone updates.</strong> Edit an existing configuration with <code>zonecfg -R /zones -z demo "set autoboot=true; verify; commit"</code>. The stock tool now uses a ZFS hard link for its backup.</p>
 <p><strong>Persistent zone configuration.</strong> With a mounted pool, use <code>zonecfg -R /zones</code> to keep a joyent configuration across restarts. See Storage for the commands. Installation and boot are still pending.</p>
@@ -263,7 +264,7 @@ ping ::1</pre></section>
 <p><strong>Offline image install.</strong> Chromium installed base-64-lts 24.4.1 from local files and read a clone after restart. Choose a JSON manifest and a gzip dataset in Storage to see the command with their file names.</p>
 <p><strong>Local files.</strong> Open Storage after starting a shell. Choose files and select <strong>Reboot with files</strong> to copy them into <code>/var/tmp</code> for one session.</p>
 <p><strong>Service timers.</strong> The sendmail queue runner can sleep until its alarm without blocking its launcher. Mail delivery remains unavailable.</p>
-<p><strong>Zone events.</strong> The stock sysevent tool can open the zone status channel. Event delivery and VM management remain unavailable.</p>
+<p><strong>Zone events.</strong> Run <code>sysevent -rj EC_zone</code> to see configuration changes from zonecfg. Native zone startup remains unavailable.</p>
 <p><strong>System report.</strong> In Network, choose Prepare system report and run the command. Browser shows a snapshot from the guest’s own tools.</p>
 <p><strong>Guest API requests.</strong> In Browser, open POST JSON and choose Send POST to send JSON to a running guest service. Refresh and history always send GET.</p>
 <p><strong>Guest styles.</strong> Select <strong>Load styles</strong> above a guest page for basic colors, fonts and alignment from its first local stylesheet. Scripts stay disabled.</p>
@@ -288,8 +289,8 @@ ping ::1</pre></section>
 <p><strong>Hotplug service.</strong> In the Run init inspection shell, try <code>svcs hotplug</code> and <code>hotplug list</code>. The guest has no physical connectors.</p>
 <p><strong>Service boot.</strong> The init trace now reaches the sendmail queue runner. Address test mode can exit normally. Active interval alarms and mail delivery are still unavailable.</p>
 <p><strong>Processor load.</strong> Programs querying the default processor set now see the same measured guest execution time as <code>getloadavg</code>.</p>
-<p><strong>Service directories.</strong> Programs can create nested directories under <code>/var/run</code>. Legacy event subscribers now reach kernel registration. Event delivery is still unavailable.</p>
-<p><strong>VM service startup.</strong> Run init now starts the file watcher and attempts three event subscriptions. The VM service exits when it cannot subscribe. Its <code>svcs</code> status alone does not confirm readiness.</p>
+<p><strong>Service directories.</strong> Programs can create nested directories under <code>/var/run</code>. Legacy event subscribers attach their callback doors here.</p>
+<p><strong>VM service startup.</strong> Run init now gets all four watcher readiness messages. The VM service still exits during inventory loading. Its <code>svcs</code> status alone does not confirm readiness.</p>
 <p><strong>Cron service.</strong> Run init and open the inspection shell. Check <code>svcs cron</code> and <code>cat /var/cron/log</code>. The daemon responds to refreshes while the guest runs. Unattended job execution remains unverified.</p>
 <p><strong>Named pipes.</strong> Try <code>mkfifo /tmp/q</code> and <code>exec 4&lt;&gt;/tmp/q</code> in the shell. Cron now opens its queue and reads the root crontab.</p>
 <p><strong>Single-user milestone.</strong> Run init now reaches the single-user milestone on the reference image. Check <code>svcs -xv milestone/single-user</code> in the inspection shell. Some services still need attention.</p>

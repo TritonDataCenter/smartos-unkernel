@@ -406,6 +406,10 @@ test('stock init launches configd and checkpoints the archive repository byte fo
     assert.ok(result.servers.includes(statusFeed.pid), 'zone callback server parked');
     const configFeed = feeds.find(e => e.argv.includes('EC_zone'));
     assert.ok(result.servers.includes(configFeed.pid), 'configuration watcher parked');
+    const historyFeed = feeds.find(e => e.argv.includes('ESC_ZFS_history_event'));
+    assert.ok(result.servers.includes(historyFeed.pid), 'ZFS history watcher parked');
+    assert.match(result.shell.output, /global watchers ready/);
+    assert.match(result.shell.output, /starting vm watchers/);
     const hotplug = result.attachments.find(e => e.path === '/var/run/hotplugd_door');
     assert.ok(hotplug && result.servers.includes(hotplug.pid));
     assert.match(result.shell.output, /\nonline\s+svc:\/system\/hotplug:default/);
@@ -1241,14 +1245,8 @@ test('legacy subscribers attach callback doors before requesting zone and ZFS cl
         }, ['/sbin/sh', '-c', '/usr/sbin/sysevent -rj ' + feed]);
         runtime.multi = runtime.mountUsr = true;
         const {result} = await run(runtime, 128);
-        if (feed === 'EC_zone') {
-            assert.ok(result.servers.includes(2));
-            assert.equal(JSON.parse(result.output).type, 'ready');
-        } else {
-            assert.equal(result.exitCode, 2, result.output);
-            assert.match(result.output, /sysevent_subscribe_event: Operation not supported/);
-            assert.doesNotMatch(result.output, /ready/);
-        }
+        assert.ok(result.servers.includes(2));
+        assert.equal(JSON.parse(result.output).type, 'ready');
         assert.deepEqual(result.failures, []);
         assert.deepEqual(requests.map(r => r.op), [3, 5, 0]);
         assert.equal(requests[2].type, 0);
@@ -1256,6 +1254,17 @@ test('legacy subscribers attach callback doors before requesting zone and ZFS cl
         assert.ok(requests[2].size > 0);
         assert.ok(result.attachments.some(d =>
             d.path === '/var/run/sysevent_channels/syseventd_channel/1'));
+    }
+});
+
+test('unsupported legacy filters never signal ready', pi, async () => {
+    for (const feed of ['EC_zfs', 'EC_zfs ESC_ZFS_pool_destroy', 'EC_zone ESC_zone_config_create']) {
+        const runtime = guest(cpu, undefined, ['/sbin/sh', '-c', '/usr/sbin/sysevent -rj ' + feed]);
+        runtime.multi = runtime.mountUsr = true;
+        const {result} = await run(runtime, 128);
+        assert.equal(result.exitCode, 2, result.output);
+        assert.match(result.output, /sysevent_subscribe_event: Operation not supported/);
+        assert.doesNotMatch(result.output, /ready/);
     }
 });
 
