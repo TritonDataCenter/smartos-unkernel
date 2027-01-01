@@ -13,6 +13,7 @@
 #include <vm/as.h>
 
 #include "host.h"
+#include "console.h"
 #include "procfs.h"
 #include <sys/msacct.h>
 #include "volume.h"
@@ -31,8 +32,8 @@ static struct child_slot {
 	struct as space;
 	proc_t process;
 	klwp_t lwp;
-	unsigned parent;
-	int parked, notify_parent, yielded, niceness;
+	unsigned parent, terminal;
+	int parked, notify_parent, yielded, niceness, shell;
 } slots[BOOT_CHILDREN + 1];
 
 static struct activation {
@@ -135,6 +136,19 @@ process_slot(proc_t *p)
 	return &slots[0];
 }
 
+unsigned
+boot_terminal(void)
+{
+	return slots[boot_slot].terminal;
+}
+
+unsigned
+terminal_device(proc_t *p)
+{
+	unsigned index = process_slot(p)->terminal;
+	return TERMINAL_DEV(index);
+}
+
 int
 boot_nice(proc_t *p)
 {
@@ -211,6 +225,7 @@ fork32(int op, unsigned flags)
 	proc_t *p = &slot->process;
 	slot->notify_parent = !(flags & FORK_NOSIGCHLD);
 	slot->niceness = slots[boot_slot].niceness;
+	slot->terminal = boot_terminal();
 	slot->id.pid_id = ++last_pid;
 	slot->id.pid_ref = 1;
 	p->p_pidp = &slot->id;
@@ -279,6 +294,11 @@ finish(int code, int reason)
 	struct child_slot *slot = &slots[boot_slot];
 	if (p != &slot->process)
 		__builtin_trap();
+	if (slot->shell) {
+		extern void terminal_detach(void);
+		terminal_detach();
+		session_end();
+	}
 	exit_files();
 	/* A waiting daemon outlives the process that launched it. */
 	if (p->p_child && p->p_child->p_stat == SRUN) {
@@ -348,6 +368,9 @@ wait32(int type, int pid, uint32_t addr, int flags)
 		return -EINVAL;
 	int pending = 0;
 	for (; p; p = p->p_sibling) {
+		/* Browser-owned shell sessions are reaped by their host only. */
+		if (process_slot(p)->shell)
+			continue;
 		if (type != P_ALL && !(type == P_PID && pid == p->p_pid) &&
 		    !(type == P_PGID && pid == p->p_pgrp))
 			continue;
@@ -409,20 +432,26 @@ commit_exec(unsigned bits, int reset_pipe)
 
 /* A separate console for the local developer boot. PID 1 is suspended
  * and the repository server retains its own descriptors and VM. */
-__attribute__((export_name("diagnosticShell")))
-int
-diagnostic_shell(void)
+static int
+start_shell(unsigned terminal)
 {
 	extern int prepare_shell(int), group_call(int, pid_t, pid_t);
 	extern void console_init(void);
 	if (boot_slot)
 		return -EBUSY;
+	if (terminal) {
+		for (unsigned i = 1; i <= BOOT_CHILDREN; i++)
+			if (slots[i].terminal == terminal && slots[i].process.p_stat)
+				return -EBUSY;
+	}
 	int err = prepare_shell(0);
 	if (err)
 		return err;
 	int pid = fork32(0, FORK_NOSIGCHLD);
 	if (pid < 0)
 		return pid;
+	slots[boot_slot].terminal = terminal;
+	slots[boot_slot].shell = terminal != 0;
 	commit_exec(32, 0);
 	exit_files();
 	sigemptyset(&curthread->t_hold);
@@ -430,6 +459,22 @@ diagnostic_shell(void)
 		__builtin_trap();
 	console_init();
 	return pid;
+}
+
+__attribute__((export_name("diagnosticShell")))
+int
+diagnostic_shell(void)
+{
+	return start_shell(0);
+}
+
+__attribute__((export_name("openTerminal")))
+int
+open_terminal(unsigned index)
+{
+	if (!index || index >= BOOT_TERMINALS)
+		return -EINVAL;
+	return start_shell(index);
 }
 
 /* The current process and its direct children are addressable. */

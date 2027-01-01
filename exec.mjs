@@ -1,3 +1,4 @@
+import {Terminals} from './boot/terminals.mjs';
 import {retryStream, tcpWait} from './boot/transport.mjs';
 import {spawnArgs} from './spawn.mjs';
 import {amd64Args, processCall, PendingLine} from './process.mjs';
@@ -35,8 +36,14 @@ export function guest(cpu, trace, argv = ['/sbin/init'], readLine) {
             runtime.kernel = sys;
             const servers = new Map();
             if (runtime.mountUsr) runtime.usrStatus = sys.shellUsr();
+            if (runtime.multi && runtime.mountUsr && readLine) {
+                runtime.terminals = new Terminals(runtime, (port, pid) =>
+                    execute(runtime.vm, sys, runtime.image, interpreter, trace, argv,
+                        output => port.readLine(output, events), runtime, events, servers, pid, port));
+            }
             const boot = await execute(runtime.vm, sys, files.get(program), interpreter, trace, argv,
                 readLine && (output => readLine(output, events)), runtime, events, servers);
+            await runtime.terminals?.shutdown();
             const input = await runtime.diagnostics?.(boot, events);
             if (!input) return boot;
 
@@ -59,7 +66,7 @@ function consoleText(sys) {
         sys.memory.buffer, Number(sys.consoleBytes()), sys.consoleSize())) : '';
 }
 
-async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/init'], readLine, runtime, events, servers = new Map(), rootPid = 1) {
+async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/init'], readLine, runtime, events, servers = new Map(), rootPid = 1, terminal = runtime) {
     const interactive = readLine && argv[1] === '-i' && argv[0] === '/sbin/sh';
     // Standalone shells can use the mounted PI. Keep the recovery image
     // available for boot diagnostics or an archive without the amd64 shell.
@@ -114,6 +121,21 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
     // contain the original arguments, with the PC past the trap.
     const suspended = new Map(), stalled = new Set();
     let retry = false, pendingLine, promptSize;
+    const terminalWait = promise => runtime?.terminals && !caller ?
+        runtime.terminals.wait(terminal, vm, parent, promise) : promise;
+    async function timedWait(address) {
+        if (!runtime?.terminals || caller) return clockCall(199, address, 0, 0n);
+        // Yield outside the kernel stack. Re-entering a suspended
+        // clockCall would reuse its C stack on the compatibility worker.
+        const ns = sys.sleepNs(address);
+        if (ns < 0n) return Number(ns);
+        const deadline = sys.monotonic() + ns;
+        for (let left = ns; left > 0n; left = deadline - sys.monotonic()) {
+            const wait = terminal.pause && terminal.canStop ? terminal.pause : runtime.idle;
+            if (await terminalWait(wait(left)) || terminal.closing) return -4;
+        }
+        return 0;
+    }
     function setQuantum(level) {
         parent.quantum = BigInt(1_000_000 - level * 40_000);
         parent.until = instructions + parent.quantum;
@@ -163,8 +185,8 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
         // chain instead of repeatedly trying waitid on its parent.
         if (next?.delay > 0n) {
             if (parent) return yieldChild(next.deadline, true);
-            if (runtime.pause) await runtime.pause(next.delay);
-            else await runtime.idle(next.delay);
+            if (terminal.pause) await terminalWait(terminal.pause(next.delay));
+            else await terminalWait(runtime.idle(next.delay));
             retry = true;
             return true;
         }
@@ -218,17 +240,18 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
     const dispatchLimit = 2_097_152;
     const progressInterval = 32_000_000n;
     let nextProgress = progressInterval;
-    if (readLine && runtime?.onPause)
-        runtime.pause = ns => runtime.onPause(ns, consoleText(sys));
+    if (readLine && terminal?.onPause)
+        terminal.pause = ns => terminal.onPause(ns, consoleText(sys));
     for (let step = 0; step <= dispatchLimit; step++) {
         if (readLine && runtime) {
-            runtime.canStop = Boolean((parent || suspended.size) && !caller);
-            if (runtime.interrupted && runtime.canStop) {
-                runtime.interrupted = false;
+            if (terminal.closing && !caller) { exitCode = 129; break; }
+            terminal.canStop = Boolean((parent || suspended.size) && !caller);
+            if (terminal.interrupted && terminal.canStop) {
+                terminal.interrupted = false;
                 notice('^C\n');
                 while (parent) exitChild(130);
                 discardChildren(130);
-                runtime.canStop = false;
+                terminal.canStop = false;
             }
         }
         // Slice direct shell children. Nested programs using event ports
@@ -262,8 +285,8 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
             limit = step === dispatchLimit ? 'dispatch' : 'instruction';
             break;
         }
-        if (readLine && runtime?.commandProgress && instructions - origin >= nextProgress) {
-            await runtime.commandProgress(instructions - origin, consoleText(sys));
+        if (readLine && terminal?.commandProgress && instructions - origin >= nextProgress) {
+            await terminalWait(terminal.commandProgress(instructions - origin, consoleText(sys)));
             nextProgress = instructions - origin + progressInterval;
         }
         if (event === 0) {
@@ -528,7 +551,7 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
                     vm.switchLwp(from, to);
                     continue;
                 }
-                result = to || await clockCall(199, args[5], 0, 0n) || -62;
+                result = to || await timedWait(args[5]) || -62;
             }
             if (result === -62) vm.pair32(62n << 32n);
             else vm.result32(result);
@@ -629,7 +652,7 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
                         continue;
                     }
                 }
-                result = await clockCall(199, args[2], 0, 0n);
+                result = await timedWait(args[2]);
             }
             if (call === 54 && result === -11 && [0x63746501, 0x63746502].includes(args[1])) {
                 const from = Number(sys.identity(164));
@@ -650,16 +673,16 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
                 if (!parent && (suspended.size || pendingLine)) {
                     for (const child of suspended.values()) child.background = true;
                     if (!pendingLine) pendingLine = new PendingLine(readLine(consoleText(sys)));
-                    else if (promptSize !== sys.consoleSize()) runtime.onPromptOutput?.(consoleText(sys));
+                    else if (promptSize !== sys.consoleSize()) terminal.onPromptOutput?.(consoleText(sys));
                     promptSize = sys.consoleSize();
                     const next = nextChild();
-                    if (!await pendingLine.wait(next?.delay)) {
+                    if (!await terminalWait(pendingLine.wait(next?.delay))) {
                         if (next.deadline <= sys.monotonic()) resumeChild(next.pid);
                         else retry = true;
                         continue;
                     }
                 }
-                const line = pendingLine && !parent ? pendingLine.value : await readLine(consoleText(sys));
+                const line = pendingLine && !parent ? pendingLine.value : await terminalWait(readLine(consoleText(sys)));
                 if (!parent) pendingLine = undefined;
                 const bytes = new TextEncoder().encode(line == null ? '' : line + '\n');
                 if (bytes.length > 4096) throw Error('Console line too long');
@@ -728,6 +751,7 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
     }
     while (parent) exitChild(-1);
     discardChildren();
+    if (terminal !== runtime) releaseMappings();
     return result;
 }
 

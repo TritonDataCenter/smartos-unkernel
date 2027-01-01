@@ -116,6 +116,7 @@ time_t gethrestime_sec(void) { return wall_seconds(); }
 
 
 /* Both cooperative sleep and idle sleep consume the caller's timespec. */
+__attribute__((export_name("sleepNs")))
 hrtime_t
 boot_sleep_ns(uint32_t addr)
 {

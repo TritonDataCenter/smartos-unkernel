@@ -31,6 +31,7 @@
 #include <sys/poll.h>
 #include "volume.h"
 #include "host.h"
+#include "console.h"
 #include "contracts.h"
 #include "pipe.h"
 #include "doors.h"
@@ -106,10 +107,10 @@ console_init(void)
 	extern void reset_console(void);
 	reset_console();
 	for (int fd = 0; fd < 3; fd++) {
-		const char name[] = "/dev/console";
+		const char *name = terminal_name();
 		files[fd] = allocate_file();
 		files[fd]->refs = 1;
-		bcopy(name, files[fd]->path, sizeof (name));
+		bcopy(name, files[fd]->path, strlen(name) + 1);
 		console_stat(name, &files[fd]->st);
 		files[fd]->access = fd ? O_WRONLY : O_RDONLY;
 	}
@@ -166,7 +167,7 @@ __attribute__((export_name("consoleFd")))
 int
 console_fd(unsigned fd)
 {
-	return valid(fd) && S_ISCHR(files[fd]->st.st_mode) && files[fd]->st.st_rdev == 1;
+	return valid(fd) && S_ISCHR(files[fd]->st.st_mode) && files[fd]->st.st_rdev == terminal_device(curproc);
 }
 
 extern int console_events(void);
@@ -827,6 +828,12 @@ ordinary:
 			if (!S_ISREG(f->st.st_mode) && !S_ISDIR(f->st.st_mode))
 				return -ENXIO;
 		}
+		if (S_ISCHR(f->st.st_mode)) {
+			if (f->st.st_rdev == TERMINAL_ALIAS || f->st.st_rdev == 1)
+				console_stat(terminal_name(), &f->st);
+			if (TERMINAL_SLAVE(f->st.st_rdev) && f->st.st_rdev != terminal_device(curproc))
+				return -EACCES;
+		}
 		files[fd] = f;
 		f->refs = 1;
 		f->access = b & (O_ACCMODE | (f->ram ? O_NONBLOCK : 0));
@@ -987,7 +994,7 @@ ordinary:
 			return udp_call(files[a]->udp, call, b, c, 0, 0, 0);
 		if (files[a]->endpoint)
 			return boot_ct_ioctl(files[a]->endpoint, b, c);
-		return S_ISCHR(files[a]->st.st_mode) && files[a]->st.st_rdev == 1 ?
+		return console_fd(a) ?
 		    console_ioctl(b, c) : -ENOTTY;
 	case SYS_pwrite:
 	case SYS_pwrite64:
@@ -1113,7 +1120,8 @@ ordinary:
 			struct stat native = {
 				.st_dev = st.st_dev, .st_ino = st.st_ino, .st_mode = st.st_mode,
 				.st_nlink = st.st_nlink, .st_uid = st.st_uid, .st_gid = st.st_gid,
-				.st_rdev = st.st_rdev, .st_size = st.st_size,
+				.st_rdev = TERMINAL_SLAVE(st.st_rdev) ? DEVEXPL(st.st_rdev) : st.st_rdev,
+				.st_size = st.st_size,
 				.st_atim = {st.st_atim.tv_sec, st.st_atim.tv_nsec},
 				.st_mtim = {st.st_mtim.tv_sec, st.st_mtim.tv_nsec},
 				.st_ctim = {st.st_ctim.tv_sec, st.st_ctim.tv_nsec},

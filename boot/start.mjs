@@ -62,7 +62,8 @@ export async function start(module, mib = 128, read, {clock = realtime, guest} =
         seconds: () => BigInt(Math.floor(Date.now() / 1000)),
         wallMillis: () => BigInt(Date.now()),
         idle: bridge.suspend(async ns => {
-            if (guest?.pause && guest.canStop) return guest.pause(ns);
+            const control = guest?.control ?? guest;
+            if (control?.pause && control.canStop) return control.pause(ns);
             await clock.idle(ns);
             return 0;
         }),

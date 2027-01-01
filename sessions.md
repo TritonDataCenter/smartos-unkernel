@@ -3,8 +3,8 @@
 Each worker exposes a read-only `/var/adm/utmpx` with the 372-byte
 illumos `futmpx` file layout shared by i386 and amd64. Its boot record
 uses the guest wall clock minus the worker's monotonic elapsed time.
-Starting the interactive root shell adds one console record with the
-shell's PID, session ID and start time. Noninteractive commands see no
+Each interactive root shell adds a record with the shell's PID, terminal,
+session ID and start time. Closing a terminal removes its record. Noninteractive commands see no
 logged-in user. Console access time follows submitted lines, which lets
 `w` calculate idle time. Restarting the worker discards the records.
 There is no historical `wtmpx` or host login data.
@@ -120,8 +120,8 @@ default fatal actions. Guest-installed handlers and blocked signal queues
 are outside this path. For example, use `/usr/bin/sleep` for a default
 `SIGTERM` disposition. The shell builtin can install its own handler.
 
-This is a single console. Job names may appear as `<command unknown>`.
-There is no general PTY job control, no process-group signal delivery
+Job names may appear as `<command unknown>`. There is no general
+process-group signal delivery
 and no host priority change. Nested processes yield on pipes, waits and
 sleep. They run between these points without a CPU time slice so that
 programs using event ports retain their existing LWP scheduling.
@@ -131,4 +131,31 @@ Run the guest pipeline and job checks after `make all`.
 
 ```sh
 PI=/path/to/boot_archive node --experimental-wasm-jspi --test tests/pipes.test.mjs tests/jobs.test.mjs
+```
+
+## Concurrent terminals
+
+One worker supports the initial console plus three additional browser
+terminals at `/dev/pts/1` through `/dev/pts/3`. Each extra terminal starts
+a new session and has a separate command interpreter, foreground process
+group, termios settings, window size, input queue and transcript. New
+shells inherit the console's working directory when they start. Later
+directory and shell variable changes stay local to that shell.
+
+The worker parks each shell's process chain while waiting for input,
+sleeping, polling with a timeout or yielding a long command to the browser.
+The same kernel and filesystem remain available to other shells. All
+sessions run as root and share the process table, disk, RAM files and
+worker resource limits. Closing an extra shell releases its descriptors,
+process slots and mappings. Ending the initial console ends the worker.
+
+The browser owns the terminal master and submits canonical lines.
+Guest programs can open their own slave or `/dev/tty` and read the
+window size. Arbitrary `/dev/ptmx` allocation, character-at-a-time input,
+`SIGWINCH` delivery and full stop/continue job control remain unsupported.
+Open a second terminal while running `prstat -Z` and run `ps -ef`,
+`who`, `tty` and `stty -a`. Ctrl+C affects the selected shell.
+
+```sh
+PI=/path/to/boot_archive node --experimental-wasm-jspi --test tests/terminals.test.mjs
 ```

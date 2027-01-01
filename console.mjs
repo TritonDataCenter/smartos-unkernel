@@ -1,5 +1,6 @@
 import {dataDisk, forgetDisk, limitHeap, directShell, heapSize, networkStatus, show, verbose, wispUrl} from './desktop/window.mjs';
 
+import {terminalTabs} from './desktop/tabs.mjs';
 import {preview} from './desktop/preview.mjs';
 import {checkSaved, localImage, publicImage} from './desktop/startup.mjs';
 
@@ -54,7 +55,7 @@ function run(interactive = false) {
     networkStatus(file && wispUrl ? 'Connecting to Wisp…' : undefined);
     const inspect = $('inspect');
     inspect.hidden = true;
-    const history = [];
+    let history = [];
     const matches = $('matches');
     let request = 0, caret;
     function clearMatches() {
@@ -82,7 +83,7 @@ function run(interactive = false) {
     interrupt.hidden = true;
     interrupt.onclick = () => {
         interrupt.disabled = true;
-        worker.postMessage({interrupt: true});
+        worker.postMessage({pty: tabs.id, interrupt: true});
     };
     function onInterrupt(event) {
         if (interrupt.hidden || event.key !== 'c' || !event.ctrlKey || event.metaKey ||
@@ -99,7 +100,17 @@ function run(interactive = false) {
             (interactive ? 30000 : 60000);
         timer = setTimeout(() => fail('Guest timed out'), Math.max(0, budget));
     }
+    const tabs = terminalTabs(worker, () => ({history, cursor}), tab => {
+        clearTimeout(timer);
+        clearMatches();
+        command.setCustomValidity('');
+        history = tab.history ?? [];
+        cursor = tab.cursor ?? 0;
+        commandDeadline = tab.busy ? performance.now() + 180000 : 0;
+        if (tab.busy) arm();
+    });
     function finish(status) {
+        tabs.finish();
         clearTimeout(timer);
         if (file && status) markStartup(false);
         if (file && dataDisk) diskStatus('In memory', 'Disk detached');
@@ -132,7 +143,7 @@ function run(interactive = false) {
             if (command.selectionStart !== command.selectionEnd) return;
             event.preventDefault();
             caret = command.selectionStart;
-            worker.postMessage({completion: {id: ++request, prefix: command.value.slice(0, caret)}});
+            worker.postMessage({pty: tabs.id, completion: {id: ++request, prefix: command.value.slice(0, caret)}});
             return;
         }
         if (!['ArrowDown','ArrowUp'].includes(event.key)) return;
@@ -155,7 +166,7 @@ function run(interactive = false) {
         command.disabled = true;
         commandDeadline = performance.now() + 180000;
         $('state').textContent = 'Running command';
-        worker.postMessage({line: command.value, preview: preview.takePort()});
+        worker.postMessage({pty: tabs.id, line: command.value, preview: preview.takePort()});
         command.value = '';
         arm();
     };
@@ -184,6 +195,7 @@ function run(interactive = false) {
             if (failed) screen.scrollTop = screen.scrollHeight;
             return;
         }
+        if (interactive && !diagnostic && tabs.receive(data)) return;
         if (data.live || data.instructions) {
             if (commandDeadline) {
                 interrupt.hidden = !data.live;

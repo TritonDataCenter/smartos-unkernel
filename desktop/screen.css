@@ -20,6 +20,11 @@ header svg { width:16px; height:16px }
 header button { width:28px; height:25px; padding:0; font-size:19px }
 header button:first-of-type, #config, #storage, #state, #reboot { margin-left:auto }
 .large #max svg { transform:rotate(180deg) }
+.menubar { min-width:0 }
+#shellTabs { display:flex; align-items:center; gap:3px; padding:3px 8px; overflow-x:auto; background:var(--bar); border-bottom:1px solid var(--line); font-size:13px; scrollbar-width:thin }
+#shellTabs button { flex:none; min-height:30px }
+#shellTabs .closeTab { padding:0 6px; font-size:17px; margin-left:-3px }
+#newTab { margin-left:auto }
 .window nav { gap:4px; padding:4px 8px 6px; border-bottom:1px solid var(--line) }
 .window nav button { min-height:34px }
 #panes { position:relative; min-width:0; min-height:0; background:var(--paper); color:var(--ink) }

@@ -1,0 +1,74 @@
+"""Exercise concurrent Korn shells in a single local browser worker."""
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+import os
+from pathlib import Path
+import re
+from threading import Thread
+
+from playwright.sync_api import expect, sync_playwright
+
+archive = Path(os.environ["PI"]).resolve(strict=True)
+handler = partial(SimpleHTTPRequestHandler, directory="build/site")
+with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server, sync_playwright() as playwright:
+    Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        browser = playwright[os.getenv("BROWSER", "chromium")].launch()
+        page = browser.new_page()
+        errors = []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        page.goto(os.environ.get("SITE", f"http://127.0.0.1:{server.server_port}"))
+        command, output = page.locator("#command"), page.locator("#output")
+        page.locator('input[type=file]').set_input_files(archive)
+        expect(command).to_be_visible(timeout=30000)
+
+        def run(line):
+            command.fill(line)
+            command.press("Enter")
+            expect(command).to_be_enabled(timeout=15000)
+            return output.text_content()
+
+        run("x=alpha; print shared > /tmp/from-console")
+        command.fill("prstat -Z")
+        command.press("Enter")
+        expect(output).to_contain_text("ZONEID", timeout=10000)
+        page.locator("#newTab").click()
+        expect(command).to_be_enabled(timeout=10000)
+        listing = run("ps -ef; tty; cat /tmp/from-console; x=beta")
+        assert "prstat -Z" in listing and "pts/1" in listing, listing
+        assert "ZONEID" not in listing and "\nshared\n" in listing
+        run("cd /etc")
+        command.fill("cat rel")
+        command.press("Tab")
+        expect(command).to_have_value("cat release ")
+        page.locator('[data-pty="0"]').click()
+        expect(page.locator("#interrupt")).to_be_visible()
+        page.keyboard.press("Control+c")
+        expect(command).to_be_enabled(timeout=10000)
+        assert "\nalpha 130\n" in run('print "$x $?"')
+        page.locator('[data-pty="1"]').click()
+        expect(command).to_have_value("cat release ")
+        assert "\nbeta\n" in run('print "$x"')
+        command.press("ArrowUp")
+        expect(command).to_have_value('print "$x"')
+        before = re.findall(r"columns = (\d+)", run("stty -a"))[-1]
+        page.set_viewport_size({"width": 375, "height": 740})
+        expect(page.locator("#newTab")).to_be_in_viewport()
+        after = re.findall(r"columns = (\d+)", run("stty -a"))[-1]
+        assert int(before) > int(after) > 0
+        command.fill("prstat -Z")
+        command.press("Enter")
+        expect(output).to_contain_text("ZONEID", timeout=10000)
+        page.get_by_role("button", name="Close shell 2").click()
+        expect(page.locator('[data-pty="1"]')).to_have_count(0)
+        assert "pts/1" not in run("who; ps -ef")
+        page.locator("#newTab").click()
+        expect(command).to_be_enabled(timeout=10000)
+        assert output.text_content() == "smartos# "
+        command.fill("exit")
+        command.press("Enter")
+        expect(page.locator('[data-pty="1"]')).to_have_count(0)
+        assert not errors, errors
+        browser.close()
+    finally:
+        server.shutdown()

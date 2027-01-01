@@ -58,8 +58,9 @@ test environment in [performance notes](PERFORMANCE.md).
   beyond the buffer limit, early close, interruption and child cleanup.
 - [x] Run [background jobs](sessions.md#background-jobs) while the prompt remains available. Test signals
   and child cleanup.
-- [ ] Give each terminal tab its own PTY in the same guest. Run `prstat`
-  in one while using `ps` in another. Test resize and job control.
+- [x] Give each of four shell tabs its own PTY in one guest. Verify `prstat`
+  alongside `ps`, resize, targeted interrupt and tab cleanup.
+- [ ] Support stop and resume with process groups and signal handlers.
 - [x] Start init and SMF with a [writable session repository](README.md#writable-smf-repository).
   Check `svcs -xv` and set, read and remove a service property.
 - [ ] Complete startup, restart a service and verify a local vminfod endpoint.

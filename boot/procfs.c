@@ -1,6 +1,7 @@
 /* Read-only /proc for the cooperative boot worker. Inodes include the
  * monotonically assigned PID so a reused slot never retargets an open fd. */
 #include <sys/param.h>
+#include <sys/sysmacros.h>
 #include <sys/systm.h>
 #include <sys/proc.h>
 #include <sys/cpuvar.h>
@@ -15,6 +16,7 @@
 #include <sys/errno.h>
 #include <vm/as.h>
 #include "host.h"
+#include "console.h"
 #include "procfs.h"
 
 enum node { ROOT = 1, PIDDIR, PSINFO, STATUS, SIGACT, AUXV };
@@ -175,7 +177,7 @@ procfs_stat(const char *path, struct stat64_32 *st)
 	(r).pr_euid = p->p_cred->cr_uid; \
 	(r).pr_gid = p->p_cred->cr_rgid; \
 	(r).pr_egid = p->p_cred->cr_gid; \
-	(r).pr_ttydev = 1; /* /dev/console */ \
+	(r).pr_ttydev = (typeof ((r).pr_ttydev))(wide ? DEVEXPL(terminal_device(p)) : terminal_device(p)); \
 	(r).pr_start.tv_sec = PTOU(p)->u_start.tv_sec; \
 	CPU_TIME((r).pr_time); \
 	(r).pr_lwp.pr_nice = NZERO + boot_nice(p); \

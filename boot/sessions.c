@@ -8,6 +8,7 @@
 #include <sys/stat.h>
 #include <sys/loadavg.h>
 #include "sessions.h"
+#include "console.h"
 
 /* usr/src/head/utmpx.h uses the same on-disk futmpx for both data models.
  * The in-memory libc utmpx has a different timeval on amd64. */
@@ -20,9 +21,8 @@ static struct {
 	int32_t session, reserved[5];
 	int16_t hostlen;
 	char host[257];
-} records[] = {
-	{ .type = BOOT_TIME, .line = "system boot" },
-	{ .type = USER_PROCESS, .user = "root", .id = "cons", .line = "console" }
+} records[BOOT_TERMINALS + 1] = {
+	{ .type = BOOT_TIME, .line = "system boot" }
 };
 _Static_assert(sizeof (records[0]) == 372, "illumos futmpx");
 static unsigned entries;
@@ -47,10 +47,33 @@ __attribute__((export_name("sessionStart")))
 void
 session_start(void)
 {
-	records[1].pid = curproc->p_pid;
-	records[1].session = curproc->p_sessp->s_sid;
-	records[1].stamp.tv_sec = gethrestime_sec();
-	entries = 2;
+	for (unsigned i = 1; i < entries; i++)
+		if (records[i].pid == curproc->p_pid)
+			return;
+	if (entries >= BOOT_TERMINALS + 1)
+		return;
+	unsigned i = entries++;
+	bzero(&records[i], sizeof (records[i]));
+	records[i].pid = curproc->p_pid;
+	records[i].session = curproc->p_sessp->s_sid;
+	records[i].type = USER_PROCESS;
+	bcopy("root", records[i].user, 4);
+	bcopy("cons", records[i].id, 4);
+	if (boot_terminal())
+		records[i].id[3] = '0' + boot_terminal();
+	(void) strlcpy(records[i].line, terminal_name() + 5, sizeof (records[i].line));
+	records[i].stamp.tv_sec = gethrestime_sec();
+}
+
+void
+session_end(void)
+{
+	for (unsigned i = 1; i < entries; i++) {
+		if (records[i].pid == curproc->p_pid) {
+			records[i] = records[--entries];
+			return;
+		}
+	}
 }
 
 /* tzreload -I creates a zero page. The archive's zoneinfo and

@@ -3,6 +3,7 @@ import {start, formatBoot, cachedDisk} from './start.mjs';
 import {complete} from './complete.mjs';
 import {cpuFactory} from './jit.mjs';
 import {nativeSupport} from './continuations.mjs';
+import {terminalPorts} from './terminal-ports.mjs';
 import {guest, describe} from '../exec.mjs';
 
 const native = nativeSupport();
@@ -15,7 +16,7 @@ function disk(file) {
         new Uint8Array(reader.readAsArrayBuffer(file.slice(offset, offset + length))));
 }
 
-let pending, runtime, wake, cpuMode, previewPort;
+let pending, runtime, wake, cpuMode, previewPort, previewPty, ports;
 
 // The worker yields on guest sleeps and periodically in CPU-bound commands.
 // Interrupt the suspended wait so Stop also works between monitor samples.
@@ -31,8 +32,16 @@ function pause(ns, output) {
         };
     });
 }
-function readLine(output, events, program = '/sbin/sh') {
-    if (previewPort) {
+function beginPreview(pty, port) {
+    if (Number.isInteger(port) && port > 0 && port <= 65535 && !previewPort) {
+        runtime.kernel.previewStart(port);
+        previewPort = port;
+        previewPty = pty;
+    }
+}
+
+function finishPreview(pty) {
+    if (previewPort && previewPty === pty) {
         const sys = runtime.kernel, size = sys.previewSize();
         // Copy the bounded response before releasing the loopback client.
         const response = size > 0 ? new Uint8Array(sys.memory.buffer,
@@ -41,6 +50,10 @@ function readLine(output, events, program = '/sbin/sh') {
         postMessage({preview: {port: previewPort, response, size}});
         previewPort = undefined;
     }
+}
+
+function readLine(output, events, program = '/sbin/sh') {
+    finishPreview(0);
     if (runtime.disk) postMessage({diskUsed: runtime.disk.storedBytes});
     pending = Promise.withResolvers();
     postMessage({target: 'boot', text: formatBoot(events, program), output, waiting: true, bits: runtime.vm.bits(), cpuMode});
@@ -58,7 +71,9 @@ async function offerDiagnostics(boot, events) {
     if (await pending.promise === true) return output => readLine(output, events, boot.program);
 }
 
-self.onmessage = async ({data: {file, shell, line, inspect, completion, preview, heap, interrupt, wispUrl, dataDisk, pair}}) => {
+self.onmessage = async ({data}) => {
+    if (data.pty || data.action) return ports?.(data);
+    const {file, shell, line, inspect, completion, preview, heap, interrupt, wispUrl, dataDisk, pair} = data;
     if (interrupt) {
         if (runtime?.canStop && !pending) {
             runtime.interrupted = true;
@@ -69,15 +84,14 @@ self.onmessage = async ({data: {file, shell, line, inspect, completion, preview,
     if (completion) {
         if (pending && runtime?.kernel) {
             const {prefix, id} = completion;
-            postMessage({completion: {id, ...complete(runtime.kernel, prefix)}});
+            const result = runtime.terminals ?
+                await runtime.terminals.inspect(0, sys => complete(sys, prefix)) : complete(runtime.kernel, prefix);
+            if (result) postMessage({completion: {id, ...result}});
         }
         return;
     }
     if (pending) {
-        if (typeof line === 'string' && Number.isInteger(preview) && preview > 0 && preview <= 65535) {
-            runtime.kernel.previewStart(preview);
-            previewPort = preview;
-        }
+        if (typeof line === 'string') beginPreview(0, preview);
         pending.resolve(inspect ?? line);
         pending = undefined;
         return;
@@ -133,7 +147,10 @@ self.onmessage = async ({data: {file, shell, line, inspect, completion, preview,
                 status('Wisp unavailable');
             }
         }
-        if (runtime && shell) runtime.mountUsr = true;
+        if (runtime && shell) {
+            runtime.mountUsr = runtime.multi = true;
+            ports = terminalPorts(runtime, beginPreview, finishPreview);
+        }
         if (runtime && !shell) {
             runtime.diagnostics = offerDiagnostics;
             runtime.progress = (events, text) => {

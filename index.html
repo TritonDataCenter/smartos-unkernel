@@ -22,12 +22,17 @@
 <header id="titlebar"><svg><use href="#term"/></svg><strong>SmartOS — Terminal</strong>
 <button id="min" aria-label="Minimize" title="Minimize"><svg viewBox="0 0 24 24"><path d="m5 9 7 7 7-7"/></svg></button>
 <button id="max" aria-label="Maximize" title="Maximize"><svg viewBox="0 0 24 24"><path d="m5 15 7-7 7 7"/></svg></button></header>
+<div class="menubar">
 <nav aria-label="Terminal actions">
 <button id="open"><svg><use href="#folder"/></svg>Open image</button>
 <button id="restart" title="Restart with the selected startup mode"><svg><use href="#again"/></svg>Restart</button>
 <button id="shell" title="Start Korn shell in a fresh worker" disabled><svg><use href="#term"/></svg>Start shell</button>
 <button id="config" aria-label="Settings" title="Settings"><svg><use href="#gear"/></svg></button>
 </nav>
+<div id="shellTabs" role="group" aria-label="Shell sessions" hidden>
+<button id="newTab" title="Open another shell in this guest">+ New tab</button>
+</div>
+</div>
 <input type="file" aria-label="SmartOS boot archive" hidden>
 <div id="panes">
 <div id="screen" class="pane">
@@ -171,6 +176,7 @@ ping ::1</pre></section>
 </section>
 <section id="changes" hidden><h2>What’s new</h2>
 <h3>January 1, 2027</h3>
+<p><strong>Multiple terminals.</strong> Choose New tab to run up to four shells in the same guest. Processes and files are shared. Each tab keeps its own command history.</p>
 <p><strong>Background jobs.</strong> Try <code>(sleep 2; print finished) &amp; print parent</code>. You can keep typing at the prompt while the job runs.</p>
 <p><strong>Volume details.</strong> On the ZFS disk, use <code>zfs list -r -t all zones/browser</code> to see a volume and its snapshots. Include the name because the pool has no mounted root filesystem.</p>
 <p><strong>Writable SMF repository.</strong> Choose Run init, then Inspect boot in Korn shell. Try <code>svcs -xv</code> and <code>svccfg</code>. Service configuration changes last until restart.</p>
@@ -202,7 +208,8 @@ zvolctl read 0 5</pre>
 <p>Service startup is incomplete. Open Trace for the last guest operation.</p>
 <h3>In the shell</h3><pre>cat /etc/release
 uname -a
-ls /etc</pre><p>Use Tab to complete a command or path, Shift+Tab to leave the prompt, and ↑ or ↓ for history. Use Stop or Ctrl+C to end a running monitor. Type <code>exit</code> to end the session.</p>
+ls /etc</pre><p>Use Tab to complete a command or path, Shift+Tab to leave the prompt, and ↑ or ↓ for history. Use Stop or Ctrl+C to end a running monitor.</p>
+<p>Choose <strong>New tab</strong> to open another shell in this guest. All four shells share files and processes. Try <code>prstat -Z</code> in one and <code>ps -ef</code> in another. Closing a tab stops its jobs. Typing <code>exit</code> in Shell 1 ends the entire session.</p>
 <p>Wallpaper by Paul Jarvis on Unsplash.</p></section>
 </article></div>
 <footer><span>Machine and network changes apply on restart.</span><button id="reboot">Reboot</button><button class="primary" id="done">Done</button></footer>
