@@ -225,7 +225,7 @@ until a peer wakes and retries the same exit. An untimed pipe still needs
 a producer or consumer to make progress.
 Pipe watches track read and write edges independently. Sixteen pipe
 pairs allow four vminfod watchers to each open stdin, stdout and stderr.
-The service still needs /dev/sysevent and event delivery.
+The service still needs sysevent subscriptions and event delivery.
 IPv4 TCP streams support read and write watches and vectored writes.
 Unbounded sleeps without a runnable peer remain unsupported.
 
@@ -918,10 +918,9 @@ The SmartOS vminfod method starts the amd64 daemon through ctrun.
 Its fswatcher worker blocks on input and its main thread calls
 `thr_join(0)`. The scheduler lets vminfod run while the watcher waits.
 The daemon starts three sysevent subscribers for zone status, zone
-configuration and ZFS history. Opening /dev/sysevent fails, so the daemon
-stops the watcher and exits. This does not provide vminfod or a running
-zone. At forksys, the
-worker copies the stopped kwemu instance into a second instance. Like
+configuration and ZFS history. The zone subscriber binds the channel but
+cannot register its callback. The daemon stops the watcher and exits.
+VM management remains unavailable. At forksys, the worker copies the stopped kwemu instance into a second instance. Like
 Unkernel's snapshot handling of free pages, it skips untouched RAM.
 Before resuming the child it clears private anonymous pages marked with
 MC_INHERIT_ZERO. The parent retains its contents. The mark survives a
@@ -1073,8 +1072,19 @@ Lookup checks every parent and rejects dot components. The usual path
 length and tmpfs node limits apply. Both legacy zone and ZFS subscribers
 create /var/run/sysevent_channels/syseventd_channel and reach
 `modctl(MODEVENTS, MODEVENTS_REGISTER_EVENT)`. Registration remains
-unsupported. The stock library reports this as “Bad address”. Kernel
-event production, replay and /dev/sysevent channels remain unavailable.
+unsupported. The stock library reports this as “Bad address”.
+
+The separate /dev/sysevent interface lets root open the global zone's
+`com.sun:zones:status` channel and create up to 15 temporary names with
+EVCH_CREAT. Bindings follow the open file description through dup and
+fork. The last close removes a temporary channel. SEV_CHANNAMES returns
+the live names and SEV_CHANDATA reports binding counts, creation time
+and zero queue and subscription capacity.
+
+Run `/usr/sbin/sysevent -rj -c com.sun:zones:status` to exercise the
+stock library. It creates a callback door, receives ENOTSUP from
+SEV_SUBSCRIBE and revokes the door without printing a ready event.
+Publication, persistent channels, delivery and replay are unavailable.
 
 On the reference PI, Run init reaches the online single-user milestone.
 Use `svcs -xv svc:/milestone/single-user:default` in the inspection shell.
@@ -1449,7 +1459,7 @@ a peer makes a watched pipe ready. At cooperative switches the kernel
 collects one-shot pipe events for local waiters. Cross-process wakeups,
 positive timeouts and other FD types remain unavailable. With the wait
 thread asleep, svc.startd can traverse the service graph. The graph
-includes delegated restarters that require /dev/sysevent. The guest
+includes delegated restarters that require sysevent delivery. The guest
 creates /etc/svc/volatile/startd.ready after registering its repository
 notification filter. Service readiness still requires independent verification. Consuming a pending park permit
 also yields to a runnable peer so libc retry loops cannot starve it.

@@ -271,7 +271,9 @@ test('alternate signal stack is inherited on fork and disabled on exec', pi, asy
 
 test('stock init launches configd and checkpoints the archive repository byte for byte', pi, async () => {
     const calls = [], times = [], lwps = [], ports = [], unmaps = [];
+    const channelFds = new Set();
     const runtime = guest(cpu, (_, call, args) => {
+        if (call === 54 && args[1] === 0x53455604) channelFds.add(args[0]); // SEV_SUBSCRIBE
         if (call === 117) unmaps.push(args[0]);
         if (call === 182) ports.push(args[0]);
         if (call === 159 || call === 162) lwps.push([call, ...args.slice(0, 2)]);
@@ -391,7 +393,7 @@ test('stock init launches configd and checkpoints the archive repository byte fo
     assert.ok(mail.some(e => e.argv.includes('-Ac')), 'sendmail-client launched its queue runner');
     const watchers = result.execs.filter(e => e.name === '/usr/vm/sbin/fswatcher');
     assert.equal(watchers.length, 1);
-    assert.ok(result.opens.some(o => o.path === '/dev/sysevent'));
+    assert.ok(result.opens.some(o => o.path === '/dev/sysevent' && channelFds.has(o.result)));
     const feeds = result.execs.filter(e => e.name === '/usr/sbin/sysevent');
     for (const feed of ['com.sun:zones:status', 'EC_zone', 'ESC_ZFS_history_event'])
         assert.ok(feeds.some(e => e.argv.includes(feed)), feed);

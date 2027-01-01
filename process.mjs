@@ -26,7 +26,8 @@ const doorAddresses = {
 export function amd64Args(vm) {
     const args = Array.from({length: 6}, (_, i) => vm.arg64(i));
     const call = Number(vm.ax());
-    const positions = call === 152 && BigInt.asUintN(32, args[0]) === 15n &&
+    const positions = call === 54 && (args[1] & 0xffffff00n) === 0x53455600n ? [2] :
+        call === 152 && BigInt.asUintN(32, args[0]) === 15n &&
         BigInt.asUintN(32, args[1]) === 2n ? [2] :
         call === 201 ? doorAddresses[Number(BigInt.asUintN(32, args[5]))] :
         call === 207 ? psetAddresses[Number(BigInt.asUintN(32, args[0]))] :

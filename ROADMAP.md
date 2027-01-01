@@ -80,6 +80,10 @@ test environment in [performance notes](PERFORMANCE.md).
   answer loopback queries through the service door.
 - [x] Reach the SMF single-user milestone on the reference image.
 - [x] Start the stock cron service and wake it twice through its FIFO.
+- [x] Bind the global zone status channel with the stock sysevent tool.
+  Verify channel names, binding counts and cleanup after the last close.
+- [ ] Deliver zone status callbacks and the legacy zone and ZFS events
+  used by vminfod. Its service status alone cannot prove readiness.
 - [ ] Complete startup, restart a service and verify a local vminfod endpoint.
 
 ### Networking

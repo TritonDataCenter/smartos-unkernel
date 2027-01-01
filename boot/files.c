@@ -29,6 +29,7 @@
 #include "kstats.h"
 #include "procfs.h"
 #include "sessions.h"
+#include "evchannel.h"
 #include <sys/poll.h>
 #include "volume.h"
 #include "zpl.h"
@@ -63,6 +64,7 @@ static struct description {
 	struct tcp_stream tcp;
 	struct counter event;
 	struct devpoll *devpoll;
+	struct boot_channel *channel;
 	size_t offset, staged;
 	int access, refs, append, disk;
 	struct stat64_32 st;
@@ -102,6 +104,7 @@ close_file(unsigned fd)
 	if (--f->refs == 0) {
 		if (S_ISREG(f->st.st_mode))
 			unlock_file(&f->st, f);
+		evchannel_close(f->channel);
 		if (f->devpoll)
 			devpoll_close(f->devpoll);
 		if (is_counter(&f->st) || f->pipe || f->tcp.peer.sin_family)
@@ -1009,6 +1012,13 @@ ordinary:
 			if ((b & (O_CREAT | O_EXCL)) == (O_CREAT | O_EXCL))
 				return -EEXIST;
 			f->disk = data_device && !S_ISDIR(f->st.st_mode);
+		} else if (evchannel_stat(name, &f->st)) {
+			if (boot_mode_access(f->st.st_uid, f->st.st_gid, f->st.st_mode, 6, 1))
+				return -EACCES;
+			if (b & O_DIRECTORY)
+				return -ENOTDIR;
+			if ((b & ~(O_LARGEFILE | O_CLOEXEC | O_NONBLOCK | O_NDELAY)) != O_RDWR)
+				return -EINVAL;
 		} else if (devpoll_stat(name, &f->st)) {
 			if ((b & O_ACCMODE) != O_RDWR)
 				return -EINVAL;
@@ -1069,6 +1079,8 @@ ordinary:
 			return b & 2 ? -EROFS : 0;
 		if (boot_zfs_stat(name, &st) || disk_stat(name, &st))
 			return b & (S_ISDIR(st.st_mode) ? 2 : 1) ? -EACCES : 0;
+		if (evchannel_stat(name, &st))
+			return -boot_mode_access(st.st_uid, st.st_gid, st.st_mode, b, effective);
 		if (session_stat(name, &st) || kstats_stat(name, &st))
 			return b & 3 ? -EACCES : 0;
 		if (console_stat(name, &st))
@@ -1229,6 +1241,8 @@ ordinary:
 	case SYS_ioctl:
 		if (!valid(a))
 			return -EBADF;
+		if (S_ISCHR(files[a]->st.st_mode) && files[a]->st.st_rdev == BOOT_SYSEVENT)
+			return evchannel_ioctl(&files[a]->channel, b, c);
 		if (files[a]->disk)
 			return disk_ioctl(b, c);
 		if (S_ISCHR(files[a]->st.st_mode) && files[a]->st.st_rdev == BOOT_ZFS)
@@ -1315,7 +1329,8 @@ ordinary:
 		if (S_ISCHR(files[a]->st.st_mode) && files[a]->st.st_rdev == 2)
 			return call == SYS_read ? 0 : (c > INT32_MAX ? -EINVAL : (int)c);
 		if (S_ISCHR(files[a]->st.st_mode) &&
-		    (files[a]->st.st_rdev == BOOT_KSTAT || files[a]->st.st_rdev == LOFI_CONTROL ||
+		    (files[a]->st.st_rdev == BOOT_SYSEVENT || files[a]->st.st_rdev == BOOT_KSTAT ||
+		    files[a]->st.st_rdev == LOFI_CONTROL ||
 		    files[a]->st.st_rdev == DLD_CONTROL || files[a]->st.st_rdev == BOOT_ZFS))
 			return -ENXIO;
 		if (S_ISBLK(files[a]->st.st_mode) && files[a]->st.st_rdev == LOFI_VOLUME)
@@ -1353,7 +1368,11 @@ ordinary:
 				st = files[0]->st;
 			break;
 		}
-		if (boot_zfs_stat(name, &st) || disk_stat(name, &st) || session_stat(name, &st) || kstats_stat(name, &st) || console_stat(name, &st) || lofi_stat(name, &st) || datalink_stat(name, &st) || counter_stat(name, &st) || devpoll_stat(name, &st))
+		if (boot_zfs_stat(name, &st) || disk_stat(name, &st) ||
+		    session_stat(name, &st) || kstats_stat(name, &st) ||
+		    console_stat(name, &st) || lofi_stat(name, &st) ||
+		    datalink_stat(name, &st) || counter_stat(name, &st) ||
+		    devpoll_stat(name, &st) || evchannel_stat(name, &st))
 			break;
 		if (named_door(name)) {
 			door_stat(named_door(name), &st);
