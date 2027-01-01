@@ -109,13 +109,15 @@ create_pool(zfs_cmd_t *zc)
 	return zvol_mutate(&q);
 }
 
-/* ZFS_IOC_CREATE accepts the libzfs_core input nvlist. zvol_mutate
+/* Copy libzfs_core requests through the guest address space. zvol_mutate
  * verifies the browser ZPL root before granting a writable import. */
 static int
-create_dataset(zfs_cmd_t *zc)
+change_dataset(unsigned cmd, zfs_cmd_t *zc)
 {
 	static struct zvol_query q;
-	if (!zvol_active() || strncmp(zc->zc_name, "zones/", 6))
+	int snapshot = cmd == ZFS_IOC_SNAPSHOT;
+	if (!zvol_active() || (snapshot ? strncmp(zc->zc_name, "zones", 6) :
+	    strncmp(zc->zc_name, "zones/", 6)))
 		return ENOENT;
 	if (!zc->zc_nvlist_src_size || zc->zc_nvlist_src_size > sizeof (q.packed))
 		return EINVAL;
@@ -125,11 +127,24 @@ create_dataset(zfs_cmd_t *zc)
 	if (strnlen(zc->zc_name, sizeof (q.name)) >= sizeof (q.name) - 1)
 		return ENAMETOOLONG;
 	strlcpy(q.name, zc->zc_name, sizeof (q.name));
-	q.op = ZQ_DATASET_CREATE;
+	q.op = snapshot ? ZQ_SNAP_CREATE : ZQ_DATASET_CREATE;
+	q.cookie = 0;
 	q.size = zc->zc_nvlist_src_size;
 	if (copy_request(zc->zc_nvlist_src, q.size, q.packed))
 		return EFAULT;
-	return zvol_mutate(&q);
+	int error = zvol_mutate(&q);
+	/* dsl_dataset_snapshot can return a per-dataset error nvlist. */
+	if (snapshot && error && q.cookie) {
+		if (q.cookie > sizeof (q.packed))
+			return EIO;
+		if (q.cookie > zc->zc_nvlist_dst_size)
+			return ENOMEM;
+		if (ddi_copyout(q.packed, (void *)(uintptr_t)zc->zc_nvlist_dst, q.cookie, 0))
+			return EFAULT;
+		zc->zc_nvlist_dst_size = q.cookie;
+		zc->zc_nvlist_dst_filled = B_TRUE;
+	}
+	return error;
 }
 
 int
@@ -140,7 +155,7 @@ boot_zfs_ioctl(unsigned cmd, uint32_t addr)
 	static zfs_cmd_t zc;
 	static int initialized;
 
-	if (cmd != ZFS_IOC_CREATE && cmd != ZFS_IOC_POOL_CREATE &&
+	if (cmd != ZFS_IOC_SNAPSHOT && cmd != ZFS_IOC_CREATE && cmd != ZFS_IOC_POOL_CREATE &&
 	    cmd != ZFS_IOC_POOL_CONFIGS && cmd != ZFS_IOC_POOL_STATS &&
 	    cmd != ZFS_IOC_DATASET_LIST_NEXT && cmd != ZFS_IOC_SNAPSHOT_LIST_NEXT &&
 	    cmd != ZFS_IOC_OBJSET_ZPLPROPS && cmd != ZFS_IOC_OBJSET_STATS && cmd != ZFS_IOC_POOL_GET_PROPS)
@@ -150,8 +165,13 @@ boot_zfs_ioctl(unsigned cmd, uint32_t addr)
 	    copyin(user, &zc, sizeof (zc)))
 		return -EFAULT;
 
-	if (cmd == ZFS_IOC_CREATE)
-		return -create_dataset(&zc);
+	if (cmd == ZFS_IOC_CREATE || cmd == ZFS_IOC_SNAPSHOT) {
+		zc.zc_nvlist_dst_filled = B_FALSE;
+		int error = change_dataset(cmd, &zc);
+		if (zc.zc_nvlist_dst_filled && copyout(&zc, user, sizeof (zc)))
+			return -EFAULT;
+		return -error;
+	}
 	if (cmd == ZFS_IOC_POOL_CREATE)
 		return -create_pool(&zc);
 	if (zvol_active()) {

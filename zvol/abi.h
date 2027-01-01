@@ -1,10 +1,12 @@
 /* Private amd64 ABI of the SmartOS PI. See sys/{spa,dmu,zap,zvol}.h,
  * libzutil.h and libfakekernel/common/taskq.c in illumos-joyent. */
 #pragma once
-enum { ENOTSUP = 48, ENOENT = 2, ESRCH = 3, EIO = 5, EEXIST = 17, EINVAL = 22 };
+enum { ENOTSUP = 48, ENOENT = 2, ESRCH = 3, EIO = 5, EEXIST = 17, EXDEV = 18, EINVAL = 22 };
 typedef unsigned long u64;
 typedef struct nvlist nvlist_t;
 typedef struct nvpair nvpair_t;
+extern int dsl_dataset_snapshot(nvlist_t *, nvlist_t *, nvlist_t *);
+extern int nvlist_lookup_boolean(nvlist_t *, const char *);
 extern int nvlist_lookup_int32(nvlist_t *, const char *, int *);
 extern int nvlist_unpack(char *, u64, nvlist_t **, int);
 extern int nvlist_remove_all(nvlist_t *, const char *);

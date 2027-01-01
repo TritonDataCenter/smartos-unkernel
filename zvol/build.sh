@@ -33,7 +33,7 @@ native zvol/root.c root
 native zvol/write.c write
 native zvol/read.c read
 [ "$mode" = "build" ] || exit 0
-stub libzpool dmu_objset_ds dmu_free_range dmu_object_free dmu_object_alloc dmu_tx_hold_bonus dmu_tx_hold_zap dmu_tx_hold_free zap_add \
+stub libzpool dsl_dataset_snapshot dmu_objset_ds dmu_free_range dmu_object_free dmu_object_alloc dmu_tx_hold_bonus dmu_tx_hold_zap dmu_tx_hold_free zap_add \
     dmu_objset_space dsl_prop_get zap_cursor_advance zap_cursor_fini \
     zap_cursor_init_serialized zap_cursor_retrieve zap_cursor_serialize \
     dmu_bonus_hold dmu_buf_rele dmu_buf_will_dirty dmu_objset_create_impl \
@@ -48,7 +48,7 @@ stub libzpool dmu_objset_ds dmu_free_range dmu_object_free dmu_object_alloc dmu_
     dmu_objset_type zfs_component_namecheck \
     dmu_tx_create dmu_tx_hold_write dmu_tx_assign dmu_tx_commit dmu_tx_abort \
     dmu_write dmu_read txg_wait_synced zap_create_claim zap_update zap_lookup zap_remove zap_count
-stub libnvpair nvlist_lookup_int32 nvlist_unpack nvlist_remove_all nvlist_lookup_nvlist_array nvlist_next_nvpair nvpair_name \
+stub libnvpair nvlist_lookup_boolean nvlist_lookup_int32 nvlist_unpack nvlist_remove_all nvlist_lookup_nvlist_array nvlist_next_nvpair nvpair_name \
     nvlist_size nvlist_pack nvlist_free nvlist_alloc nvlist_add_string nvlist_add_uint64 nvlist_add_nvlist \
     nvlist_add_nvlist_array nvlist_lookup_uint64 nvlist_lookup_nvlist nvlist_lookup_string
 stub libc strlcpy bcopy time memcpy memset _exit open close ioctl read lseek write strlen strchr strlcat strcmp strncmp dlsym _thr_create

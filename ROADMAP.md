@@ -45,7 +45,10 @@ test environment in [performance notes](PERFORMANCE.md).
 - [x] Run stock `zpool create zones c0t0d0`, `zpool status` and `zfs list`.
   Mount [the root filesystem](ZPL.md) and verify regular files after a cold restart.
 - [x] Create a [child filesystem](ZPL.md#child-filesystems) with `zfs create zones/test`. Verify independent data after restart.
-- [ ] Import in the kernel and verify filesystem snapshots and clones after a cold restart.
+- [x] Create recursive filesystem snapshots with the stock `zfs snapshot`
+  utility. Check transaction groups and list snapshots after restart.
+- [ ] Verify filesystem clones after a cold restart.
+- [ ] Import the pool directly in the kernel.
 - [x] Expose quota, export, import and recovery controls. Test out-of-space
   errors, two tabs competing for one disk and interrupted writes.
   Never initialize a disk that contains unrecognized data.

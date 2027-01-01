@@ -301,6 +301,7 @@ parse(long argc, char **argv, int selected)
 }
 
 #include "create.h"
+#include "snapshot.h"
 #include "inspect.h"
 
 void

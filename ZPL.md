@@ -66,3 +66,18 @@ ZPL=1 node --experimental-wasm-jspi --test tests/zpl.test.mjs
 ```
 
 This test creates a temporary sparse 4 GiB disk and boots a second kernel against it. It checks file contents, permissions, mount reporting, busy rejection and remount.
+
+## Filesystem snapshots
+
+Run these stock commands after creating the child dataset above.
+
+```sh
+zfs snapshot zones/test@before
+zfs snapshot -r zones@tree
+zfs list -r -t snapshot zones
+zfs get createtxg zones@tree zones/test@tree
+```
+
+The guest submits all names in a request to illumos `dsl_dataset_snapshot` in one transaction. A name collision fails the entire recursive operation. The snapshots survive a cold restart. Snapshot creation properties, deletion and rollback are unsupported. Snapshots retain changed blocks, so watch the pool's available space while testing.
+
+The browser test in `tests/zones.py` checks a conflicting recursive snapshot, a successful recursive snapshot sharing one transaction group and the list of persistent snapshots.

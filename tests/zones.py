@@ -48,6 +48,15 @@ def check_child(page):
     assert 'note' in listing and 'Invalid argument' not in listing
 
 
+def check_snapshots(page):
+    snaps = command(page, 'zfs list -H -t snapshot -o name')
+    assert set(snaps.split('result=')[0].splitlines()) == {
+        'zones@tree', 'zones/test@first', 'zones/test@tree', 'zones/unmounted@tree'}
+    values = command(page, 'zfs get -Hp -o value createtxg zones@tree zones/test@tree zones/unmounted@tree')
+    groups = values.split('result=')[0].splitlines()
+    assert len(groups) == 3 and len(set(groups)) == 1 and int(groups[0]) > 0
+
+
 def check_pool(page):
     status = command(page, 'zpool status')
     assert 'pool: zones' in status and 'state: ONLINE' in status and 'c0t0d0' in status
@@ -93,6 +102,12 @@ with TemporaryDirectory() as profile, ThreadingHTTPServer(('127.0.0.1', 0), hand
         command(page, 'zfs mount -o ro zones/test')
         command(page, 'print blocked >> /zones/test/note', success=False)
         command(page, 'zfs unmount zones/test && zfs mount zones/test')
+        command(page, 'zfs snapshot zones/test@first')
+        conflict = command(page, 'zfs snapshot -r zones@first', success=False)
+        assert 'zones/test@first' in conflict and 'already exists' in conflict
+        command(page, 'zfs snapshot -o demo:note=bad zones/test@invalid', success=False)
+        command(page, 'zfs snapshot -r zones@tree')
+        check_snapshots(page)
         command(page, 'zpool create zones c0t0d0', success=False)
         context.close()
         context = engine.launch_persistent_context(profile)
@@ -102,6 +117,7 @@ with TemporaryDirectory() as profile, ThreadingHTTPServer(('127.0.0.1', 0), hand
         assert 'binary' in command(page, 'ls -la /zones')
         command(page, 'cmp /zones/binary /usr/bin/cmp')
         check_child(page)
+        check_snapshots(page)
         print('Verified stock pool creation and mounted files after cold restart')
         context.close()
     finally:

@@ -50,7 +50,8 @@ static int
 query_dataset(struct zvol_query *q, nvlist_t **out)
 {
 	/* Older volume-only pools have a DMU_OST_NONE root. */
-	if ((strncmp(q->name, POOL "/", sizeof (POOL)) && strcmp(q->name, POOL)) ||
+	if ((strncmp(q->name, POOL "/", sizeof (POOL)) &&
+	    strncmp(q->name, POOL "@", sizeof (POOL)) && strcmp(q->name, POOL)) ||
 	    strchr(q->name, '$') || strchr(q->name, '%'))
 		return ENOENT;
 	if (q->op != ZQ_OBJSET && q->op != ZQ_ZPLPROPS) {
@@ -132,6 +133,10 @@ inspect(void)
 	import_pool(fd, !writable);
 	do {
 		q.op &= ~ZQ_RW;
+		if (q.op == ZQ_SNAP_CREATE) {
+			q.error = writable ? create_snapshots(&q) : ENOTSUP;
+			continue;
+		}
 		if (q.op == ZQ_DATASET_CREATE) {
 			q.error = writable ? create_dataset(&q) : ENOTSUP;
 			continue;
