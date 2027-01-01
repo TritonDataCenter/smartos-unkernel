@@ -1,5 +1,42 @@
 # ZFS in the SmartOS worker
 
+## Writable volume in the January 1 browser image
+
+In Settings → Storage select the separate ZFS disk and start the shell.
+The guest sees one sparse 4 GiB file vdev on /dev/dsk/c0t0d0. Its browser
+directory is kwdisk/smartos-zvol-v1. Only attach trusted images. Raw disk
+writes can damage the pool and clearing site data removes it.
+
+    zvolctl create
+    zvolctl write 8189 SmartOS
+    zvolctl read 8189 7
+    zdb -l /dev/dsk/c0t0d0
+
+Creation requires a dedicated disk with zero extents and no writes this
+session. It creates the pool zones and the 64 MiB volume zones/browser.
+Subsequent commands import the pool from its label, check the layout and
+volume size, and access the data object by decimal byte offset. Reads take
+a byte count. Writes take a text argument. Each operation accepts 1–8192
+bytes within the volume. Writes wait for transaction group sync. Successful
+commands export the pool before returning. Wait for the shell prompt before
+closing the tab. This exposes volume bytes only. There is no mounted ZFS
+filesystem, persistent kernel pool or support for zone datasets.
+
+The build uses Clang and ld.lld to link the amd64 helper in zvol/ against
+temporary import libraries. Only the helper is embedded in the worker.
+The guest loader resolves its imports from the image, including libzpool.
+The helper limits fixed-size worker queues to four threads per queue and
+uses a 128 KiB default stack for threads without explicit stack sizes.
+
+After `make site`, run the Playwright persistence test with a disposable
+browser profile. It writes across an 8 KiB block boundary, checks all four
+labels, relaunches the browser, reads back the bytes and checks that
+recreation and out-of-bounds writes fail without changing the data.
+
+    ZVOL=1 PI=/path/to/boot_archive python3 tests/storage.py
+
+## Thread support
+
 The PI carries illumos libzpool. Its userland task queues need the LWP
 condition and mutex syscalls even when the guest has a single CPU.
 

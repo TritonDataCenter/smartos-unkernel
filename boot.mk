@@ -3,6 +3,11 @@
 ZLIB = $(UTS)/../contrib/zlib
 BOOT_FLAGS = $(CORE_FLAGS) -I$(ZLIB) -DSMARTOS_BOOT -I$(UTS)/../common \
     -I$(UTS)/../common/zfs -I$(UTS)/common/fs/zfs/lua
+build/zvolctl: zvol/build.sh zvol/main.c zvol/abi.h zvol/device.h
+	CLANG="$(CLANG)" sh zvol/build.sh
+
+build/boot/ufs.o audit: build/zvolctl
+
 BOOT_LOCAL = boot/entry.c boot/platform.c boot/heap.c boot/cache.c \
     boot/procfs.c boot/sessions.c boot/zfs.c boot/spa.c \
     boot/threads.c boot/switch.c boot/sched_support.c boot/clock.c boot/timers.c boot/ufs.c boot/lofi.c boot/datalink.c boot/loopback.c boot/tcp.c boot/dns.c boot/udp.c boot/icmp.c boot/counter.c boot/kstats.c \

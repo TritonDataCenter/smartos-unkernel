@@ -97,8 +97,9 @@ self.onmessage = async ({data: {file, shell, line, inspect, completion, heap, in
         if (runtime && dataDisk) {
             try {
                 const {openStorage} = await import('./storage.mjs');
+                runtime.zvol = dataDisk === 'zfs';
                 runtime.disk = await openStorage(error =>
-                    postMessage({diskError: 'Disk write failed · ' + error.message}));
+                    postMessage({diskError: 'Disk write failed · ' + error.message}), runtime.zvol);
                 postMessage({diskUsed: runtime.disk.storedBytes});
             } catch (error) {
                 const reason = error.name === 'DiskInUseError' ? 'Disk open in another tab' :

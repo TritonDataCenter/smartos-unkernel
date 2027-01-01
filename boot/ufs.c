@@ -15,6 +15,7 @@
 #include "host.h"
 #include "volume.h"
 #include "lofi.h"
+#include "disk.h"
 extern devid_t usr_disk;
 
 extern void run_process(void);
@@ -136,6 +137,16 @@ const char *boot_executable(void) { return canonical; }
 static int
 prepare_path(pathname_t *in, char *line)
 {
+	if (zvol_command(in->pn_path)) {
+		static const unsigned char command[] = {
+#embed "../build/zvolctl"
+		};
+		if (line)
+			line[0] = 0;
+		(void) strlcpy(candidate, in->pn_path, sizeof (candidate));
+		report(12, (uintptr_t)command, sizeof (command));
+		return 0;
+	}
 	/* Before the compressed /usr is available only the recovery shell exists. */
 	if (boot_volume("/usr") == ROOT_FS && (!strcmp(in->pn_path, "/usr/bin/sh") ||
 	    !strcmp(in->pn_path, "/bin/sh"))) {

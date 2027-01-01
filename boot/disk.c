@@ -6,6 +6,9 @@
 #include <sys/errno.h>
 #include <sys/dkio.h>
 #include "disk.h"
+#include "../zvol/device.h"
+
+static int zvol, blank;
 
 static uint64_t capacity;
 static uint8_t buffer[65536];
@@ -16,9 +19,17 @@ extern int block_io(unsigned, uint64_t, void *, unsigned);
 
 __attribute__((export_name("attachDisk")))
 void
-attach_disk(uint64_t bytes)
+attach_disk(uint64_t bytes, int dedicated, int empty)
 {
 	capacity = bytes;
+	zvol = dedicated;
+	blank = dedicated && empty;
+}
+
+int
+zvol_command(const char *path)
+{
+	return zvol && !strcmp(path, "/sbin/zvolctl");
 }
 
 int
@@ -38,6 +49,14 @@ disk_stat(const char *path, struct stat64_32 *st)
 {
 	if (!capacity)
 		return 0;
+	if (zvol_command(path)) {
+		bzero(st, sizeof (*st));
+		st->st_dev = 3;
+		st->st_ino = 102;
+		st->st_mode = S_IFREG | 0555;
+		st->st_nlink = 1;
+		return 1;
+	}
 	int dir = disk_directory(path);
 	if (dir) {
 		bzero(st, sizeof (*st));
@@ -78,6 +97,8 @@ disk_ioctl(unsigned cmd, uint32_t addr)
 		.dki_capacity = capacity / DEV_BSIZE, .dki_pbsize = 4096
 	};
 	switch (cmd) {
+	case ZVOL_BLANK:
+		return blank ? 0 : -EPERM;
 	case DKIOCFLUSHWRITECACHE:
 		return disk_flush();
 	case DKIOCGMEDIAINFO:
@@ -124,6 +145,8 @@ disk_io(int write, size_t *off, uint32_t addr, unsigned len)
 		void *ptr = (void *)(uintptr_t)(addr + done);
 		if (write && copyin(ptr, buffer, n))
 			return done ? (int)done : -EFAULT;
+		if (write)
+			blank = 0;
 		int rc = block_io(write ? DISK_WRITE : DISK_READ, *off, buffer, n);
 		if (rc)
 			return done ? (int)done : rc;

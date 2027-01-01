@@ -683,6 +683,8 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t hig
 		if (error < 0)
 			return error;
 		int data_device = disk_stat(name, &f->st);
+		if (zvol_command(name))
+			return -ENOTSUP; /* exec-only, never alias the disk node */
 		if (data_device || boot_zfs_stat(name, &f->st)) {
 			if ((b & O_ACCMODE) > O_RDWR)
 				return -EINVAL;
@@ -734,6 +736,8 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t hig
 	case SYS_access:
 		if (b & ~7)
 			return -EINVAL;
+		if (zvol_command(name))
+			return b & 2 ? -EROFS : 0;
 		if (boot_zfs_stat(name, &st) || disk_stat(name, &st))
 			return b & (S_ISDIR(st.st_mode) ? 2 : 1) ? -EACCES : 0;
 		if (session_stat(name, &st) || kstats_stat(name, &st))

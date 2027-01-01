@@ -16,7 +16,7 @@ export const verbose = () => $('verbose').checked;
 export let wispUrl = '';
 export let dataDisk = false;
 export function forgetDisk() {
-    dataDisk = $('dataDisk').checked = false;
+    dataDisk = $('dataDisk').checked = $('zfsDisk').checked = false;
 }
 const enabled = $('wispEnabled'), relay = $('wispUrl');
 function editNetwork() {
@@ -25,7 +25,8 @@ function editNetwork() {
     $('wispError').hidden = true;
 }
 function resetSettings() {
-    $('dataDisk').checked = dataDisk;
+    $('dataDisk').checked = dataDisk === true;
+    $('zfsDisk').checked = dataDisk === 'zfs';
     enabled.checked = Boolean(wispUrl);
     relay.value = wispUrl;
     editNetwork();
@@ -42,9 +43,11 @@ function saveSettings() {
         relay.focus();
         return false;
     }
-    dataDisk = $('dataDisk').checked;
+    dataDisk = $('zfsDisk').checked ? 'zfs' : $('dataDisk').checked;
     return true;
 }
+$('dataDisk').onchange = () => { if ($('dataDisk').checked) $('zfsDisk').checked = false; };
+$('zfsDisk').onchange = () => { if ($('zfsDisk').checked) $('dataDisk').checked = false; };
 enabled.onchange = relay.oninput = editNetwork;
 dialog.onclose = resetSettings;
 resetSettings();

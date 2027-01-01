@@ -81,7 +81,8 @@ export async function start(module, mib = 128, read, {clock = realtime, guest} =
         stop() { throw halt; }
     }});
     bridge.setup?.(kernel);
-    if (guest?.disk) kernel.attachDisk(BigInt(guest.disk.size));
+    if (guest?.disk) kernel.attachDisk(BigInt(guest.disk.size),
+        guest.zvol === true, guest.disk.extents === 0);
     const name = new TextEncoder().encode(program + '\0');
     if (!program.startsWith('/') || program.includes('\0') || name.length > 1024)
         throw RangeError('Invalid guest executable path');

@@ -164,7 +164,7 @@ function run(interactive = false) {
             return;
         }
         if (data.diskUsed != null) {
-            if (diskError.hidden) diskStatus('4 GiB disk',
+            if (diskError.hidden) diskStatus(dataDisk === 'zfs' ? 'ZFS disk' : '4 GiB disk',
                 'Attached · ' + (data.diskUsed < 1048576 ? data.diskUsed + ' bytes' :
                     (data.diskUsed / 1048576).toFixed(2) + ' MiB') + ' stored in this browser (OPFS)');
             return;

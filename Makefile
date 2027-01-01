@@ -35,6 +35,7 @@ audit: $(HEADERS)
 	test "$$(git -C "$(KW)" rev-parse HEAD)" = "$(REV)"
 	git -C "$(KW)" diff --exit-code HEAD -- src include js LICENSE-MIT build.zig build.zig.zon
 	$(CLANG) $(CFLAGS) --analyze -Xanalyzer -analyzer-output=text cpu.c
+	$(CLANG) --target=x86_64-unknown-illumos -ffreestanding --analyze -Xanalyzer -analyzer-output=text zvol/main.c
 	$(CLANG) $(KFLAGS) --analyze -Xanalyzer -analyzer-output=text kernel.c arena.c early.c probe_support.c
 	$(CLANG) $(BOOT_FLAGS) --analyze -Xanalyzer -analyzer-output=text $(BOOT_LOCAL)
 

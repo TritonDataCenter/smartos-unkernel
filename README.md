@@ -4,13 +4,14 @@ An experimental browser port of SmartOS using the x86 emulator from
 [Unkernel](https://github.com/pithings/unkernel). Try the
 [hosted preview](https://tritoncloud.io/try-smartos/) or build locally.
 The interactive shell runs the platform image's Korn shell and utilities.
-The port does not yet boot all services or support ZFS pools and zones.
+You can try a [writable ZFS volume](ZFS.md) on a dedicated browser disk.
+Full service startup, mounted ZFS filesystems and zones remain unavailable.
 The preview can lag behind this branch.
 
 ## Build locally
 
 Use Zig 0.16.0, LLVM 22 with
-wasm-ld, make and Node 24 with WebAssembly memory64 and JSPI enabled.
+wasm-ld and ld.lld, make and Node 24 with WebAssembly memory64 and JSPI enabled.
 The boot and test targets pass `--experimental-wasm-jspi` to Node 24.
 Set `JSPI_FLAGS=` for a runtime with JSPI enabled by default. The browser
 build also needs npm for the pinned Binaryen build tool, awk and rpcgen.
@@ -160,7 +161,7 @@ private anonymous MAP_FIXED. Unmapping a page releases the frame while
 the arena reservation lasts until exec or exit. Executing a script also needs the V8 runtime and the
 services used by that script.
 
-The PI's `imgadm --version` runs through the guest interpreter. The
+The official December PI's `imgadm --version` runs through the guest interpreter. The
 legacy utssys uname call supplies five short fields. The loader rejects
 the PI's optional Node 0.10 DTrace provider with ENOTSUP because this
 kernel has no DTrace helper device. This selects the JavaScript fallback
@@ -788,7 +789,7 @@ libc size its user credential buffers. Privilege enforcement is incomplete.
 
 ### Optional persistent data disk
 
-Open **Settings → Storage**, select **Attach a 4 GiB disk** and reboot
+Open **Settings → Storage**, select **Attach the 4 GiB raw disk** and reboot
 with a trusted boot image. The guest can read and overwrite this entire
 disk. The disk persists in the current browser profile on this origin.
 After reloading the page or switching images, opt in again to reattach it.
@@ -811,6 +812,21 @@ with Playwright installed. Repeat with `BROWSER=webkit`. These tests
 use a disposable browser profile, write past 2 GiB, check exclusive
 access and read the data back after restarting both guest and browser.
 
+### Writable ZFS volume
+
+With the January 1 test image, choose **Settings → Storage → Attach a
+separate 4 GiB ZFS disk** and start or reboot the shell. On a new disk try
+
+    zvolctl create
+    zvolctl write 0 hello
+    zvolctl read 0 5
+    zdb -l /dev/dsk/c0t0d0
+
+Wait for the prompt after each command. Reattach after reloading to read
+the same bytes. Skip creation on subsequent starts. The helper exports
+the pool between commands. The [64 MiB volume](ZFS.md) is independent of
+the raw disk. It does not mount /zones or enable image import or VM creation.
+
 ### ZFS control device
 
 The standalone shell runs the platform image's own utilities. Try these
@@ -825,16 +841,16 @@ The first three inspect the empty imported-pool namespace. The last
 command is a dry run. It checks the proposed layout without creating a
 pool or storing a dataset. To scan the disk for an existing pool, run
 `zpool import -d /dev/dsk zones`. Its amd64 worker thread reads the four
-label regions. A blank disk reports no such pool. Creating a pool and
-importing one with valid labels remain unsupported.
+label regions. A blank disk reports no such pool. The kernel does not yet support
+creating or importing pools through zpool.
 
 The bootstrap initializes the SPA namespace lock and AVL tree. The
 `/dev/zfs` control node calls the illumos `zfs_ioc_pool_configs` handler,
 including its generation cookie and native nvlist packing. Named pool
 and dataset lookups report missing pools through `spa_lookup`. Other
 ioctls return ENOTSUP. The disk checks also query swap usage through
-`A_SWAPCTL/SC_GETNSWP`. The guest has no swap devices. The DMU, ARC,
-transaction groups and vdev I/O are still required for writable pools.
+`A_SWAPCTL/SC_GETNSWP`. The guest has no swap devices. The writable helper runs
+the DMU, ARC, transaction groups and vdev I/O in guest userland.
 
 ### Compressed userland volume
 

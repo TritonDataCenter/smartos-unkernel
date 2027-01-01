@@ -16,13 +16,16 @@ isolated = pair and os.environ.get('ISOLATE', '1') == '1'
 handler = partial(IsolatedHandler if isolated else SimpleHTTPRequestHandler, directory='build/site')
 
 
-def boot(context, url, attach=True):
+def boot(context, url, attach=True, zfs=False):
     page = context.new_page()
     page.on('pageerror', lambda error: print('Page error', error))
     page.goto(url)
     if attach:
         page.locator('#storage').click()
         page.locator('#dataDisk').check()
+        if zfs:
+            page.locator('#zfsDisk').check()
+            expect(page.locator('#dataDisk')).not_to_be_checked()
         page.locator('#done').click()
     page.locator('input[type=file]').set_input_files(archive)
     expect(page.locator('#command')).to_be_visible(timeout=30000)
@@ -83,6 +86,22 @@ with TemporaryDirectory() as profile, ThreadingHTTPServer(('127.0.0.1', 0), hand
         usage = reopened.locator('#diskStatus').text_content()
         assert 'Attached' in usage
         print(engine, 'verified persisted data and exclusive access')
+        if os.environ.get('ZVOL'):
+            volume = boot(context, url, zfs=True)
+            expect(volume.locator('#diskStatus')).to_contain_text('Attached')
+            assert 'Created zones/browser' in command(volume, 'zvolctl create')
+            assert 'Creation refused' in command(volume, 'zvolctl create')
+            assert 'write=0' in command(volume, 'zvolctl write 8189 SmartOS; echo write=$?')
+            assert 'labels = 0 1 2 3' in command(volume, f'zdb -l {disk}')
+            assert 'SmartOS' in command(reopened, read)
+            context.close()
+            context = playwright[engine].launch_persistent_context(profile)
+            volume = boot(context, url, zfs=True)
+            assert 'Creation refused' in command(volume, 'zvolctl create')
+            assert 'SmartOS' in command(volume, 'zvolctl read 8189 7')
+            assert 'within the 64 MiB volume' in command(volume, 'zvolctl write 67108863 ab')
+            assert 'SmartOS' in command(volume, 'zvolctl read 8189 7')
+            print(engine, 'verified isolated ZFS volume after browser restart')
         context.close()
     finally:
         server.shutdown()
