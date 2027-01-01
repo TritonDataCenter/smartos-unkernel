@@ -463,22 +463,57 @@ lwp_context64(void)
 	return (uintptr_t)context64;
 }
 
+static const unsigned gpr64[] = {
+	14, 13, 12, 11, 20, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0
+};
+
+EXPORT(capture64) void
+capture64(void)
+{
+	for (unsigned i = 0; i < 16; i++)
+		context64[gpr64[i]] = regs.gpr[i];
+	context64[15] = context64[16] = 0;
+	context64[17] = regs.rip;
+	context64[18] = regs.cs;
+	context64[19] = regs.rflags;
+	context64[21] = regs.ss;
+	context64[22] = regs.fs;
+	context64[23] = regs.gs;
+	context64[24] = regs.es;
+	context64[25] = regs.ds;
+	context64[26] = regs.fs_base;
+	context64[27] = regs.gs_base;
+}
+
+static void
+load_native(struct kw_x64_regs *r)
+{
+	for (unsigned i = 0; i < 16; i++)
+		r->gpr[i] = context64[gpr64[i]];
+	r->rip = context64[17];
+	r->rflags = (context64[19] & 0xcd5) | 0x202;
+	r->fs_base = context64[26];
+	r->gs_base = context64[27];
+}
+
+EXPORT(signal64) void
+signal64(int enter)
+{
+	if (enter)
+		interrupted = regs;
+	else
+		regs = interrupted;
+	load_native(&regs);
+}
+
 EXPORT(initLwp64) void
 init_lwp64(unsigned id)
 {
 	if (!id || id > NLWP_BOOT || regs.is_compat)
 		__builtin_trap();
-	static const unsigned gpr[] = {
-		14, 13, 12, 11, 20, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0
-	};
 	struct kw_x64_regs *r = &saved[id - 1];
 	*r = regs;
-	for (unsigned i = 0; i < 16; i++)
-		r->gpr[i] = context64[gpr[i]];
-	r->rip = context64[17];
-	r->rflags = (context64[19] & 0xcd5) | 0x202;
-	r->fs_base = context64[26];
-	r->gs_base = context64[27];
+	load_native(r);
 	frames[id - 1] = (struct kw_x64_regs){0};
 }
 

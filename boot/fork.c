@@ -383,8 +383,9 @@ job_control(struct child_slot *slot, int sig)
 	return 0;
 }
 
-/* Return the fatal signal to deliver after switching contexts, or zero
- * when the operation requires no switch. */
+/* A positive result is the fatal signal number or a request to enter
+ * the guest handler after switching contexts. */
+#define CHILD_CAUGHT 128
 __attribute__((export_name("childSignal")))
 int
 child_signal(pid_t pid, int sig, pid_t group)
@@ -413,13 +414,22 @@ child_signal(pid_t pid, int sig, pid_t group)
 		}
 		return 0;
 	}
-	if (!stop && sig != SIGTERM && sig != SIGINT && sig != SIGHUP)
+	if (!stop && sig != SIGTERM && sig != SIGINT && sig != SIGHUP &&
+	    sig != SIGUSR1 && sig != SIGUSR2)
 		return -ENOTSUP;
 	void (*handler)() = PTOU(p)->u_signal[sig - 1];
 	if (handler == SIG_IGN)
 		return 0;
-	if (handler != SIG_DFL || sigismember(&suspended[index].mask, sig))
+	if (sigismember(&suspended[index].mask, sig))
 		return -ENOTSUP;
+	if (handler != SIG_DFL) {
+		/* The worker can install a signal frame by briefly restoring
+		 * a suspended direct child before the next scheduling turn. */
+		if (p->p_model == DATAMODEL_LP64 && p->p_lwpcnt == 1 &&
+		    slots[index].parent == boot_slot && p->p_stat == SRUN)
+			return CHILD_CAUGHT;
+		return -ENOTSUP;
+	}
 	if (stop)
 		return job_control(&slots[index], sig);
 	if (p->p_stat == SSTOP) {

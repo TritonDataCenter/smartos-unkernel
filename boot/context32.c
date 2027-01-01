@@ -199,6 +199,8 @@ static int delivering[BOOT_CHILDREN + 1];
 void
 reset_delivery(void)
 {
+	extern void reset_signal64(void);
+	reset_signal64();
 	delivering[boot_slot] = 0;
 }
 

@@ -194,6 +194,7 @@ ping ::1</pre></section>
 <p><strong>Filesystem snapshots.</strong> Capture the root and its child datasets with <code>zfs snapshot -r zones@first</code>. List them with <code>zfs list -t snapshot</code>.</p>
 <p><strong>Read-only mounts.</strong> After leaving <code>/zones</code>, use <code>zfs unmount zones</code> and <code>zfs mount -o ro zones</code> to inspect files without allowing writes.</p>
 <p><strong>Multiple terminals.</strong> Choose New tab to run up to four shells in the same guest. Processes and files are shared. Each tab keeps its own command history.</p>
+<p><strong>Pause a monitor.</strong> Press Ctrl+Z in <code>prstat -Z</code> and bring it back with <code>fg %1</code>. Single-threaded amd64 jobs can now run their own signal handlers.</p>
 <p><strong>Job control.</strong> Press Ctrl+Z while running <code>/usr/bin/sleep 30</code>. Use <code>jobs -l</code>, <code>bg %1</code> or <code>fg %1</code>.</p>
 <p><strong>Background jobs.</strong> Try <code>(sleep 2; print finished) &amp; print parent</code>. You can keep typing at the prompt while the job runs.</p>
 <p><strong>Volume details.</strong> On the ZFS disk, use <code>zfs list -r -t all zones/browser</code> to see a volume and its snapshots. Use the full dataset name on older volume disks.</p>

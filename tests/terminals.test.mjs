@@ -138,3 +138,23 @@ test('extra terminals release child slots and close with the owning session', pi
     for (const result of await Promise.all(children)) assert.equal(result.exitCode, 129);
     assert.equal(runtime.kernel.wait32(7, 0, 0, 1), -10);
 });
+
+test('prstat can restore its terminal in its own SIGTSTP handler and resume', pi, async () => {
+    const {root, runtime, done} = startConsole();
+    let pauses = 0;
+    runtime.onPause = () => {
+        runtime.interrupted = pauses++ ? true : 'suspend';
+        return 1;
+    };
+    await root.ready();
+    const stopped = await root.send('prstat -Z');
+    assert.match(stopped, /ZONEID[\s\S]*\^Z[\s\S]*Stopped/);
+    assert.match(await root.send('jobs -l'), /jobs -l\n.*Stopped/);
+    const resumed = await root.send('fg %1');
+    assert.match(resumed, /fg %1[\s\S]*ZONEID[\s\S]*\^C/);
+    assert.equal(pauses, 2);
+    root.send('exit 0');
+    const {result} = await done;
+    assert.equal(result.exitCode, 0);
+    assert.deepEqual(result.failures, []);
+});

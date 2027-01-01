@@ -203,3 +203,30 @@ test('the fork copy skips only frames the allocator has never touched', () => {
     vm.store(4096, 42);
     assert.equal(vm.load8(4096), 42);
 });
+
+test('amd64 signal entry and return preserve full-width registers and TLS', () => {
+    const vm = cpu();
+    assert.equal(vm.start(4096n, 12272n, 64), 1);
+    vm.private64(0, 8192n);
+    const frame = new BigUint64Array(vm.memory.buffer, Number(vm.lwpContext64()), 28);
+    vm.capture64();
+    assert.equal(frame[17], 4096n);
+    assert.equal(frame[20], 12272n);
+    assert.equal(frame[26], 8192n);
+    const initial = frame.slice();
+    initial[8] = 0x123456789abcdef0n;
+    frame[17] = 5000n;
+    frame[20] = 11192n;
+    frame[8] = 16n;
+    frame[26] = 8448n;
+    vm.signal64(1);
+    assert.equal(vm.pc(), 5000n);
+    assert.equal(vm.arg64(0), 16n);
+    frame.set(initial);
+    vm.signal64(0);
+    vm.capture64();
+    assert.equal(vm.pc(), 4096n);
+    assert.equal(vm.arg64(0), 0x123456789abcdef0n);
+    assert.equal(frame[20], 12272n);
+    assert.equal(frame[26], 8192n);
+});

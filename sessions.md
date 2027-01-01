@@ -120,9 +120,19 @@ wait "$job"; print status=$?
 The last command prints 265, the Korn shell's 256 plus signal 9.
 A parent can send `SIGKILL` to a suspended direct child. For `SIGTERM`,
 `SIGHUP` and `SIGINT`, this path handles ignored signals and unblocked
-default fatal actions. Guest-installed handlers and blocked signal queues
-are outside this path. For example, use `/usr/bin/sleep` for a default
-`SIGTERM` disposition. The shell builtin can install its own handler.
+default fatal actions. A single-threaded amd64 job can also handle these
+signals, SIGUSR1, SIGUSR2 and terminal stop signals through its own libc
+handler. For example, these commands run a trap in the child and report
+its exit status.
+
+```sh
+(trap "print caught; exit 42" USR1; sleep 30) & child=$!
+kill -USR1 "$child"; wait "$child"; print status=$?
+```
+
+Delivery uses the normal guest stack and preserves integer, SIMD and TLS
+state. Alternate signal stacks, nested handlers, blocked signal queues and
+syscall restart are outside this path. An interrupted wait gets EINTR.
 
 A stopped process retains its descriptors, address space and timer deadline.
 The shell can stop a background job by PID or job number. A group stop
@@ -163,12 +173,12 @@ process slots and mappings. Ending the initial console ends the worker.
 The browser owns the terminal master and submits canonical lines.
 Guest programs can open their own slave or `/dev/tty` and read the
 window size. Arbitrary `/dev/ptmx` allocation, character-at-a-time input,
-`SIGWINCH` delivery and full stop/continue job control remain unsupported.
+and `SIGWINCH` delivery remain unsupported.
 While a foreground command such as `/usr/bin/sleep 30` runs, Ctrl+Z sends
 SIGTSTP to its foreground process group. This shortcut requires terminal
-signals enabled and the default suspend character. It works for programs
-using the default signal action. Programs with their own SIGTSTP handlers
-such as `prstat` still require Ctrl+C.
+signals enabled and the default suspend character. Try it during
+`prstat -Z`, then use `jobs -l` and `fg %1`. The monitor runs its
+SIGTSTP handler to restore the terminal before stopping itself.
 
 Open a second terminal while running `prstat -Z` and run `ps -ef`,
 `who`, `tty` and `stty -a`. Ctrl+C affects the selected shell.

@@ -31,6 +31,23 @@ export function amd64Args(vm) {
     return args.map(value => Number(BigInt.asUintN(32, value)));
 }
 
+// Exchange the native register set without retaining guest memory views
+// across a kernel call. The CPU keeps the interrupted SIMD state.
+function nativeSignal(vm, sys, enter) {
+    new BigUint64Array(vm.memory.buffer, Number(vm.lwpContext64()), 28)
+        .set(new BigUint64Array(sys.memory.buffer, Number(sys.signalRegisters()), 28));
+    vm.signal64(enter);
+}
+
+export function deliverSignal(vm, sys, sig, bottom, top, waiting) {
+    vm.capture64();
+    new BigUint64Array(sys.memory.buffer, Number(sys.signalRegisters()), 28)
+        .set(new BigUint64Array(vm.memory.buffer, Number(vm.lwpContext64()), 28));
+    const error = sys.deliverSignal64(sig, bottom, top, waiting);
+    if (!error) nativeSignal(vm, sys, true);
+    return error;
+}
+
 // Initial LWP calls on the live kernel path. Return false for unsupported
 // operations so the debugger preserves the caller's registers.
 export function processCall(vm, sys, args, top, size) {
@@ -215,7 +232,13 @@ export function processCall(vm, sys, args, top, size) {
             break;
         case 100:
             if (a === 1) {
-                if (vm.bits() !== 32) return false;
+                if (vm.bits() === 64) {
+                    const error = sys.restoreContext64(b);
+                    if (error === -48) return false;
+                    if (error) vm.result32(error);
+                    else nativeSignal(vm, sys, false);
+                    break;
+                }
                 const ptr = Number(sys.restoreContext32(b));
                 if (ptr < 0) {
                     vm.result32(ptr);

@@ -1,7 +1,7 @@
 import {Terminals} from './boot/terminals.mjs';
 import {retryStream, tcpWait} from './boot/transport.mjs';
 import {spawnArgs} from './spawn.mjs';
-import {amd64Args, processCall, PendingLine} from './process.mjs';
+import {amd64Args, deliverSignal, processCall, PendingLine} from './process.mjs';
 import {openArchive} from './archive.mjs';
 
 import {initialEnvironment, PAGE, TOP, STACK, page, commitAnonymous, initialize, readPath, readVector} from './image.mjs';
@@ -186,13 +186,22 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
     // The worker owns only this terminal's job tree. A negative PGID
     // addresses children in that group, including pipeline producers.
     function signalJob(target, sig) {
+        const caught = 128; // childSignal asks us to install a user frame
         const group = target < -1 ? -target : 0;
         let result;
-        for (const pid of suspended.keys()) {
+        for (const pid of [...suspended.keys()]) {
             if (!group && pid !== target) continue;
-            const action = sys.childSignal(pid, sig, group);
+            let action = sys.childSignal(pid, sig, group);
             if (action === -3) continue; // not a member of this job
-            if (action > 0) {
+            if (action === caught) {
+                const child = suspended.get(pid);
+                const pending = retry;
+                resumeChild(pid);
+                action = deliverSignal(vm, sys, sig, TOP - STACK, TOP, Boolean(child.retry || child.deadline));
+                if (!yieldChild(action ? child.deadline : 0n, Boolean(action && child.retry)))
+                    throw Error('Cannot save signal context');
+                retry = pending;
+            } else if (action > 0) {
                 resumeChild(pid);
                 exitChild(128 + action, action);
                 retry = false;
@@ -601,6 +610,13 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
             // Lower priority by shortening the process turn. No guest
             // priority setting changes the host worker's scheduling.
             if (level > 0 && parent?.quantum && !caller) setQuantum(level);
+        } else if (!caller && event === 256 && vm.ax() === 37n && args[0] === 0 &&
+            [23, 24, 26, 27].includes(args[1]) && parent && sys.processInfo(39, 0) > 1) {
+            // Foreground programs can reset SIGTSTP to the default and
+            // signal their group from a handler after restoring the TTY.
+            const group = sys.processInfo(39, 0);
+            vm.result32(0);
+            if (yieldChild(0n)) signalJob(-group, args[1]);
         } else if (!caller && event === 256 && vm.ax() === 37n && args[1] && suspended.size) {
             vm.result32(signalJob(args[0] | 0, args[1]));
         } else if (suspended.size && !caller && event === 256 && vm.ax() === 107n) {

@@ -165,3 +165,16 @@ test('waitid consumes stop and continue events once without reaping a live job',
         assert.equal(sys.wait32(7, 0, 4096, 1), -10);
     }});
 });
+
+test('a guest ksh SIGUSR1 trap interrupts a sleep and sets its own exit status', pi, async () => {
+    let elapsed = 0;
+    const clock = {now: () => elapsed, idle(ns) { elapsed += Number(ns) / 1e6; }};
+    const runtime = shell(['(trap "print caught; exit 42" USR1; sleep 30) & child=$!',
+        'kill -USR1 "$child"; wait "$child"; print status=$?', 'exit']);
+    const {result} = await run(runtime, clock);
+    assert.equal(result.exitCode, 0, result.output);
+    assert.deepEqual(result.failures, []);
+    assert.match(result.output, /\ncaught\nstatus=42\n/);
+    assert.ok(elapsed < 30000, elapsed);
+    assert.equal(runtime.kernel.wait32(7, 0, 0, 1), -10);
+});
