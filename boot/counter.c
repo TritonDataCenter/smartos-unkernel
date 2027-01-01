@@ -54,6 +54,8 @@ counter_call(struct counter *c, int op, uint32_t arg, uint32_t size)
 			return -EINVAL;
 		if (n > UINT64_MAX - 1 - c->value)
 			return -EAGAIN;
+		if (!c->value && n)
+			c->generation++;
 		c->value += n;
 	}
 	return sizeof (n);

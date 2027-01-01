@@ -313,7 +313,7 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
             stalled.clear();
             const error = sys?.parkError?.();
             if (error === 1) vm.pair32(62n << 32n);
-            else if (error) vm.result32(error);
+            else if (error) vm.result32(error > 1 ? error - 1 : error);
             const before = vm.count();
             const start = sys?.userTime && sys.monotonic();
             const budget = !caller && parent?.quantum ? Number(parent.until - instructions) : 1_000_000;
@@ -727,6 +727,13 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
                     }
                 }
                 result = await timedWait(args[2]);
+            }
+            if (call === 54 && result === -11 && args[1] === 0xd001) {
+                const from = Number(sys.identity(164));
+                const to = await promising(sys.waitDevpoll)(args[0], args[2]);
+                vm.result32(Math.min(0, to));
+                if (to > 0) vm.switchLwp(from, to);
+                continue;
             }
             if (call === 54 && result === -11 && [0x63746501, 0x63746502].includes(args[1])) {
                 const from = Number(sys.identity(164));

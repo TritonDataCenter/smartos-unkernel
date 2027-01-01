@@ -2786,6 +2786,104 @@ test('guest clock layouts and nanosleep suspend and resume through JSPI', pi, as
     }});
 });
 
+test('/dev/poll tracks eventfd edges, descriptor reuse and both DP_POLL layouts', pi, async () => {
+    const {vm} = guest(cpu);
+    const page = new Uint8Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
+    const data = new DataView(page.buffer, page.byteOffset);
+    page.set(new TextEncoder().encode('/dev/poll\0'), 0);
+    page.set(new TextEncoder().encode('/dev/eventfd\0'), 32);
+    await run({vm, enter(sys) {
+        const f = sys.fileCall, poll = f(5, 4096, 2), fd = f(5, 4128, 2);
+        assert.ok(poll >= 3 && fd > poll);
+        const ctl = (events, token, offset = 64) => {
+            data.setInt32(offset, fd, true);
+            data.setUint16(offset + 4, events, true);
+            data.setBigUint64(offset + 8, token, true);
+        };
+        const token = 0x1cafedabba123456n, edge = 0x6001;
+        ctl(edge, token);
+        assert.equal(f(4, poll, 4160, 16), -48);
+        assert.equal(f(54, poll, 0xd004, 0), 0);
+        assert.equal(f(4, poll, 4160, 15), -22);
+        assert.equal(f(4, poll, 8192, 16), -14);
+        assert.equal(f(4, poll, 4160, 16), 16);
+        assert.equal(f(4, poll, 4160, 16), -17);
+        data.setBigUint64(128, 1n, true);
+        const query = () => f(54, poll, 0xd001, 4352);
+        data.setUint32(256, 4608, true);
+        data.setUint32(260, 1, true);
+        assert.equal(query(), 0);
+        assert.equal(f(4, fd, 4224, 8), 8);
+        data.setUint32(256, 8192, true);
+        assert.equal(query(), -14);
+        data.setUint32(256, 4608, true);
+        assert.equal(query(), 1);
+        assert.equal(data.getUint32(512, true), 1);
+        assert.equal(data.getBigUint64(516, true), token);
+        assert.equal(query(), 0);
+        assert.equal(f(3, fd, 4224, 8), 8);
+        assert.equal(f(4, fd, 4224, 8), 8);
+        assert.equal(query(), 1);
+        ctl(0x800, 0n);
+        ctl(1, 42n, 80);
+        assert.equal(f(4, poll, 4160, 32), 32);
+        assert.equal(query(), 1);
+        assert.equal(data.getBigUint64(516, true), 42n);
+        const dup = f(62, fd, 0, 5);
+        assert.equal(f(6, fd), 0);
+        assert.equal(f(5, 4128, 2), fd);
+        assert.equal(query(), 1);
+        assert.equal(f(6, dup), 0);
+        assert.equal(f(4, fd, 4224, 8), 8);
+        assert.equal(query(), 0);
+        assert.equal(f(4, poll, 4160, 16), -2);
+        assert.equal(f(4, poll, 4176, 16), 16);
+        sys.commitExec(64);
+        data.setBigUint64(264, 1n, true);
+        assert.equal(query(), -14); // high pointer bits from the old 32-bit count
+        data.setUint32(260, 0, true);
+        assert.equal(query(), 1);
+        assert.equal(f(4, poll, 4160, 16), 16);
+        assert.equal(query(), 0);
+    }});
+});
+
+test('a timed DP_POLL yields to a peer LWP and wakes on a pipe write', pi, async () => {
+    const {vm} = guest(cpu);
+    const page = new Uint8Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
+    const data = new DataView(page.buffer, page.byteOffset);
+    page.set(new TextEncoder().encode('/dev/poll\0'), 512);
+    await run({vm, async enter(sys, files, events, promising) {
+        const f = sys.fileCall, poll = f(5, 4608, 2);
+        const wait = promising(sys.waitDevpoll);
+        assert.equal(f(54, poll, 0xd004, 0), 0);
+        assert.equal(f(42, 4672, 0), 0);
+        const first = data.getInt32(576, true), second = data.getInt32(580, true);
+        data.setInt32(608, first, true);
+        data.setInt16(612, 0x6001, true);
+        data.setBigUint64(616, 91n, true);
+        assert.equal(f(4, poll, 4704, 16), 16);
+        data.setUint32(640, 5120, true);
+        data.setUint32(644, 1, true);
+        data.setUint32(648, 3, true);
+        const start = sys.monotonic();
+        assert.equal(await wait(poll, 4736), 0);
+        assert.ok(sys.monotonic() - start >= 3000000n);
+        assert.equal(sys.context32(0, 4096, 0xdfff0000, 0xe0000000), 0);
+        data.setUint32(36, 56 * 8 + 3, true);
+        assert.equal(sys.createLwp(4096, 0, 0), 2);
+        data.setUint32(648, 1000, true);
+        assert.equal(f(54, poll, 0xd001, 4736), -11);
+        assert.equal(await wait(poll, 4736), 2);
+        assert.equal(sys.switchLwp(0), 0);
+        assert.equal(f(4, second, 4608, 1), 1);
+        assert.equal(sys.switchLwp(0), 1);
+        assert.equal(sys.parkError(), 2); // count plus one, 1 reserved for port_getn
+        assert.equal(data.getUint32(1024, true), 1);
+        assert.equal(data.getBigUint64(1028, true), 91n);
+    }});
+});
+
 test('eventfd shares its counter across dup and reports poll readiness', pi, async () => {
     const {vm} = guest(cpu);
     const page = new Uint8Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);

@@ -44,6 +44,15 @@ test('stock zpool mounts a writable root that survives a new kernel',
             'cd /zones && umask 077 && print first >file && print second >>./file && ls -la');
         assert.match(initial, /zones\t\/zones\tzfs\trw\t/);
         assert.match(initial, /-rw-------\s+1 root\s+root\s+13 .* file\n/);
+        if (process.env.RUST_IMGADM) {
+            // No relay. Loading the runtime and opening its wake fds must
+            // succeed before the offline resolver rejects this import.
+            const report = await run('cat /etc/mnttab && imgadm list && ' +
+                'imgadm import 2f1dc911-6401-4fa4-8e9d-67ea2e39c271; print import-status=$?');
+            assert.match(report, /zones\t\/zones\tzfs\trw\t/);
+            assert.match(report, /imgadm import: error \(ENOTFOUND\): getaddrinfo ENOTFOUND\nimport-status=1/);
+            assert.doesNotMatch(report, /panicked|EROFS|ENOTSUP/);
+        }
         // Force libumem to check frees immediately. The stock libzpool
         // releases empty receive-resume tokens with strfree, so a normal
         // libc strdup here corrupts the allocator on the first stats call.

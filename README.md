@@ -214,9 +214,21 @@ base-64-lts 24.4.1 UUID comes from smartos-live's build instructions.
     print '{"brand":"joyent","alias":"browser-test","image_uuid":"2f1dc911-6401-4fa4-8e9d-67ea2e39c271","autoboot":false,"ram":256}' | vmadm create
 
 The Rust image supports `imgadm --version`, `imgadm sources` and an
-empty `imgadm list`. Import still encounters a read-only filesystem.
-The official image can reach image source lookup and report ENOTFOUND
-when offline. A mounted /zones supports regular files only.
+empty `imgadm list`. With a writable `zones` pool and no relay, import
+reaches the resolver and reports `getaddrinfo ENOTFOUND` with status 1.
+The guest HTTP runtime opens /dev/poll for epoll compatibility, then
+registers an eventfd and a pipe. The adapter supports eight poll sets
+of 32 read watches each. It handles level and edge notifications,
+descriptor duplication, close and timed waits across cooperative LWPs.
+Socket watches and unbounded sleeps without a runnable peer remain
+unsupported.
+
+To reproduce the offline lookup on a fresh disposable pool, run
+`RUST_IMGADM=1 ZPL=1 PI=/path/to/rust.ufs node --experimental-wasm-jspi --test tests/zpl.test.mjs`.
+The lookup does not fetch an image. Imports still need TCP readiness,
+writable staging under /var/tmp/.imgadm-downloads, import locks in
+/var/run, metadata in /var/imgadm/images and ZFS stream reception.
+
 VM commands require
 vminfod on 127.0.0.1 port 9090, TCP and a working zone lifecycle. This
 kernel exposes only the global zone. None of these probes can currently

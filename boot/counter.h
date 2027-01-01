@@ -1,6 +1,6 @@
 #pragma once
 struct counter {
-	uint64_t value;
+	uint64_t value, generation;
 	int semaphore;
 };
 int counter_stat(const char *, struct stat64_32 *);

@@ -25,6 +25,7 @@
 #include "loopback.h"
 #include "tcp.h"
 #include "counter.h"
+#include "devpoll.h"
 #include "kstats.h"
 #include "procfs.h"
 #include "sessions.h"
@@ -60,6 +61,7 @@ static struct description {
 	struct local_udp *udp;
 	struct tcp_stream tcp;
 	struct counter event;
+	struct devpoll *devpoll;
 	size_t offset;
 	int access, refs, append, disk;
 	struct stat64_32 st;
@@ -95,6 +97,10 @@ close_file(unsigned fd)
 		forget_pipe_fd(fd);
 	unlock_file(&f->st);
 	if (--f->refs == 0) {
+		if (f->devpoll)
+			devpoll_close(f->devpoll);
+		if (is_counter(&f->st) || f->pipe)
+			devpoll_forget(f);
 		if (f->ram)
 			ram_close(f->ram);
 		boot_ct_close(f->endpoint);
@@ -169,6 +175,35 @@ static int
 valid(unsigned fd)
 {
 	return fd < BOOT_NFDS && files[fd] != NULL;
+}
+
+struct devpoll *
+fd_devpoll(unsigned fd)
+{
+	return valid(fd) ? files[fd]->devpoll : NULL;
+}
+
+int
+devpoll_source(unsigned fd, struct description **out)
+{
+	if (!valid(fd))
+		return -EBADF;
+	if (!files[fd]->pipe && !is_counter(&files[fd]->st))
+		return -ENOTSUP;
+	*out = files[fd];
+	return 0;
+}
+
+unsigned
+devpoll_events(struct description *f, uint64_t *generation)
+{
+	if (f->pipe) {
+		*generation = pipe_generation(f->pipe);
+		unsigned events = pipe_ready(f->pipe);
+		return events & POLLHUP ? events | POLLRDHUP | POLLIN : events;
+	}
+	*generation = f->event.generation;
+	return f->event.value ? POLLIN : 0;
 }
 
 __attribute__((export_name("diskFd")))
@@ -880,6 +915,11 @@ ordinary:
 			if ((b & (O_CREAT | O_EXCL)) == (O_CREAT | O_EXCL))
 				return -EEXIST;
 			f->disk = data_device && !S_ISDIR(f->st.st_mode);
+		} else if (devpoll_stat(name, &f->st)) {
+			if ((b & O_ACCMODE) != O_RDWR)
+				return -EINVAL;
+			if (!(f->devpoll = devpoll_open()))
+				return -ENFILE;
 		} else if (session_stat(name, &f->st)) {
 			if (b & (O_ACCMODE | O_TRUNC))
 				return -EACCES;
@@ -1098,6 +1138,8 @@ ordinary:
 			return mount_table_ioctl(&files[a]->offset, b, c);
 		if (S_ISCHR(files[a]->st.st_mode) && files[a]->st.st_rdev == DLD_CONTROL)
 			return datalink_ioctl(b, c);
+		if (files[a]->devpoll)
+			return devpoll_call(files[a]->devpoll, call, b, c);
 		if (is_counter(&files[a]->st))
 			return counter_call(&files[a]->event, call, b, c);
 		if (files[a]->tcp.peer.sin_family)
@@ -1145,6 +1187,8 @@ ordinary:
 			return udp_call(files[a]->udp, call, b, c, 0, 0, 0);
 		if (files[a]->disk)
 			return disk_io(call == SYS_write, &files[a]->offset, b, c);
+		if (files[a]->devpoll)
+			return devpoll_call(files[a]->devpoll, call, b, c);
 		if (is_counter(&files[a]->st))
 			return counter_call(&files[a]->event, call, b, c);
 		if (files[a]->pipe)
@@ -1194,7 +1238,7 @@ ordinary:
 				st = files[0]->st;
 			break;
 		}
-		if (boot_zfs_stat(name, &st) || disk_stat(name, &st) || session_stat(name, &st) || kstats_stat(name, &st) || console_stat(name, &st) || lofi_stat(name, &st) || datalink_stat(name, &st) || counter_stat(name, &st))
+		if (boot_zfs_stat(name, &st) || disk_stat(name, &st) || session_stat(name, &st) || kstats_stat(name, &st) || console_stat(name, &st) || lofi_stat(name, &st) || datalink_stat(name, &st) || counter_stat(name, &st) || devpoll_stat(name, &st))
 			break;
 		if (named_door(name)) {
 			door_stat(named_door(name), &st);

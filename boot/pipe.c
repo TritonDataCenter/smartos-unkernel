@@ -19,6 +19,7 @@ static struct pipe_end {
 	void *node;
 	unsigned readers, writers;
 	unsigned head, used;
+	uint64_t generation;
 	char *chunks[PIPE_CAPACITY / PIPE_CHUNK];
 } ends[16], named[16];
 
@@ -88,6 +89,12 @@ pipe_inode(struct pipe_end *end)
 	return 1 + (end - ends) / 2;
 }
 
+uint64_t
+pipe_generation(struct pipe_end *end)
+{
+	return end->generation;
+}
+
 int
 pipe_ready(struct pipe_end *end)
 {
@@ -150,6 +157,8 @@ pipe_io(struct pipe_end *end, int write, uint32_t buf, unsigned n)
 		done += count;
 	}
 	if (write) {
+		if (!q->used)
+			q->generation++;
 		q->used += n;
 	} else {
 		q->used -= n;

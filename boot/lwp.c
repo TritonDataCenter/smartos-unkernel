@@ -12,12 +12,13 @@
 
 #include "contracts.h"
 #include "ports.h"
+#include "devpoll.h"
 extern caddr32_t user_stack;
 
 extern void reset_timer(void);
 extern void reset_delivery(void);
 
-enum state { EMPTY, SLEEPING, SUSPENDED, READY, PARKED, PARKED_STOPPED, DOOR_SERVER, DOOR_UNREF_WAIT, SIGNAL_WAIT, EVENT_WAIT, PORT_WAIT, DOOR_CLIENT, JOIN_WAIT, COND_WAIT, MUTEX_WAIT };
+enum state { EMPTY, SLEEPING, SUSPENDED, READY, PARKED, PARKED_STOPPED, DOOR_SERVER, DOOR_UNREF_WAIT, SIGNAL_WAIT, EVENT_WAIT, PORT_WAIT, DOOR_CLIENT, JOIN_WAIT, COND_WAIT, MUTEX_WAIT, DP_WAIT };
 struct context {
 	klwp_t *lwp;
 	k_sigset_t mask;
@@ -28,6 +29,7 @@ struct context {
 	uint32_t sched;
 	int error;
 	struct event_queue *queue;
+	struct devpoll_wait poll;
 	uint32_t event_addr;
 	uint32_t wait_addr, owner;
 	hrtime_t port_deadline;
@@ -209,6 +211,18 @@ expire_waiters(struct context *slots)
 {
 	hrtime_t now = gethrtime(), first = INT64_MAX;
 	for (struct context *c = slots; c < slots + NLWP_BOOT; c++) {
+		if (c->state == DP_WAIT) {
+			int count = devpoll_pending(&c->poll);
+			if (count == -EAGAIN) {
+				first = MIN(first, c->poll.deadline);
+			} else {
+				/* parkError reserves 1 for port_getn timeout. */
+				c->error = count > 0 ? count + 1 : count;
+				c->state = READY;
+				curproc->p_lwprcnt++;
+			}
+			continue;
+		}
 		if (c->state == PORT_WAIT && c->port_deadline) {
 			if (c->port_deadline > now) {
 				first = MIN(first, c->port_deadline);
@@ -290,6 +304,7 @@ switch_to(unsigned to, int park)
 		case 9: old->state = SLEEPING; break;
 		case 10: old->state = COND_WAIT; break;
 		case 11: old->state = MUTEX_WAIT; break;
+		case 12: old->state = DP_WAIT; break;
 		default: old->state = PARKED; break;
 		}
 		curproc->p_lwprcnt--;
@@ -445,6 +460,31 @@ unpark(unsigned id, int cancel)
 
 __attribute__((import_module("host"), import_name("idle")))
 extern int idle_ns(hrtime_t);
+
+__attribute__((export_name("waitDevpoll")))
+int
+wait_devpoll(unsigned fd, uint32_t addr)
+{
+	struct context *slots = groups[boot_slot].slots;
+	struct context *self = slots + curthread->t_tid - 1;
+	int err = devpoll_arm(&self->poll, fd, addr);
+	if (err)
+		return err;
+	for (;;) {
+		int to = switch_lwp(12);
+		if (to)
+			return to;
+		hrtime_t first = expire_waiters(slots);
+		first = MIN(first, self->poll.deadline);
+		hrtime_t now = gethrtime();
+		if (self->poll.deadline <= now)
+			return 0;
+		if (first == INT64_MAX)
+			return -ENOTSUP;
+		if (first > now && idle_ns(first - now))
+			return -EINTR;
+	}
+}
 extern hrtime_t boot_sleep_ns(uint32_t);
 
 /* nanosleep has no unpark permit and never writes the request back.
