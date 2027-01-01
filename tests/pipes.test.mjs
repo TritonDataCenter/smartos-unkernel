@@ -60,7 +60,7 @@ test('an early reader close releases an unbounded writer and preserves the last 
 
 for (const target of ['reader', 'resumed writer']) {
     test(`interrupting a pipeline in the ${target} reclaims all children`, pi, async () => {
-        const commands = ['/usr/bin/cat /lib/libc.so.1 | /usr/bin/cat | /usr/bin/wc -c',
+        const commands = ['/usr/bin/cat /lib/libc.so.1 /lib/libc.so.1 /lib/libc.so.1 | /usr/bin/cat | /usr/bin/wc -c',
             'print status=$?', 'exit'];
         let reading = false;
         const runtime = guest(cpu, (event, call, args) => {

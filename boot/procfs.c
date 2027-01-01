@@ -178,7 +178,7 @@ procfs_stat(const char *path, struct stat64_32 *st)
 	(r).pr_ttydev = 1; /* /dev/console */ \
 	(r).pr_start.tv_sec = PTOU(p)->u_start.tv_sec; \
 	CPU_TIME((r).pr_time); \
-	(r).pr_lwp.pr_nice = NZERO; \
+	(r).pr_lwp.pr_nice = NZERO + boot_nice(p); \
 	(r).pr_lwp.pr_time = (r).pr_time; \
 	(r).pr_lwp.pr_start = (r).pr_start; \
 	(r).pr_lwp.pr_state = p->p_stat == SZOMB ? SZOMB : p == curproc ? SONPROC : SSLEEP; \

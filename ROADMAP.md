@@ -56,7 +56,7 @@ test environment in [performance notes](PERFORMANCE.md).
   byte counts and content with the input and test limits explicitly.
 - [x] Schedule foreground producers and consumers concurrently. Verify content
   beyond the buffer limit, early close, interruption and child cleanup.
-- [ ] Run background jobs while the prompt remains available. Test signals
+- [x] Run [background jobs](sessions.md#background-jobs) while the prompt remains available. Test signals
   and child cleanup.
 - [ ] Give each terminal tab its own PTY in the same guest. Run `prstat`
   in one while using `ps` in another. Test resize and job control.

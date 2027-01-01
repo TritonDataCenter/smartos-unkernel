@@ -316,3 +316,40 @@ function switchThread(vm, sys) {
     const to = sys.switchLwp(0);
     if (to) vm.switchLwp(from, to);
 }
+
+// Keep exactly one outstanding read while background jobs get turns.
+// A timer can wake the dispatcher without consuming that console line.
+// Avoid racing an ever growing list of promises against a single prompt.
+export class PendingLine {
+    #ready = false;
+    #wake;
+    #value;
+    #error;
+
+    constructor(line) {
+        Promise.resolve(line).then(value => {
+            this.#value = value;
+        }, error => {
+            this.#error = error;
+        }).then(() => {
+            this.#ready = true;
+            this.#wake?.();
+        });
+    }
+
+    async wait(ns) {
+        if (!this.#ready) await new Promise(resolve => {
+            const timer = ns == null ? undefined : setTimeout(resolve,
+                Math.max(0, Math.min(0x7fffffff, Math.ceil(Number(ns) / 1e6))));
+            this.#wake = () => {
+                clearTimeout(timer);
+                resolve();
+            };
+        });
+        this.#wake = undefined;
+        if (this.#error) throw this.#error;
+        return this.#ready;
+    }
+
+    get value() { return this.#value; }
+}

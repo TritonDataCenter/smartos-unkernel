@@ -52,6 +52,7 @@ export async function start(module, mib = 128, read, {clock = realtime, guest} =
     };
     const {exports: kernel} = new WebAssembly.Instance(module, {user, host: {
         enter: bridge.suspend(async () => {
+            if (guest) guest.idle = ns => clock.idle(ns > 60_000_000_000n ? 60_000_000_000n : ns);
             result = await guest?.enter(kernel, files, events, bridge.promising);
         }),
         park: threads.park,

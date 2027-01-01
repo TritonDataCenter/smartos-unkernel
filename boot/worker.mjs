@@ -102,6 +102,7 @@ self.onmessage = async ({data: {file, shell, line, inspect, completion, preview,
             shell ? ['/sbin/sh', '-i', '-p'] : undefined, shell ? readLine : undefined);
         if (runtime) {
             runtime.onPause = pause;
+            runtime.onPromptOutput = text => postMessage({target: 'output', text});
             runtime.commandProgress = async (instructions, output) => {
                 postMessage({instructions, live: runtime.canStop, output});
                 await new Promise(resolve => setTimeout(resolve, 0));

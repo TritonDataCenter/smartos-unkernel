@@ -1,6 +1,6 @@
 import {retryStream, tcpWait} from './boot/transport.mjs';
 import {spawnArgs} from './spawn.mjs';
-import {amd64Args, processCall} from './process.mjs';
+import {amd64Args, processCall, PendingLine} from './process.mjs';
 import {openArchive} from './archive.mjs';
 
 import {initialEnvironment, PAGE, TOP, STACK, page, commitAnonymous, initialize, readPath, readVector} from './image.mjs';
@@ -113,7 +113,11 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
     // Only retry a syscall that made no progress. Its registers still
     // contain the original arguments, with the PC past the trap.
     const suspended = new Map(), stalled = new Set();
-    let retry = false;
+    let retry = false, pendingLine, promptSize;
+    function setQuantum(level) {
+        parent.quantum = BigInt(1_000_000 - level * 40_000);
+        parent.until = instructions + parent.quantum;
+    }
     function restoreParent() {
         runtime.vm = vm = parent.vm;
         ({app, linker, fds, mappings} = parent);
@@ -125,24 +129,48 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
         const child = suspended.get(pid);
         if (sys.resumeChild(pid)) throw Error('Cannot resume pipeline child');
         suspended.delete(pid);
-        parent = {previous: parent, vm, app, linker, fds, pid, mappings, retry: true};
+        const {quantum, background} = child;
+        parent = {previous: parent, vm, app, linker, fds, pid, mappings, retry: true,
+            quantum, background, until: instructions + (quantum ?? 0n)};
         runtime.vm = vm = child.vm;
         ({app, linker, fds, mappings} = child);
-        retry = true;
+        retry = child.retry;
     }
-    function blockProcess() {
-        const self = parent?.pid ?? rootPid;
-        stalled.add(self);
-        for (const [pid, child] of suspended) {
-            if (child.owner === self && !stalled.has(pid)) {
-                resumeChild(pid);
-                return true;
-            }
-        }
+    function yieldChild(deadline, again = false) {
         if (!parent || sys.yieldChild()) return false;
+        const {pid, quantum, background} = parent;
         const owner = parent.previous?.pid ?? rootPid;
-        suspended.set(self, {owner, vm, app, linker, fds, mappings});
+        suspended.set(pid, {owner, vm, app, linker, fds, mappings, quantum, background, deadline, retry: again});
         restoreParent();
+        return true;
+    }
+    // Map insertion order rotates a yielded process behind its siblings.
+    function nextChild() {
+        const self = parent?.pid ?? rootPid;
+        const now = sys.monotonic();
+        let first;
+        for (const [pid, child] of suspended) {
+            if (child.owner !== self || stalled.has(pid)) continue;
+            const deadline = child.deadline ?? 0n;
+            if (deadline <= now) return {pid, deadline, delay: 0n};
+            if (!first || deadline < first.deadline) first = {pid, deadline, delay: deadline - now};
+        }
+        return first;
+    }
+    async function blockProcess() {
+        const next = nextChild();
+        // If a grandchild is asleep, pass its wake time up the wait
+        // chain instead of repeatedly trying waitid on its parent.
+        if (next?.delay > 0n) {
+            if (parent) return yieldChild(next.deadline, true);
+            if (runtime.pause) await runtime.pause(next.delay);
+            else await runtime.idle(next.delay);
+            retry = true;
+            return true;
+        }
+        stalled.add(parent?.pid ?? rootPid);
+        if (!next) return yieldChild(undefined, true);
+        resumeChild(next.pid);
         return true;
     }
     // A shell may leave a reader behind when interrupted or exiting.
@@ -154,17 +182,18 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
         const pending = retry;
         const self = parent?.pid ?? rootPid;
         for (const [pid, child] of suspended) {
-            if (child.owner !== self) continue;
+            if (child.owner !== self || (code === 130 && child.background)) continue;
             resumeChild(pid);
             exitChild(code);
         }
         retry = pending;
     }
-    function exitChild(code) {
+    function exitChild(code, signal) {
         discardChildren();
         if (code >= 0) children.push({pid: parent.pid, code});
         releaseMappings();
-        sys.finishChild(code);
+        if (signal) sys.killChild(signal);
+        else sys.finishChild(code);
         restoreParent();
     }
     function notice(text) {
@@ -202,6 +231,12 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
                 runtime.canStop = false;
             }
         }
+        // Slice direct shell children. Nested programs using event ports
+        // need their LWP dispatcher to run before the parent blocks.
+        if (!caller && parent && !parent.previous && (runtime.mountUsr || readLine)) {
+            if (!parent.quantum) setQuantum(sys.adjustNice(0));
+            if (!retry && instructions >= parent.until && yieldChild(0n)) continue;
+        }
         if (retry) {
             retry = false;
             event = 256;
@@ -212,7 +247,8 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
             else if (error) vm.result32(error);
             const before = vm.count();
             const start = sys?.userTime && sys.monotonic();
-            event = vm.runPair ? vm.runPair(sys, 1_000_000) : vm.run(1_000_000);
+            const budget = !caller && parent?.quantum ? Number(parent.until - instructions) : 1_000_000;
+            event = vm.runPair ? vm.runPair(sys, budget) : vm.run(budget);
             if (sys?.userTime) sys.userTime(sys.monotonic() - start);
             instructions += vm.count() - before;
         }
@@ -472,6 +508,10 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
         } else if (clockCall && sys?.sleepLwp && event === 256 && vm.ax() === 199n) {
             const from = Number(sys.identity(164));
             const to = sys.sleepLwp(args[0]);
+            if (!to && !caller && parent && (runtime.mountUsr || readLine)) {
+                vm.result32(0);
+                if (yieldChild(sys.sleepDeadline())) continue;
+            }
             vm.result32(to ? Math.min(0, to) : await clockCall(199, args[0], args[1], 0n));
             if (to > 0) vm.switchLwp(from, to);
         } else if (clockCall && event === 256 && [156n, 191n, 193n, 199n].includes(vm.ax())) {
@@ -492,9 +532,24 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
             }
             if (result === -62) vm.pair32(62n << 32n);
             else vm.result32(result);
+        } else if (sys?.adjustNice && event === 256 && vm.ax() === 34n) {
+            const level = sys.adjustNice(args[0]);
+            vm.result32(level);
+            // Lower priority by shortening the process turn. No guest
+            // priority setting changes the host worker's scheduling.
+            if (level > 0 && parent?.quantum && !caller) setQuantum(level);
+        } else if (!caller && event === 256 && vm.ax() === 37n && args[1] &&
+            suspended.get(args[0])?.owner === (parent?.pid ?? rootPid)) {
+            const action = sys.childSignal(args[0], args[1]);
+            if (action === 1) {
+                resumeChild(args[0]);
+                exitChild(128 + args[1], args[1]);
+                retry = false;
+            }
+            vm.result32(Math.min(0, action));
         } else if (suspended.size && !caller && event === 256 && vm.ax() === 107n) {
             const result = sys.wait32(...args);
-            if (result === -11 && blockProcess()) continue;
+            if (result === -11 && await blockProcess()) continue;
             vm.result32(result);
         } else if (sys?.identity && event === 256 && processCall(vm, sys, args, TOP, STACK)) {
             continue;
@@ -549,7 +604,7 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
                 sys.fileCall(call, ...params);
             let result = invoke();
             if (result === -11 && !caller && (call === 3 || call === 4) &&
-                (runtime?.mountUsr || readLine) && sys.blockingPipe(args[0]) && blockProcess())
+                (runtime?.mountUsr || readLine) && sys.blockingPipe(args[0]) && await blockProcess())
                 continue;
             if (result === tcpWait) {
                 vm.result32(await retryStream(runtime, invoke, call === 183, args[2], app.wide));
@@ -588,7 +643,24 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
                     if (failCommand()) continue;
                     break;
                 }
-                const line = await readLine(consoleText(sys));
+                if (parent && pendingLine) {
+                    vm.result32(-5); // background reader cannot take console input
+                    continue;
+                }
+                if (!parent && (suspended.size || pendingLine)) {
+                    for (const child of suspended.values()) child.background = true;
+                    if (!pendingLine) pendingLine = new PendingLine(readLine(consoleText(sys)));
+                    else if (promptSize !== sys.consoleSize()) runtime.onPromptOutput?.(consoleText(sys));
+                    promptSize = sys.consoleSize();
+                    const next = nextChild();
+                    if (!await pendingLine.wait(next?.delay)) {
+                        if (next.deadline <= sys.monotonic()) resumeChild(next.pid);
+                        else retry = true;
+                        continue;
+                    }
+                }
+                const line = pendingLine && !parent ? pendingLine.value : await readLine(consoleText(sys));
+                if (!parent) pendingLine = undefined;
                 const bytes = new TextEncoder().encode(line == null ? '' : line + '\n');
                 if (bytes.length > 4096) throw Error('Console line too long');
                 new Uint8Array(sys.memory.buffer, Number(sys.lineBuffer()), bytes.length).set(bytes);

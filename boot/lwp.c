@@ -461,6 +461,14 @@ sleep_lwp(uint32_t addr)
 	return switch_lwp(9);
 }
 
+/* The worker can schedule another process while this LWP sleeps. */
+__attribute__((export_name("sleepDeadline")))
+hrtime_t
+sleep_deadline(void)
+{
+	return groups[boot_slot].slots[curthread->t_tid - 1].deadline;
+}
+
 __attribute__((export_name("park")))
 int
 boot_park(unsigned wake, uint32_t addr, int defer)

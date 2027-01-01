@@ -1,6 +1,7 @@
 /* Start a fork child before resuming the parent. The worker owns one
  * active LWP at a time. Address spaces are separate kwemu instances. */
 #include <sys/param.h>
+#include <sys/sysmacros.h>
 #include <sys/systm.h>
 #include <sys/proc.h>
 #include <sys/cpuvar.h>
@@ -31,7 +32,7 @@ static struct child_slot {
 	proc_t process;
 	klwp_t lwp;
 	unsigned parent;
-	int parked, notify_parent, yielded;
+	int parked, notify_parent, yielded, niceness;
 } slots[BOOT_CHILDREN + 1];
 
 static struct activation {
@@ -112,15 +113,40 @@ resume_process(unsigned index)
 	s->lwp = NULL;
 }
 
-/* Only a blocked pipeline child can be resumed by its direct parent.
+/* This worker supports lowering the process priority. The dispatcher
+ * gives a niced process shorter turns at the virtual CPU. */
+__attribute__((export_name("adjustNice")))
+int
+adjust_nice(int delta)
+{
+	if (delta < 0)
+		return -EPERM;
+	int *value = &slots[boot_slot].niceness;
+	*value += MIN(delta, NZERO - 1 - *value);
+	return *value;
+}
+
+static struct child_slot *
+process_slot(proc_t *p)
+{
+	for (unsigned i = 1; i <= BOOT_CHILDREN; i++)
+		if (p == &slots[i].process)
+			return &slots[i];
+	return &slots[0];
+}
+
+int
+boot_nice(proc_t *p)
+{
+	return process_slot(p)->niceness;
+}
+
+/* Only a yielded shell child can be resumed by its direct parent.
  * Door servers keep their separate, synchronous dispatch protocol. */
 static int
 yielded(proc_t *p)
 {
-	for (unsigned i = 1; i <= BOOT_CHILDREN; i++)
-		if (p == &slots[i].process)
-			return slots[i].yielded;
-	return 0;
+	return process_slot(p)->yielded;
 }
 
 __attribute__((export_name("yieldChild")))
@@ -136,21 +162,29 @@ yield_child(void)
 	return 0;
 }
 
-__attribute__((export_name("resumeChild")))
-int
-resume_child(pid_t pid)
+static unsigned
+yielded_slot(pid_t pid)
 {
 	for (unsigned i = 1; i <= BOOT_CHILDREN; i++) {
 		struct child_slot *slot = &slots[i];
 		if (slot->yielded && slot->parent == boot_slot &&
-		    slot->id.pid_id == pid && suspended[i].lwp) {
-			slot->yielded = 0;
-			save_current();
-			resume_process(i);
-			return 0;
-		}
+		    slot->id.pid_id == pid && suspended[i].lwp)
+			return i;
 	}
-	return -ECHILD;
+	return 0;
+}
+
+__attribute__((export_name("resumeChild")))
+int
+resume_child(pid_t pid)
+{
+	unsigned index = yielded_slot(pid);
+	if (!index)
+		return -ECHILD;
+	slots[index].yielded = 0;
+	save_current();
+	resume_process(index);
+	return 0;
 }
 
 __attribute__((export_name("fork32")))
@@ -176,6 +210,7 @@ fork32(int op, unsigned flags)
 	bzero(slot, sizeof (*slot));
 	proc_t *p = &slot->process;
 	slot->notify_parent = !(flags & FORK_NOSIGCHLD);
+	slot->niceness = slots[boot_slot].niceness;
 	slot->id.pid_id = ++last_pid;
 	slot->id.pid_ref = 1;
 	p->p_pidp = &slot->id;
@@ -232,9 +267,8 @@ park_server(void)
 	return 0;
 }
 
-__attribute__((export_name("finishChild")))
-void
-finish_child(int code)
+static void
+finish(int code, int reason)
 {
 	proc_t *p = curproc;
 	if (!boot_slot)
@@ -262,12 +296,47 @@ finish_child(int code)
 	p->p_tlist = NULL;
 	p->p_stat = SZOMB;
 	p->p_wdata = code & 255;
-	p->p_wcode = CLD_EXITED;
+	p->p_wcode = reason;
 	if (code < 0 || (curproc->p_flag & SNOWAIT) ||
 	    PTOU(curproc)->u_signal[SIGCLD - 1] == SIG_IGN)
 		freeproc(p);
 	else if (slot->notify_parent)
 		sigaddset(&curproc->p_sig, SIGCLD);
+}
+
+__attribute__((export_name("finishChild")))
+void
+finish_child(int code)
+{
+	finish(code, CLD_EXITED);
+}
+
+/* A direct child can be stopped without running user code only for
+ * uncatchable SIGKILL or an unblocked signal with a default fatal action. */
+__attribute__((export_name("childSignal")))
+int
+child_signal(pid_t pid, int sig)
+{
+	unsigned index = yielded_slot(pid);
+	if (!index)
+		return -ESRCH;
+	if (sig == SIGKILL)
+		return 1;
+	if (sig != SIGTERM && sig != SIGINT && sig != SIGHUP)
+		return -ENOTSUP;
+	void (*handler)() = PTOU(&slots[index].process)->u_signal[sig - 1];
+	if (handler == SIG_IGN)
+		return 0;
+	if (handler != SIG_DFL || sigismember(&suspended[index].mask, sig))
+		return -ENOTSUP;
+	return 1;
+}
+
+__attribute__((export_name("killChild")))
+void
+kill_child(int sig)
+{
+	finish(sig, CLD_KILLED);
 }
 
 __attribute__((export_name("wait32")))
@@ -294,7 +363,7 @@ wait32(int type, int pid, uint32_t addr, int flags)
 	siginfo_t native = {0};
 	if (p) {
 		native.si_signo = info.si_signo = SIGCLD;
-		native.si_code = info.si_code = CLD_EXITED;
+		native.si_code = info.si_code = p->p_wcode;
 		native.si_pid = info.si_pid = p->p_pid;
 		native.si_status = info.si_status = p->p_wdata;
 	}

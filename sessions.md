@@ -91,13 +91,44 @@ Nonblocking descriptors return immediately. A writer sees a broken pipe
 when the last reader closes. Ctrl+C stops the foreground pipeline and
 returns to the shell.
 
-This is cooperative scheduling for blocking pipe reads, writes and
-`waitid`. It does not time-slice CPU-bound jobs, provide general background
-job control or schedule network sockets. A deadlocked pipeline with no
-runnable peer can still get `EAGAIN`.
+Blocking pipe reads, writes and `waitid` cooperate with the scheduler.
+A deadlocked pipeline with no runnable peer can still get `EAGAIN`.
 
-Run the guest pipeline and queue boundary checks after `make all`.
+## Background jobs
+
+The shell's direct children share the worker in turns of up to one million
+guest instructions. A child can lower its priority with `nice`. Its turns
+then get shorter. A sleeping process yields until its monotonic deadline.
+A browser prompt keeps one pending input request while background jobs
+run and can display their output before the next line is submitted.
+
+Try these commands in the interactive Korn shell.
 
 ```sh
-PI=/path/to/boot_archive node --experimental-wasm-jspi --test tests/pipes.test.mjs
+(sleep 2; print finished) & print parent
+jobs
+wait
+/usr/bin/sleep 60 & job=$!
+kill -9 "$job"
+wait "$job"; print status=$?
+```
+
+The last command prints 265, the Korn shell's 256 plus signal 9.
+A parent can send `SIGKILL` to a suspended direct child. For `SIGTERM`,
+`SIGHUP` and `SIGINT`, this path handles ignored signals and unblocked
+default fatal actions. Guest-installed handlers and blocked signal queues
+are outside this path. For example, use `/usr/bin/sleep` for a default
+`SIGTERM` disposition. The shell builtin can install its own handler.
+
+This is a single console. Job names may appear as `<command unknown>`.
+There is no general PTY job control, no process-group signal delivery
+and no host priority change. Nested processes yield on pipes, waits and
+sleep. They run between these points without a CPU time slice so that
+programs using event ports retain their existing LWP scheduling.
+Network waits can still block other processes.
+
+Run the guest pipeline and job checks after `make all`.
+
+```sh
+PI=/path/to/boot_archive node --experimental-wasm-jspi --test tests/pipes.test.mjs tests/jobs.test.mjs
 ```
