@@ -332,6 +332,38 @@ test('the worker exposes one process with its own mask and global zone', pi, asy
     }});
 });
 
+test('temporary cache directories list files and reject unsafe removal', pi, async () => {
+    const {vm} = guest(cpu);
+    const bytes = new Uint8Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
+    const path = name => bytes.set(new TextEncoder().encode(name + '\0'));
+    await run({vm, enter({fileCall: file}) {
+        path('/tmp/cache');
+        assert.equal(file(80, 4096, 0o700), 0);
+        path('/tmp/cache/info');
+        const fd = file(5, 4096, 0x502, 0o600);
+        assert.equal(fd, 3);
+        assert.equal(file(6, fd), 0);
+        path('/tmp/cache');
+        assert.equal(file(65, -1, 4096, 1), -93);
+        assert.equal(file(65, -1, 4096, 2), -22);
+        path('/tmp/cache/info');
+        assert.equal(file(65, -1, 4096, 0), 0);
+        path('/tmp/cache');
+        assert.equal(file(65, -1, 4096, 1), 0);
+        assert.equal(file(79, 4096), -2);
+        path('/tmp/../etc/check');
+        assert.equal(file(5, 4096, 0x502, 0o600), -30);
+        path('/dev/fd/256');
+        assert.equal(file(5, 4096, 0), -9);
+    }});
+    const shell = guest(cpu, undefined, ['/sbin/sh', '-c',
+        'echo ok >/tmp/one; ls /tmp; /bin/bash -c "cat <(echo pipe)"']);
+    shell.mountUsr = true;
+    const {result} = await run(shell, 128);
+    assert.equal(result.output, 'one\npipe\n');
+    assert.equal(result.exitCode, 0);
+});
+
 test('volatile handles survive replacement, respect limits and stay off UFS', pi, async () => {
     const {vm} = guest(cpu);
     const bytes = new Uint8Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
@@ -538,16 +570,12 @@ test('fork isolates descriptor flags, shares offsets and exposes one wait record
         assert.equal(sys.fork32(0, 0), 3);
         assert.equal(sys.identity(20), (2n << 32n) | 3n);
         assert.equal(sys.fork32(0, 0), 4);
-        assert.equal(sys.fork32(0, 0), 5);
-        assert.equal(sys.fork32(0, 0), 6);
-        assert.equal(sys.fork32(0, 0), 7);
+        for (let pid = 5; pid <= 13; pid++) assert.equal(sys.fork32(0, 0), pid);
         assert.equal(sys.fork32(0, 0), -11);
-        sys.finishChild(0);
-        assert.equal(sys.wait32(0, 7, 4352, 1), 0);
-        sys.finishChild(0);
-        assert.equal(sys.wait32(0, 6, 4352, 1), 0);
-        sys.finishChild(0);
-        assert.equal(sys.wait32(0, 5, 4352, 1), 0);
+        for (let pid = 13; pid >= 5; pid--) {
+            sys.finishChild(0);
+            assert.equal(sys.wait32(0, pid, 4352, 1), 0);
+        }
         sys.finishChild(42);
         assert.equal(sys.wait32(0, 4, 4352, 1), 0);
         sys.finishChild(7);

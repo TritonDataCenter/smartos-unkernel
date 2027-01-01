@@ -361,9 +361,10 @@ Ordinary UFS reads keep the file open and copy in 8 KiB chunks until
 the request completes, reaches EOF or encounters an error. Bash can
 source the full /lib/sdc/config.sh and /lib/sdc/usb-key.sh scripts in
 one read each.
-Opening /dev/stdin for reading duplicates descriptor zero, including
-a pipe feeding a JSON payload to vmadm. Writable files are limited to
-/etc/svc/volatile and one level of subdirectories, plus direct children
+Opening /dev/stdin or /dev/fd/N for reading duplicates a readable
+descriptor, including pipes from Bash process substitution. Writable files
+are limited to /tmp, /etc/svc/volatile and one level of subdirectories in
+each, plus direct children
 of /var/imgadm for temporary configuration. These files do not persist across
 reboots. The guest has no image dataset store. boot/ramfile.c
 supports 256 private files so SMF logs can coexist with SQLite journals
@@ -660,7 +661,7 @@ actions return ENOTSUP.
 
 ### First child
 
-The bootstrap fork adapter supports one foreground child per parent and six
+The bootstrap fork adapter supports one foreground child per parent and twelve
 child slots per worker, including waiting servers. At forksys, the
 worker copies the stopped kwemu instance into a second instance. Like
 Unkernel's snapshot handling of free pages, it skips untouched RAM.
@@ -875,6 +876,14 @@ It accepts the gzip format in this PI, up to 8192 index entries. Alternate
 files, encryption, partition labels and unmapping are unsupported.
 
 ### Guest statistics
+
+Run `sysinfo` to collect the standalone guest's system report. The stock
+script writes its JSON and parsable caches in /tmp. On first use, missing
+SMBIOS, physical links and SMF services cause diagnostic messages. Use
+`sysinfo 2>/tmp/probes` for JSON alone and `cat /tmp/probes` to inspect
+those messages. Run `sysinfo -f` to refresh. The platform script sets
+"VM Capable" to true unconditionally. This guest cannot run VMs.
+`PI=/path/to/boot_archive make test-jit` checks the report and cache.
 
 The read-only /dev/kstat adapter supports i386 chain discovery and
 snapshots for the boot heap (`unix:0:system_pages:physmem`), guest zone

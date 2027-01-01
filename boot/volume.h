@@ -14,4 +14,5 @@ extern int boot_volume(const char *);
 extern int boot_open_volume(char *, int);
 extern int boot_statfs(uint32_t, int, int);
 extern int boot_readlink(ino_t, int, uint32_t, unsigned);
+extern int emit_entry(ino_t, size_t, const char *, unsigned, uintptr_t, unsigned, int);
 extern int boot_entries(ino_t, size_t *, uint32_t, unsigned, int, int);

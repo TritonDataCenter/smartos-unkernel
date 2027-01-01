@@ -11,6 +11,7 @@
 #include <sys/vmem.h>
 #include <vm/seg_kmem.h>
 #include "ramfile.h"
+#include "volume.h"
 
 #define CHUNK_SIZE (16 * 1024)
 #define FILE_LIMIT (8 * 1024 * 1024)
@@ -52,6 +53,7 @@ remove_name(ramfile_t *f)
 static ramfile_t *find_node(const char *);
 
 #define VOLATILE "/etc/svc/volatile/"
+#define TEMP "/tmp/"
 #define IMGADM "/var/imgadm"
 
 int
@@ -60,6 +62,8 @@ ram_path(const char *path)
 	const char *leaf;
 	if (!strncmp(path, VOLATILE, sizeof (VOLATILE) - 1))
 		leaf = path + sizeof (VOLATILE) - 1;
+	else if (!strncmp(path, TEMP, sizeof (TEMP) - 1))
+		leaf = path + sizeof (TEMP) - 1;
 	else if (!strcmp(path, IMGADM) || !strncmp(path, IMGADM "/", sizeof (IMGADM)))
 		leaf = path + sizeof ("/var/") - 1;
 	else
@@ -76,7 +80,8 @@ ram_path(const char *path)
 			return 0;
 		leaf = slash + 1;
 	}
-	return *leaf && !strchr(leaf, '/') && strcmp(leaf, ".") && strcmp(leaf, "..");
+	return *leaf && strlen(leaf) <= 255 && !strchr(leaf, '/') &&
+	    strcmp(leaf, ".") && strcmp(leaf, "..");
 }
 
 static ramfile_t *
@@ -120,25 +125,26 @@ ram_touch(ramfile_t *f, uint32_t addr)
 int
 ram_open(const char *name, int flags, int mode, ramfile_t **handle)
 {
-	if (flags & O_SEARCH) {
-		if (flags & ~(O_SEARCH | O_CLOEXEC | O_DIRECTORY | O_LARGEFILE))
+	ramfile_t *f = find_node(name);
+	if ((flags & O_SEARCH) || (f && S_ISDIR(f->mode) &&
+	    !(flags & ~(O_DIRECTORY | O_CLOEXEC | O_LARGEFILE | O_NONBLOCK)))) {
+		if ((flags & O_SEARCH) &&
+		    (flags & ~(O_SEARCH | O_CLOEXEC | O_DIRECTORY | O_LARGEFILE)))
 			return EINVAL;
-		ramfile_t *dir = find_node(name);
-		if (!dir)
+		if (!f)
 			return ENOENT;
-		if (!S_ISDIR(dir->mode))
+		if (!S_ISDIR(f->mode))
 			return ENOTDIR;
 		if (curproc->p_cred->cr_uid)
 			return EACCES;
-		dir->refs++;
-		*handle = dir;
+		f->refs++;
+		*handle = f;
 		return 0;
 	}
 	if (flags & ~(O_CREAT | O_EXCL | O_TRUNC | O_WRONLY | O_RDWR |
 	    O_LARGEFILE | O_CLOEXEC | O_NOFOLLOW | O_APPEND | O_NONBLOCK) || (flags & O_ACCMODE) == 3 ||
 	    ((flags & O_TRUNC) && !(flags & O_ACCMODE)))
 		return EINVAL;
-	ramfile_t *f = find_node(name);
 	if (!f) {
 		if (!(flags & O_CREAT))
 			return ENOENT;
@@ -195,8 +201,9 @@ ram_setattr(const char *name, int call, uint32_t a, uint32_t b)
 	if (curproc->p_cred->cr_uid)
 		return EPERM;
 	if (call == SYS_mkdir) {
-		if (strcmp(name, IMGADM) && (strncmp(name, VOLATILE, sizeof (VOLATILE) - 1) ||
-		    strchr(name + sizeof (VOLATILE) - 1, '/')))
+		const char *base = !strncmp(name, TEMP, sizeof (TEMP) - 1) ? TEMP : VOLATILE;
+		if (strcmp(name, IMGADM) && (strncmp(name, base, strlen(base)) ||
+		    strchr(name + strlen(base), '/')))
 			return ENOTSUP;
 		ramfile_t *dir;
 		int err = ram_open(name, O_CREAT | O_EXCL, a, &dir);
@@ -217,6 +224,54 @@ ram_setattr(const char *name, int call, uint32_t a, uint32_t b)
 		f->uid = a;
 	if (b != UINT32_MAX)
 		f->gid = b;
+	return 0;
+}
+
+static const char *
+child_name(const char *parent, const char *path)
+{
+	size_t len = strlen(parent);
+	if (strncmp(path, parent, len) || path[len] != '/')
+		return NULL;
+	const char *leaf = path + len + 1;
+	return strchr(leaf, '/') ? NULL : leaf;
+}
+
+int
+ram_rmdir(const char *path)
+{
+	if (!ram_path(path))
+		return EROFS;
+	ramfile_t *dir = find_node(path);
+	if (!dir)
+		return ENOENT;
+	if (!S_ISDIR(dir->mode))
+		return ENOTDIR;
+	for (unsigned i = 0; i < NODE_COUNT; i++)
+		if (child_name(path, nodes[i].name))
+			return ENOTEMPTY;
+	remove_name(dir);
+	return 0;
+}
+
+/* Directory offsets are stable node slots, even as names are removed. */
+int
+ram_entries(const char *path, ino_t ino, size_t *pos, uint32_t addr, unsigned len, int wide)
+{
+	while (*pos < NODE_COUNT + 2) {
+		unsigned i = *pos;
+		const char *name = i == 0 ? "." : i == 1 ? ".." :
+		    child_name(path, nodes[i - 2].name);
+		if (!name) {
+			(*pos)++;
+			continue;
+		}
+		int n = emit_entry(i == 0 ? ino : i == 1 ? 2 : i - 1, i + 1,
+		    name, strlen(name), addr, len, wide);
+		if (n > 0)
+			(*pos)++;
+		return n;
+	}
 	return 0;
 }
 

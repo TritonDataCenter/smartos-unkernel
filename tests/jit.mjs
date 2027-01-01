@@ -128,3 +128,24 @@ test('standalone shell runs consecutive execs with the packaged JIT', {skip: !pr
         closeSync(fd);
     }
 });
+
+test('stock sysinfo generates and reuses a per-boot JSON cache', {skip: !process.env.PI}, async () => {
+    const script = 'sysinfo 2>/tmp/probes && cat /tmp/.sysinfo.json && sysinfo';
+    const runtime = guest(create, undefined, ['/sbin/sh', '-c', script]);
+    runtime.mountUsr = true;
+    const fd = openSync(process.env.PI, 'r');
+    try {
+        const read = (off, dst) => readSync(fd, dst, 0, dst.length, off);
+        const {result} = await start(module('boot'), 128, read, {guest: runtime});
+        assert.equal(result.exitCode, 0, result.output);
+        assert.deepEqual(result.failures, []);
+        const report = result.output.slice(0, result.output.indexOf('\n}\n') + 3);
+        assert.equal(result.output, report.repeat(3));
+        const info = JSON.parse(report);
+        assert.equal(info.Hostname, 'unkernel');
+        assert.equal(info['MiB of Memory'], '128');
+        assert.equal(info['CPU Online Count'], 1);
+    } finally {
+        closeSync(fd);
+    }
+});

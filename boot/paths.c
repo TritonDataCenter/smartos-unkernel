@@ -328,10 +328,12 @@ completion_lookup(int directory)
 	return used;
 }
 
-static int
+int
 emit_entry(ino_t ino, size_t next, const char *entry, unsigned namelen,
     uintptr_t addr, unsigned len, int wide)
 {
+	if (namelen > MAXNAMLEN)
+		return -ENAMETOOLONG;
 	unsigned n = wide ? DIRENT64_RECLEN(namelen) :
 	    DIRENT32_RECLEN(namelen);
 	if (n > len)

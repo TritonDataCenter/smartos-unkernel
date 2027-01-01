@@ -555,6 +555,19 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t hig
 	char name[MAXPATHLEN], dest[MAXPATHLEN];
 	struct stat64_32 st;
 	int error;
+	if (call == SYS_unlinkat) {
+		if (c & ~AT_REMOVEDIR)
+			return -EINVAL;
+		if (a != AT_FDCWD) {
+			char first;
+			if (copyin((void *)(uintptr_t)b, &first, 1))
+				return -EFAULT;
+			if (first != '/')
+				return valid(a) ? -ENOTSUP : -EBADF;
+		}
+		call = c ? SYS_rmdir : SYS_unlink;
+		a = b;
+	}
 	if (call == SYS_faccessat) {
 		/* As in illumos access.c, only AT_EACCESS selects effective
 		 * IDs. The bootstrap access checks use mode bits for both. */
@@ -597,7 +610,7 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t hig
 	} else if (call == SYS_pathconf || call == SYS_acl ||
 	    call == SYS_statvfs || call == SYS_statvfs64 || call == SYS_chdir || call == SYS_open || call == SYS_open64 || call == SYS_stat64 || call == SYS_stat ||
 	    call == SYS_lstat || call == SYS_lstat64 || call == SYS_access ||
-	    call == SYS_umount2 || call == SYS_chmod || call == SYS_chown || call == SYS_mkdir ||
+	    call == SYS_umount2 || call == SYS_chmod || call == SYS_chown || call == SYS_mkdir || call == SYS_rmdir ||
 	    call == SYS_readlink || call == SYS_unlink || call == SYS_rename) {
 		error = copy_path(a, name);
 		if (error)
@@ -673,11 +686,27 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t hig
 				files[fd]->access = O_RDONLY;
 			return fd;
 		}
-		/* /dev/stdin follows the current input, including shell pipes. */
-		if (!strcmp(name, "/dev/stdin")) {
-			if (b & ~(O_LARGEFILE | O_CLOEXEC))
+		/* Bash process substitution passes a pipe as /dev/fd/N. */
+		int numbered = !strncmp(name, "/dev/fd/", 8);
+		if (numbered || !strcmp(name, "/dev/stdin")) {
+			unsigned src = 0;
+			if (numbered) {
+				if (!name[8])
+					return -ENOENT;
+				for (char *s = name + 8; *s; s++) {
+					if (*s < '0' || *s > '9')
+						return -ENOENT;
+					src = src * 10 + (*s - '0');
+					if (src >= BOOT_NFDS)
+						return -EBADF;
+				}
+			}
+			if (!valid(src))
+				return -EBADF;
+			if ((b & ~(O_LARGEFILE | O_CLOEXEC)) ||
+			    (files[src]->access & O_ACCMODE) == O_WRONLY)
 				return -EACCES;
-			return file_call(SYS_fcntl, 0,
+			return file_call(SYS_fcntl, src,
 			    b & O_CLOEXEC ? F_DUPFD_CLOEXEC : F_DUPFD, 0, 0, 0);
 		}
 		int fd;
@@ -763,7 +792,8 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t hig
 		if (error)
 			return -error;
 		if (S_ISDIR(st.st_mode) && (!strcmp(name, "/etc/svc/volatile") ||
-		    !strcmp(name, "/etc/svc/volatile/")))
+		    !strcmp(name, "/etc/svc/volatile/") ||
+		    !strcmp(name, "/tmp") || !strcmp(name, "/tmp/")))
 			return 0;
 		if ((b & 2) && IS_BOOT_FS(st.st_dev))
 			return -EROFS;
@@ -782,6 +812,8 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t hig
 			n = c;
 		return copyout(path, (void *)(uintptr_t)b, n) ? -EFAULT : (int)n;
 	}
+	case SYS_rmdir:
+		return -ram_rmdir(name);
 	case SYS_unlink:
 		if (named_door(name)) return -EBUSY;
 		return -ram_remove(name, NULL);
@@ -854,6 +886,11 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t hig
 			return -ENOTDIR;
 		if (files[a]->st.st_dev == BOOT_PROCFS)
 			return procfs_entries(files[a]->st.st_ino, &files[a]->offset, b, c,
+			    call == SYS_getdents64 || curproc->p_model == DATAMODEL_LP64);
+		if (files[a]->ram || !strcmp(files[a]->path, "/tmp") ||
+		    !strcmp(files[a]->path, "/tmp/"))
+			return ram_entries(files[a]->ram ? files[a]->path : "/tmp",
+			    files[a]->st.st_ino, &files[a]->offset, b, c,
 			    call == SYS_getdents64 || curproc->p_model == DATAMODEL_LP64);
 		return boot_entries(files[a]->st.st_ino, &files[a]->offset, b, c,
 		    call == SYS_getdents64 || curproc->p_model == DATAMODEL_LP64, files[a]->st.st_dev);
