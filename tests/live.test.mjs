@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {closeSync, openSync, readSync, readFileSync} from 'node:fs';
+import {closeSync, openAsBlob, openSync, readSync, readFileSync} from 'node:fs';
+import {openArchive} from '../archive.mjs';
 import {complete} from '../boot/complete.mjs';
 import {start} from '../boot/start.mjs';
 import {guest} from '../exec.mjs';
@@ -9,6 +10,11 @@ import {processCall} from '../process.mjs';
 const wasm = name => new WebAssembly.Module(readFileSync('build/' + name + '.wasm'));
 const boot = wasm('boot'), cpu = wasm('cpu');
 const pi = {skip: !process.env.PI};
+
+async function archiveFile(path) {
+    const read = await openArchive(await openAsBlob(process.env.PI));
+    return read(path);
+}
 
 async function run(runtime, mib = 16) {
     const fd = openSync(process.env.PI, 'r');
@@ -86,6 +92,7 @@ test('stock which resolves an executable through faccessat and skips missing nam
 });
 
 test('PI stat64, read-only opens and mmapobj result records', pi, async () => {
+    const libc = await archiveFile('/lib/libc.so.1');
     const runtime = guest(cpu);
     const {vm} = runtime;
     const buf = new Uint8Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
@@ -95,7 +102,7 @@ test('PI stat64, read-only opens and mmapobj result records', pi, async () => {
         assert.equal(sys.config(6), 4096);
         assert.equal(sys.config(7), 100);
         assert.equal(sys.fileCall(215, 4096, 4352, 0), 0);
-        assert.equal(data.getBigUint64(256 + 52, true), 1624884n);
+        assert.equal(data.getBigUint64(256 + 52, true), BigInt(libc.length));
         assert.equal(sys.fileCall(5, 4096, 1, 0), -30);
         const fd = sys.fileCall(5, 4096, 0, 0);
         assert.equal(fd, 3);
@@ -199,10 +206,7 @@ test('stock init launches configd and checkpoints the archive repository byte fo
         if (call === 13) times.push(args[3]);
         if (call === 227) calls.push(args.slice(0, 3));
     });
-    const {openArchive} = await import('../archive.mjs');
-    const {openAsBlob} = await import('node:fs');
-    const read = await openArchive(await openAsBlob(process.env.PI));
-    const expected = await read('/etc/svc/repository.db');
+    const expected = await archiveFile('/etc/svc/repository.db');
     const commands = [
         'cat /etc/svc/volatile/system-filesystem-root:default.log',
         'svcs -H -o state svc:/system/filesystem/root:default',
@@ -470,11 +474,8 @@ test('uname reports the port identity and cat returns the actual PI release file
         return result.output;
     };
     assert.equal(await program('/sbin/uname', '-a'), 'SunOS unkernel 5.11 wasm64 i86pc i386 i86pc\n');
-    const {openArchive} = await import('../archive.mjs');
-    const {openAsBlob} = await import('node:fs');
-    const read = await openArchive(await openAsBlob(process.env.PI));
     assert.equal(await program('/usr/bin/cat', '/etc/release'),
-        new TextDecoder().decode(await read('/etc/release')));
+        new TextDecoder().decode(await archiveFile('/etc/release')));
 });
 
 test('shell resumes on input with variables intact and exits through the worker', pi, async () => {
@@ -1516,6 +1517,7 @@ test('stock root method mounts compressed /usr and runs its ISA pipeline', pi, a
 });
 
 test('private file mappings preserve offsets and restrict permissions and bounds', pi, async () => {
+    const size = (await archiveFile('/sbin/init')).length;
     const runtime = guest(cpu);
     const {vm} = runtime;
     const page = new Uint8Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
@@ -1528,18 +1530,18 @@ test('private file mappings preserve offsets and restrict permissions and bounds
         assert.equal(map(64, 0, 3), -48);
         assert.equal(sys.mapFile(0, 64, 3, 1, fd, 0), -48);
         assert.equal(sys.mapFile(0, 64, 1, 3, fd, 0), -48);
-        assert.equal(map(63049, 0), -22);
+        assert.equal(map(size + 1, 0), -22);
         assert.equal(sys.seek(fd, 4096n, 0), 4096);
-        const base = map(63048 - 4096, 4096);
+        const base = map(size - 4096, 4096);
         assert.equal(base, 0x40000000);
         assert.equal(sys.seek(fd, 0n, 1), 4096);
         assert.equal(sys.fileCall(3, fd, 4096, 256), 256);
         assert.equal(sys.fileCall(6, fd), 0);
         for (let i = 0; i < 256; i++) assert.equal(vm.load8(base + i), page[i]);
-        assert.equal(vm.load8(base + 63048 - 4096), 0);
+        assert.equal(vm.load8(base + size - 4096), 0);
         assert.equal(vm.store(base, 42), -1);
-        assert.equal(vm.unmap32(base, 63048 - 4096), 0);
-        sys.release(base, 63048 - 4096);
+        assert.equal(vm.unmap32(base, size - 4096), 0);
+        sys.release(base, size - 4096);
     };
     await run(runtime);
 });

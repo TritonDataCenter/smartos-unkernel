@@ -51,6 +51,46 @@ test('reject truncated archives and wrong filesystem', async () => {
     await assert.rejects(openArchive(new Blob([new Uint8Array(10240)])), /UFS1/);
 });
 
+test('UFS probe crosses indirect tables and preserves sparse holes', async () => {
+    const block = 4096, fanout = block / 4;
+    const first = (12 + fanout) * block;
+    const second = first + block * fanout;
+    const bytes = new Uint8Array(second + block);
+    const view = new DataView(bytes.buffer);
+    const word = (offset, value) => view.setUint32(offset, value, true);
+    const sb = 8192;
+    word(sb + 1372, 0x11954);
+    for (const [field, value] of [[4, 3], [12, block], [13, block], [46, 16], [47, 4096]])
+        word(sb + field * 4, value);
+    const root = 3 * block + 2 * 128, file = root + 128;
+    view.setUint16(root, 0x4000, true);
+    word(root + 8, 12);
+    word(root + 40, 4);
+    word(4 * block, 3);
+    view.setUint16(4 * block + 4, 12, true);
+    view.setUint16(4 * block + 6, 1, true);
+    bytes[4 * block + 8] = 120; // x
+    view.setUint16(file, 0x8000, true);
+    word(file + 8, second + 1);
+    word(file + 40 + 13 * 4, 5);
+    word(5 * block, 6);
+    word(5 * block + 4, 7);
+    word(6 * block, 8);
+    word(7 * block, 9);
+    bytes[8 * block] = 42;
+    bytes[9 * block] = 43;
+    const read = await openArchive(new Blob([bytes]));
+    const data = await read('/x');
+    assert.equal(data.length, second + 1);
+    assert.equal(data[first - 1], 0);
+    assert.equal(data[first], 42);
+    assert.equal(data[second - 1], 0);
+    assert.equal(data[second], 43);
+    word(file + 8, bytes.length + 1);
+    const invalid = await openArchive(new Blob([bytes]));
+    await assert.rejects(invalid('/x'), /too large/);
+});
+
 test('reject foreign ELF before mapping', () => {
     const elf = new Uint8Array(52);
     elf.set([127, 69, 76, 70, 2, 1]);

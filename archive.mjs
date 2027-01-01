@@ -23,15 +23,24 @@ export async function openArchive(blob) {
         if ((info.getUint16(0, true) & 0xf000) !== type)
             throw Error('Unexpected inode type (symlinks unsupported)');
         const size = Number(info.getBigUint64(8, true));
-        if (size > block * (12 + block / 4))
-            throw Error('Double indirect blocks unsupported');
+        // Limit whole-file probes even when a corrupt inode claims a huge size.
+        const fanout = block / 4;
+        if (size > Math.min(blob.size, 32 * 1024 * 1024))
+            throw Error('Archive entry too large for bootstrap probe');
         const bytes = new Uint8Array(size);
         const pointer = i => info.getUint32(40 + i * 4, true);
-        const indirect = size > block * 12 && pointer(12)
-            ? view(await read(pointer(12) * frag, block)) : null;
+        const table = async addr => addr ? view(await read(addr * frag, block)) : null;
+        let indirect, outer;
         for (let offset = 0; offset < size; offset += block) {
             const i = offset / block;
-            const addr = i < 12 ? pointer(i) : indirect?.getUint32((i - 12) * 4, true);
+            const index = (i - 12) % fanout;
+            if (i === 12) indirect = await table(pointer(12));
+            if (i === 12 + fanout) outer = await table(pointer(13));
+            if (i >= 12 + fanout && index === 0) {
+                const group = (i - 12 - fanout) / fanout;
+                indirect = await table(outer?.getUint32(group * 4, true));
+            }
+            const addr = i < 12 ? pointer(i) : indirect?.getUint32(index * 4, true);
             if (addr)
                 bytes.set(await read(addr * frag, Math.min(block, size - offset)), offset);
         }

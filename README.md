@@ -209,11 +209,11 @@ base-64-lts 24.4.1 UUID comes from smartos-live's build instructions.
     vmadm list
     print '{"brand":"joyent","alias":"browser-test","image_uuid":"2f1dc911-6401-4fa4-8e9d-67ea2e39c271","autoboot":false,"ram":256}' | vmadm create
 
-Import first inventories the host with zoneadm and zfs. The ZFS control
-device provides an empty pool namespace. There is no writable pool.
-Offline, the import
-then reaches image source lookup and exits with getaddrinfo ENOTFOUND. A downloaded
-stream alone does not register a guest image. VM commands require
+The Rust image supports `imgadm --version`, `imgadm sources` and an
+empty `imgadm list`. Import still encounters a read-only filesystem.
+The official image can reach image source lookup and report ENOTFOUND
+when offline. The kernel ZFS namespace is empty even when zvolctl has
+written a volume. No filesystem is mounted at /zones. VM commands require
 vminfod on 127.0.0.1 port 9090, TCP and a working zone lifecycle. This
 kernel exposes only the global zone. None of these probes can currently
 import a dataset or create a zone in the browser.
@@ -382,7 +382,11 @@ run `make site && python3 tests/browser.py` with PI set to the reference
 image. Node skips the PI integration tests when PI is unset.
 
 The reference PI is 20260831T080059Z. The JS reader supports its UFS1
-layout, direct and single-indirect blocks and ordinary files. It maps
+layout, direct, single-indirect and double-indirect blocks and ordinary
+files up to 32 MiB. The newer test image's service repository crosses
+the single-indirect boundary. Integration tests read the selected PI
+independently to verify libc size, init mapping limits and the checkpoint.
+The probe maps
 the i386 executable and interpreter, builds a minimal initial stack,
 then enters the interpreter. One T_GETHRESTIME request is served with
 millisecond resolution. The CPU-only test stops at SYS_systeminfo (139).
