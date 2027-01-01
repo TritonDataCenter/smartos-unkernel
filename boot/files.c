@@ -589,6 +589,10 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t hig
 		if (error)
 			return -error;
 	}
+	if ((call == SYS_read || call == SYS_write || call == SYS_pread ||
+	    call == SYS_pwrite || call == SYS_pread64 || call == SYS_pwrite64) &&
+	    valid(a) && (files[a]->access & O_SEARCH))
+		return -EBADF;
 	switch (call) {
 	case SYS_utimesys:
 		if (a)
@@ -613,6 +617,8 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t hig
 	}
 	case SYS_umount2:
 		return detach_door(name, b);
+	case SYS_fchmod:
+		return valid(a) ? -ram_chmod(files[a]->ram, b) : -EBADF;
 	case SYS_chown:
 	case SYS_chmod:
 	case SYS_mkdir:

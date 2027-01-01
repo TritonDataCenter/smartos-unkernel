@@ -120,6 +120,20 @@ ram_touch(ramfile_t *f, uint32_t addr)
 int
 ram_open(const char *name, int flags, int mode, ramfile_t **handle)
 {
+	if (flags & O_SEARCH) {
+		if (flags & ~(O_SEARCH | O_CLOEXEC | O_DIRECTORY | O_LARGEFILE))
+			return EINVAL;
+		ramfile_t *dir = find_node(name);
+		if (!dir)
+			return ENOENT;
+		if (!S_ISDIR(dir->mode))
+			return ENOTDIR;
+		if (curproc->p_cred->cr_uid)
+			return EACCES;
+		dir->refs++;
+		*handle = dir;
+		return 0;
+	}
 	if (flags & ~(O_CREAT | O_EXCL | O_TRUNC | O_WRONLY | O_RDWR |
 	    O_LARGEFILE | O_CLOEXEC | O_NOFOLLOW | O_APPEND) || (flags & O_ACCMODE) == 3 ||
 	    ((flags & O_TRUNC) && !(flags & O_ACCMODE)))
@@ -161,6 +175,19 @@ ram_close(ramfile_t *f)
 }
 
 int
+ram_chmod(ramfile_t *f, uint32_t mode)
+{
+	if (!f)
+		return EROFS;
+	if (curproc->p_cred->cr_uid)
+		return EPERM;
+	if (mode & 07000)
+		return ENOTSUP;
+	f->mode = (f->mode & S_IFMT) | (mode & 0777);
+	return 0;
+}
+
+int
 ram_setattr(const char *name, int call, uint32_t a, uint32_t b)
 {
 	if (!ram_path(name))
@@ -182,12 +209,8 @@ ram_setattr(const char *name, int call, uint32_t a, uint32_t b)
 	ramfile_t *f = find_node(name);
 	if (!f)
 		return ENOENT;
-	if (call == SYS_chmod) {
-		if (a & 07000)
-			return ENOTSUP;
-		f->mode = (f->mode & S_IFMT) | (a & 0777);
-		return 0;
-	}
+	if (call == SYS_chmod)
+		return ram_chmod(f, a);
 	if ((a != UINT32_MAX && a > MAXUID) || (b != UINT32_MAX && b > MAXUID))
 		return EINVAL;
 	if (a != UINT32_MAX)

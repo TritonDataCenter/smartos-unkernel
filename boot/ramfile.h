@@ -3,6 +3,7 @@
 
 typedef struct ramfile ramfile_t;
 int ram_touch(ramfile_t *, uint32_t);
+int ram_chmod(ramfile_t *, uint32_t);
 int ram_setattr(const char *, int, uint32_t, uint32_t);
 int ram_path(const char *);
 int ram_open(const char *, int, int, ramfile_t **);
