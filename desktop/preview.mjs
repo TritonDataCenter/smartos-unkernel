@@ -32,7 +32,7 @@ function controls(busy) {
     back.disabled = locked || !visits.at(-1);
     forward.disabled = locked || !visits.at(1);
     refresh.disabled = locked || !visits.current;
-    address.disabled = $('guestGo').disabled = get.disabled = $('queueGet').disabled = locked;
+    address.disabled = $('guestGo').disabled = get.disabled = $('queueGet').disabled = $('systemReport').disabled = locked;
 }
 
 function loadResource(url, kind, insert) {
@@ -123,10 +123,16 @@ $('backgroundExample').onclick = () => {
     $('screen').scrollTop = $('screen').scrollHeight;
 };
 
-$('queueGet').onclick = () => {
+$('queueGet').onclick = () => queuePreview(false);
+$('systemReport').onclick = () => queuePreview(true);
+function queuePreview(report) {
     if (!port.reportValidity()) return;
     if (command.form.hidden || command.disabled) {
         $('previewHint').textContent = 'Start a shell and wait for its prompt to prepare a preview.';
+        return;
+    }
+    if (report && command.value) {
+        $('previewHint').textContent = 'Clear the prompt to insert the system report.';
         return;
     }
     nextPort = port.valueAsNumber;
@@ -135,13 +141,20 @@ $('queueGet').onclick = () => {
     queued.hidden = false;
     // Only insert an example. The user can edit the response before submitting.
     if (!command.value) {
-        command.value = "printf 'HTTP/1.0 200 OK\\r\\nContent-Type: text/html\\r\\n\\r\\n" +
+        // Gather the report before nc listens. The guest can accept a
+        // connection before all the command substitutions in a pipe finish.
+        command.value = report ?
+            "(report=$(uname -a; print; print Zones; zoneadm list -cv; print; print 'File systems'; " +
+            "df -k; print; print Processes; ps -eo pid,ppid,comm); " +
+            "printf 'HTTP/1.0 200 OK\\r\\nContent-Type: text/plain\\r\\n\\r\\n%s\\n' \"$report\" " +
+            "| nc -4 -l 127.0.0.1 " + nextPort + ")" :
+            "printf 'HTTP/1.0 200 OK\\r\\nContent-Type: text/html\\r\\n\\r\\n" +
             "<h1>Hello from SmartOS</h1><p>%s</p>' \"$(uname -a)\" | nc -4 -l 127.0.0.1 " + nextPort;
         command.dispatchEvent(new Event('input'));
     }
     openPane('screen');
     $('screen').scrollTop = $('screen').scrollHeight;
-};
+}
 
 export const preview = {
     connect(send) {

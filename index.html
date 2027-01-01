@@ -212,7 +212,9 @@ zdb -l /dev/dsk/c0t0d0</pre>
 <button id="getNow">Preview now</button></div>
 <p>To try it, insert a background server and press Enter in the console. Then choose Preview now. For a single response, prepare a preview and run the command at the prompt.</p>
 <div class="actions"><button id="backgroundExample">Insert background server</button>
-<button id="queueGet">Prepare preview</button></div>
+<button id="queueGet">Prepare preview</button>
+<button id="systemReport">Prepare system report</button></div>
+<p>For a one-time report, start with an empty prompt. Review the command and press Enter to see the guest’s zones, mounted filesystems and processes in Browser.</p>
 <p id="previewHint" role="status">HTML, text, JSON, CSS and PNG up to 1 MiB including headers.</p>
 <h3>Test the relay</h3>
 <pre>curl -I https://tritoncloud.io/</pre>
@@ -237,6 +239,7 @@ ping ::1</pre></section>
 <p><strong>Guest API responses.</strong> The Browser tab can now display JSON and chunked responses up to 1 MiB.</p>
 <p><strong>Offline image install.</strong> Chromium installed base-64-lts 24.4.1 from local files and read a clone after restart. Choose a JSON manifest and a gzip dataset in Storage to see the command with their file names.</p>
 <p><strong>Local files.</strong> Open Storage after starting a shell. Choose files and select <strong>Reboot with files</strong> to copy them into <code>/var/tmp</code> for one session.</p>
+<p><strong>System report.</strong> In Network, choose Prepare system report and run the command. Browser shows a snapshot from the guest’s own tools.</p>
 <p><strong>Guest API requests.</strong> In Browser, open POST JSON and choose Send POST to send JSON to a running guest service. Refresh and history always send GET.</p>
 <p><strong>Guest styles.</strong> Select <strong>Load styles</strong> above a guest page for basic colors, fonts and alignment from its first local stylesheet. Scripts stay disabled.</p>
 <p><strong>Guest images.</strong> See PNGs served by your guest. Select <strong>Load image</strong> above a page to fetch a picture from the same guest port, or enter its address directly.</p>

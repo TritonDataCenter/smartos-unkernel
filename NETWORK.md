@@ -95,6 +95,16 @@ a request. This works offline, never forwards traffic to Wisp and does
 not expose a host socket. The worker closes the client at the next input
 prompt. Restart clears the last response.
 
+### System report
+
+At an empty prompt, choose **Settings → Network → Prepare system report**.
+Review the command and press Enter. The shell collects `uname -a`,
+`zoneadm list -cv`, `df -k` and `ps -eo pid,ppid,comm` before starting
+a single-use guest listener. Browser displays the plain text response.
+The subshell keeps the report variable out of the session. The process
+list omits arguments. Run the command again through Network for a
+fresh report. Refresh alone needs a running listener.
+
 ### Background servers
 
 Open **Settings → Network**, set the port and choose **Insert background
