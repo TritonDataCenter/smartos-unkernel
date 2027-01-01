@@ -9,6 +9,8 @@
 #include <sys/errno.h>
 #include <sys/filio.h>
 #include <sys/poll.h>
+#include <sys/uio.h>
+#include <sys/limits.h>
 #include "tcp.h"
 
 enum { ENABLED, CONNECT, SEND, PEEK, CONSUME, EVENTS, ERROR_STATUS, CLOSE, CONNECT_NAME };
@@ -89,6 +91,52 @@ tcp_result(const void *src, unsigned size, uint32_t ptr, uint32_t lenptr)
 	return 0;
 }
 
+/* A stream may accept only a prefix. A retry must never replay bytes
+ * already sent when a later vector faults or hits relay backpressure. */
+static int
+tcp_writev(struct tcp_stream *s, int *access, uint32_t ptr, unsigned count)
+{
+	if (count == 0 || count > IOV_MAX)
+		return -EINVAL;
+	int wide = curproc->p_model == DATAMODEL_LP64;
+	uint64_t total = 0;
+	static struct { uint32_t base, len; } iov[IOV_MAX];
+	for (unsigned i = 0; i < count; i++) {
+		iovec_t v;
+		if (wide) {
+			if (copyin((void *)(uintptr_t)ptr, &v, sizeof (v)))
+				return -EFAULT;
+			ptr += sizeof (v);
+		} else {
+			iovec32_t a;
+			if (copyin((void *)(uintptr_t)ptr, &a, sizeof (a)))
+				return -EFAULT;
+			v.iov_base = (caddr_t)(uintptr_t)a.iov_base;
+			v.iov_len = a.iov_len;
+			ptr += sizeof (a);
+		}
+		if (v.iov_len > INT32_MAX - total)
+			return -EINVAL;
+		if (v.iov_len && (uintptr_t)v.iov_base > UINT32_MAX)
+			return -EFAULT;
+		total += v.iov_len;
+		iov[i].base = (uintptr_t)v.iov_base;
+		iov[i].len = v.iov_len;
+	}
+	int sent = 0;
+	for (unsigned i = 0; i < count; i++) {
+		if (!iov[i].len)
+			continue;
+		int n = tcp_call(s, access, SYS_write, iov[i].base, iov[i].len, 0, 0);
+		if (n < 0)
+			return sent ? sent : n;
+		sent += n;
+		if (n < iov[i].len)
+			break;
+	}
+	return sent;
+}
+
 int
 tcp_call(struct tcp_stream *s, int *access, int op, uint32_t buf, uint32_t len,
     uint32_t flags, uint32_t arg)
@@ -142,6 +190,8 @@ tcp_call(struct tcp_stream *s, int *access, int op, uint32_t buf, uint32_t len,
 			return -EFAULT;
 		*access = (*access & ~O_NONBLOCK) | (value ? O_NONBLOCK : 0);
 		return 0;
+	case SYS_writev:
+		return tcp_writev(s, access, buf, len);
 	case SYS_send:
 	case SYS_write:
 	case SYS_recv:

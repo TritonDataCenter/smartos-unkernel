@@ -255,6 +255,8 @@ local_tcp_events(struct local_tcp *l)
 	    POLLIN | POLLRDNORM : 0;
 	if (!l->peer)
 		return events | POLLHUP;
+	if (l->rd_closed || l->peer->wr_closed)
+		events |= POLLRDHUP;
 	/* The preview is collected once and cannot drain mid-response.
 	 * Wake writers even when full so the next write reports the limit. */
 	if (!l->wr_closed && !l->peer->rd_closed &&

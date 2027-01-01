@@ -218,16 +218,21 @@ empty `imgadm list`. With a writable `zones` pool and no relay, import
 reaches the resolver and reports `getaddrinfo ENOTFOUND` with status 1.
 The guest HTTP runtime opens /dev/poll for epoll compatibility, then
 registers an eventfd and a pipe. The adapter supports eight poll sets
-of 32 read watches each. It handles level and edge notifications,
+of 32 watches each. It handles level and edge notifications,
 descriptor duplication, close and timed waits across cooperative LWPs.
-Socket watches and unbounded sleeps without a runnable peer remain
-unsupported.
+IPv4 TCP streams support read and write watches and vectored writes.
+Unbounded sleeps without a runnable peer remain unsupported.
 
-To reproduce the offline lookup on a fresh disposable pool, run
+To test offline lookup and a delayed response from a local Wisp test
+double on a fresh disposable pool, run
 `RUST_IMGADM=1 ZPL=1 PI=/path/to/rust.ufs node --experimental-wasm-jspi --test tests/zpl.test.mjs`.
-The lookup does not fetch an image. Imports still need TCP readiness,
-staging for large downloads, import locks in
-/var/run, metadata in /var/imgadm/images and ZFS stream reception.
+The test serves an in-memory HTTP manifest to the Rust client. No
+external service or dataset is involved. The standalone guest parses the
+manifest, checks ancestry and fails to acquire its import lock under
+/var/run on the read-only archive. TCP keepalive and TCP_NODELAY are
+not available through Wisp and the Rust client logs both warnings.
+Imports still need working locks, staging for large downloads,
+metadata in /var/imgadm/images and ZFS stream reception.
 
 The live kernel exposes only the global zone. The Rust image’s
 `vmadm list` reports `connect ECONNREFUSED` until vminfod is listening

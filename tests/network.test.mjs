@@ -176,11 +176,60 @@ test('External TCP is opt-in and a failed copyout preserves queued bytes across 
     await run(runtime);
 });
 
-test('amd64 TCP bind and accept reject high pointers before narrowing', () => {
-    for (const [op, ptr] of [[232, 1], [234, 1], [234, 2]]) {
+test('amd64 TCP bind, accept and writev reject high pointers before narrowing', () => {
+    for (const [op, ptr] of [[232, 1], [234, 1], [234, 2], [122, 1]]) {
         const vm = {ax: () => BigInt(op), arg64: i => i === ptr ? 0x100001000n : 0n};
         assert.equal(amd64Args(vm), undefined);
     }
+});
+
+test('TCP epoll wakes on fresh edges and writev preserves a partial prefix', pi, async () => {
+    const {vm} = guest(cpu);
+    const bytes = new Uint8Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
+    const words = new Uint32Array(bytes.buffer, bytes.byteOffset, 1024);
+    bytes.set([2, 0, 31, 144, 127, 0, 0, 1]);
+    bytes.set(new TextEncoder().encode('/dev/poll\0'), 32);
+    await run({vm, enter({socketCall: sock, fileCall: file, commitExec}) {
+        const listener = sock(230, 2, 2, 6), client = sock(230, 2, 2, 6);
+        assert.equal(sock(232, listener, 4096, 16), 0);
+        assert.equal(sock(233, listener, 1), 0);
+        assert.equal(sock(235, client, 4096, 16), 0);
+        const server = sock(234, listener);
+        assert.ok(server > 0);
+        const poll = file(5, 4128, 2);
+        assert.equal(file(54, poll, 0xd004, 0), 0);
+        words.set([server, 0x6005, 72, 0], 16); // ET, RDHUP, IN and OUT
+        assert.equal(file(4, poll, 4160, 16), 16);
+        words.set([4608, 1, 0], 64);
+        const query = () => file(54, poll, 0xd001, 4352);
+        assert.equal(query(), 1);
+        assert.equal(words[128], 4);
+        assert.equal(words[129], 72);
+        assert.equal(query(), 0);
+        const send = count => file(122, client, 4224, count);
+        words.set([4096, 2, 4098, 2], 32);
+        assert.equal(send(0), -22);
+        assert.equal(send(1025), -22);
+        assert.equal(send(2), 4);
+        assert.equal(query(), 1);
+        assert.equal(words[128], 5);
+        assert.equal(query(), 0);
+        assert.equal(file(3, server, 4736, 8), 4);
+        assert.deepEqual(bytes.slice(640, 644), bytes.slice(0, 4));
+        words[34] = 8192;
+        assert.equal(send(2), 2); // second iovec faults after the first
+        assert.equal(query(), 1); // drained and refilled between polls
+        assert.equal(file(3, server, 4736, 8), 2);
+        assert.equal(query(), 0); // no spurious writable edge
+        assert.equal(sock(236, client, 1), 0);
+        assert.equal(query(), 1);
+        assert.equal(words[128], 0x2005);
+        assert.equal(file(6, server), 0);
+        assert.equal(query(), 0);
+        commitExec(64);
+        words.set([4096, 1, 2, 0], 32);
+        assert.equal(send(1), -14);
+    }});
 });
 
 test('offline TCP listener accepts a queued request, half-close and reply', pi, async () => {

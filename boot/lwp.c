@@ -206,6 +206,16 @@ finish_timeout(struct context *c, hrtime_t now)
 }
 
 /* Return the earliest pending deadline and make expired waiters runnable. */
+/* While this worker is idle, a relay can gain credit or receive data
+ * independently of the guest LWPs. Yield to the worker's event loop
+ * without extending the original timeout or delaying an earlier peer. */
+static hrtime_t
+poll_deadline(struct devpoll_wait *wait, hrtime_t now)
+{
+	return wait->remote && wait->deadline != INT64_MAX ?
+	    MIN(wait->deadline, now + 10 * (NANOSEC / 1000)) : wait->deadline;
+}
+
 static hrtime_t
 expire_waiters(struct context *slots)
 {
@@ -214,7 +224,7 @@ expire_waiters(struct context *slots)
 		if (c->state == DP_WAIT) {
 			int count = devpoll_pending(&c->poll);
 			if (count == -EAGAIN) {
-				first = MIN(first, c->poll.deadline);
+				first = MIN(first, poll_deadline(&c->poll, now));
 			} else {
 				/* parkError reserves 1 for port_getn timeout. */
 				c->error = count > 0 ? count + 1 : count;
@@ -474,11 +484,16 @@ wait_devpoll(unsigned fd, uint32_t addr)
 		int to = switch_lwp(12);
 		if (to)
 			return to;
-		hrtime_t first = expire_waiters(slots);
-		first = MIN(first, self->poll.deadline);
-		hrtime_t now = gethrtime();
-		if (self->poll.deadline <= now)
+		int count = devpoll_pending(&self->poll);
+		if (count != -EAGAIN) {
+			if (count <= 0)
+				return count;
+			self->error = count + 1; /* resume via parkError */
 			return 0;
+		}
+		hrtime_t first = expire_waiters(slots);
+		hrtime_t now = gethrtime();
+		first = MIN(first, poll_deadline(&self->poll, now));
 		if (first == INT64_MAX)
 			return -ENOTSUP;
 		if (first > now && idle_ns(first - now))

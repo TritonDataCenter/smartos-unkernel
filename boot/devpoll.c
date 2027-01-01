@@ -71,6 +71,33 @@ devpoll_forget(struct description *file)
 	}
 }
 
+/* Reads, writes and accept may drain readiness and refill it before
+ * the next DP_POLL. Re-arm only bits that actually went inactive. */
+void
+devpoll_consumed(struct description *file)
+{
+	int remote = 0;
+	uint64_t generation;
+	unsigned events = 0;
+	int sampled = 0;
+	for (unsigned i = 0; i < ARRAY_SIZE(polls); i++) {
+		if (!polls[i].active)
+			continue;
+		for (unsigned j = 0; j < WATCHES; j++) {
+			struct watch *w = &polls[i].watch[j];
+			if (w->file != file || !(w->events & POLLET) || !w->prior)
+				continue;
+			if (!sampled) {
+				events = devpoll_events(file, &generation, &remote);
+				if (events & POLLRDHUP)
+					events = (events & ~POLLRDHUP) | EPOLLRDHUP;
+				sampled = 1;
+			}
+			w->prior &= events;
+		}
+	}
+}
+
 /* libc maps ADD and DEL to one record, MOD to remove then re-add. */
 static int
 control(struct devpoll *p, uint32_t addr, unsigned bytes)
@@ -87,7 +114,7 @@ control(struct devpoll *p, uint32_t addr, unsigned bytes)
 	    fd != entries[1].dpep_pollfd.fd || events == POLLREMOVE))
 		return -EINVAL;
 	struct description *file = NULL;
-	int err = devpoll_source(fd, &file);
+	int err = devpoll_source(fd, events, &file);
 	if (err)
 		return err;
 	struct watch *empty = NULL, *match = NULL;
@@ -108,7 +135,7 @@ control(struct devpoll *p, uint32_t addr, unsigned bytes)
 	} else if (match) {
 		return -EEXIST;
 	}
-	if (events & ~(POLLIN | POLLET | POLLRDHUP))
+	if (events & ~(POLLIN | POLLOUT | POLLET | POLLRDHUP))
 		return -ENOTSUP;
 	if (!match && !empty)
 		return -ENOSPC;
@@ -165,16 +192,18 @@ devpoll_pending(struct devpoll_wait *wait)
 	struct watch *ready[WATCHES];
 	uint64_t generations[WATCHES];
 	unsigned n = 0;
+	wait->remote = 0;
 	for (unsigned i = 0; i < WATCHES && n < wait->limit; i++) {
 		struct watch *w = &p->watch[(p->first + i) % WATCHES];
 		if (!w->file)
 			continue;
-		unsigned events = devpoll_events(w->file, &generations[n]) &
+		unsigned events = devpoll_events(w->file, &generations[n], &wait->remote) &
 		    (w->events | POLLHUP | POLLERR);
 		if (events & POLLRDHUP)
 			events = (events & ~POLLRDHUP) | EPOLLRDHUP;
+		w->prior &= events;
 		if (!events || ((w->events & POLLET) && w->seen == generations[n] &&
-		    events == w->prior))
+		    !(events & ~w->prior)))
 			continue;
 		list[n].events = events;
 		list[n].data.u64 = w->token;

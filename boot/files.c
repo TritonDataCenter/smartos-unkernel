@@ -99,7 +99,7 @@ close_file(unsigned fd)
 	if (--f->refs == 0) {
 		if (f->devpoll)
 			devpoll_close(f->devpoll);
-		if (is_counter(&f->st) || f->pipe)
+		if (is_counter(&f->st) || f->pipe || f->tcp.peer.sin_family)
 			devpoll_forget(f);
 		if (f->ram)
 			ram_close(f->ram);
@@ -184,19 +184,26 @@ fd_devpoll(unsigned fd)
 }
 
 int
-devpoll_source(unsigned fd, struct description **out)
+devpoll_source(unsigned fd, unsigned events, struct description **out)
 {
 	if (!valid(fd))
 		return -EBADF;
-	if (!files[fd]->pipe && !is_counter(&files[fd]->st))
+	if (!files[fd]->tcp.peer.sin_family && ((events & POLLOUT) ||
+	    (!files[fd]->pipe && !is_counter(&files[fd]->st))))
 		return -ENOTSUP;
 	*out = files[fd];
 	return 0;
 }
 
 unsigned
-devpoll_events(struct description *f, uint64_t *generation)
+devpoll_events(struct description *f, uint64_t *generation, int *remote)
 {
+	if (f->tcp.peer.sin_family) {
+		*generation = 0;
+		*remote |= f->tcp.id != 0;
+		int events = tcp_events(&f->tcp);
+		return events & POLLHUP ? events | POLLRDHUP | POLLIN : events;
+	}
 	if (f->pipe) {
 		*generation = pipe_generation(f->pipe);
 		unsigned events = pipe_ready(f->pipe);
@@ -369,6 +376,16 @@ blocking_accept(unsigned fd)
 	    !(files[fd]->access & (O_NONBLOCK | O_NDELAY));
 }
 
+static int
+stream_call(struct description *f, int op, uint32_t b, uint32_t c, uint32_t d, uint32_t e)
+{
+	int rc = tcp_call(&f->tcp, &f->access, op, b, c, d, e);
+	if (op == SYS_recv || op == SYS_read || op == SYS_send ||
+	    op == SYS_write || op == SYS_writev)
+		devpoll_consumed(f);
+	return rc;
+}
+
 __attribute__((export_name("socketCall")))
 int
 socket_call(int op, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t e, uint32_t g)
@@ -387,10 +404,11 @@ socket_call(int op, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t e, 
 			int err = local_tcp_accept(&files[a]->tcp, &files[fd]->tcp, b, c);
 			if (err)
 				close_file(fd);
+			devpoll_consumed(files[a]);
 			return err ? err : fd;
 		}
 		if (files[a]->tcp.peer.sin_family)
-			return tcp_call(&files[a]->tcp, &files[a]->access, op, b, c, d, e);
+			return stream_call(files[a], op, b, c, d, e);
 		if (local_stream(files[a])) {
 			if (!files[a]->pipe)
 				return -ENOTCONN;
@@ -1189,13 +1207,19 @@ ordinary:
 			return -EROFS;
 		return read_ufs(a, b, c, &pos);
 	}
+	case SYS_writev:
+		if (!valid(a))
+			return -EBADF;
+		if (!files[a]->tcp.peer.sin_family)
+			return -ENOTSUP;
+		return stream_call(files[a], call, b, c, 0, 0);
 	case SYS_write:
 	case SYS_read:
 		if (!valid(a) || files[a]->port ||
 		    (files[a]->access & O_ACCMODE) == (call == SYS_write ? O_RDONLY : O_WRONLY))
 			return -EBADF;
 		if (files[a]->tcp.peer.sin_family)
-			return tcp_call(&files[a]->tcp, &files[a]->access, call, b, c, 0, 0);
+			return stream_call(files[a], call, b, c, 0, 0);
 		if (files[a]->udp != NULL)
 			return udp_call(files[a]->udp, call, b, c, 0, 0, 0);
 		if (files[a]->disk)

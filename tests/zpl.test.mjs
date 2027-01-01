@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {relay} from './wisp-fixture.mjs';
 import assert from 'node:assert/strict';
 import {closeSync, ftruncateSync, mkdtempSync, openSync, readFileSync, readSync, rmSync, writeSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -30,10 +31,11 @@ test('stock zpool mounts a writable root that survives a new kernel',
             async flush() {}
         };
         ftruncateSync(fd, disk.size);
-        async function run(command) {
+        async function run(command, network) {
             const shell = guest(cpu, undefined, ['/sbin/sh', '-c', command]);
             shell.zvol = shell.mountUsr = true;
             shell.disk = disk;
+            shell.network = network;
             const {result} = await start(boot, 128,
                 (off, dst) => readSync(image, dst, 0, dst.length, off), {guest: shell});
             assert.deepEqual(result.failures, []);
@@ -52,6 +54,37 @@ test('stock zpool mounts a writable root that survives a new kernel',
             assert.match(report, /zones\t\/zones\tzfs\trw\t/);
             assert.match(report, /imgadm import: error \(ENOTFOUND\): getaddrinfo ENOTFOUND\nimport-status=1/);
             assert.doesNotMatch(report, /panicked|EROFS|ENOTSUP/);
+
+            // Run the real Wisp client behind a WebSocket double. Defer
+            // the reply until the worker actually yields in DP_POLL.
+            const {client, ws, ready} = relay(t);
+            ws.packet(3, 0, 8, 0, 0, 0);
+            await ready;
+            const uuid = '2f1dc911-6401-4fa4-8e9d-67ea2e39c271';
+            const manifest = JSON.stringify({v: 2, uuid, type: 'zone-dataset',
+                name: 'fixture', version: '1.0.0', state: 'active', os: 'smartos',
+                files: [{compression: 'none', size: 1, sha1: '11f6ad8ec52a2984abaafd7c3b516503785c2072'}]});
+            let request = '';
+            ws.send = bytes => {
+                ws.frames.push(bytes);
+                if (bytes[0] !== 2) return;
+                request += new TextDecoder().decode(bytes.subarray(5));
+                if (request.endsWith('\r\n\r\n')) setTimeout(() => {
+                    ws.packet(2, 1, ...Buffer.from('HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n' +
+                        'Connection: close\r\nContent-Length: ' + manifest.length + '\r\n\r\n' + manifest));
+                }, 20);
+            };
+            const online = await run('cat /etc/mnttab && imgadm import -S http://images.example.test:8080 ' +
+                uuid + '; print import-status=$?', client);
+            assert.match(online, /zones\t\/zones\tzfs\trw\t/);
+            assert.deepEqual([...ws.frames[0].slice(0, 8)], [1, 1, 0, 0, 0, 1, 144, 31]);
+            assert.equal(new TextDecoder().decode(ws.frames[0].slice(8)), 'images.example.test');
+            assert.ok(request.startsWith('GET /images/' + uuid + ' HTTP/1.1\r\n'), request);
+            assert.ok(online.includes('Importing ' + uuid + ' (fixture@1.0.0)'), online);
+            assert.ok(online.includes('error acquiring lock /var/run/img.' + uuid +
+                '.import.lock: Read-only file system'), online);
+            assert.match(online, /import-status=1\n/);
+            assert.doesNotMatch(online, /panicked|command stopped|ENOTSUP/);
         }
         // Force libumem to check frees immediately. The stock libzpool
         // releases empty receive-resume tokens with strfree, so a normal
