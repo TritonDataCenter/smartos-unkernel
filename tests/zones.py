@@ -126,6 +126,26 @@ def check_received(page):
     assert 'success\nresult=0' in command(page, 'cat /zones/extracted/test')
 
 
+def finish_image(page):
+    # Exercise the stock ZFS commands issued by Rust imgadm after receive.
+    source, target = holder + '/image', holder.removesuffix('-partial')
+    command(page, f'zfs rename {source}@before {source}@final')
+    command(page, f'zfs mount {source}')
+    assert 'success\n' in command(page, f'cat /{source}/test')
+    command(page, f'zfs rename {source} zones/wrong', success=False)
+    command(page, f'zfs rename {source} {target}')
+    assert 'success\n' in command(page, f'cat /{target}/test')
+    command(page, f'zfs destroy -r {holder}')
+
+
+def check_final_image(page):
+    target = holder.removesuffix('-partial')
+    command(page, f'zfs list {holder}', success=False)
+    assert '4431355090979149383\n' in command(page, f'zfs get -Hp -o value guid {target}@final')
+    command(page, f'zfs clone {target}@final zones/instance')
+    assert 'success\n' in command(page, 'cat /zones/instance/test')
+
+
 def check_snapshots(page, received=False):
     snaps = command(page, 'zfs list -H -t snapshot -o name')
     expected = {
@@ -243,6 +263,11 @@ with TemporaryDirectory() as profile, ThreadingHTTPServer(('127.0.0.1', 0), hand
         check_snapshots(page, receive)
         if receive:
             check_received(page)
+            finish_image(page)
+            context.close()
+            context = engine.launch_persistent_context(profile)
+            page = boot(context, url)
+            check_final_image(page)
         check_snapshot_views(page)
         command(page, 'cp /zones/test/.zfs/snapshot/first/sub/deep/sample /zones/test/sub/deep/sample')
         assert 'before\nresult=0' in command(page, 'cat /zones/test/sub/deep/sample')

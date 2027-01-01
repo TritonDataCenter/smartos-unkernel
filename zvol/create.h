@@ -95,6 +95,15 @@ dataset_options(nvlist_t *input, int *nomount, u64 *quota)
 }
 
 static int
+child_name(const char *name)
+{
+	return !strncmp(name, POOL "/", sizeof (POOL)) &&
+	    !zfs_component_namecheck(name + sizeof (POOL), 0, 0) &&
+	    strcmp(name, "zones/.") && strcmp(name, "zones/..") &&
+	    strcmp(name, "zones/.zfs") && !strchr(name, '%');
+}
+
+static int
 snapshot_name(const char *name)
 {
 	const char *at = strchr(name, '@');
@@ -148,10 +157,7 @@ create_dataset(struct zvol_query *q)
 	extern int zpl_check_mountpoint(const char *);
 	nvlist_t *input;
 	int nomount = 0;
-	if (strncmp(q->name, POOL "/", sizeof (POOL)) ||
-	    zfs_component_namecheck(q->name + sizeof (POOL), 0, 0) ||
-	    !strcmp(q->name, "zones/.") || !strcmp(q->name, "zones/..") ||
-	    !strcmp(q->name, "zones/.zfs"))
+	if (!child_name(q->name))
 		return EINVAL;
 	if (nvlist_unpack(q->packed, q->size, &input, 0))
 		return EINVAL;

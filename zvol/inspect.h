@@ -152,6 +152,10 @@ inspect(void)
 			q.error = drop_empty_holder(q.name);
 			continue;
 		}
+		if (q.op == ZQ_DATASET_RENAME) {
+			q.error = writable ? rename_dataset(&q) : ENOTSUP;
+			continue;
+		}
 		if (q.op == ZQ_SNAP_CREATE) {
 			q.error = writable ? create_snapshots(&q) : ENOTSUP;
 			continue;

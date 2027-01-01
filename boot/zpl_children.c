@@ -9,6 +9,7 @@
 #include <sys/mount.h>
 #include "disk.h"
 #include "../zvol/device.h"
+#include "../zvol/staging.h"
 #include "zpl.h"
 
 static struct child_mount {
@@ -63,7 +64,8 @@ static int
 child_mount(const char *src, const char *dst, unsigned flags, int automatic)
 {
 	if (!zpl_mounted() || strncmp(dst, ZPL_ROOT "/", sizeof (ZPL_ROOT)) ||
-	    !dst[sizeof (ZPL_ROOT)] || strchr(dst + sizeof (ZPL_ROOT), '/') ||
+	    !dst[sizeof (ZPL_ROOT)] ||
+	    (strchr(dst + sizeof (ZPL_ROOT), '/') && !staged_image(src)) ||
 	    strcmp(src, dst + 1))
 		return -ENOTSUP;
 	if (strlen(dst) >= ZPL_PATH_MAX)

@@ -3,7 +3,7 @@
 ZLIB = $(UTS)/../contrib/zlib
 BOOT_FLAGS = $(CORE_FLAGS) -I$(ZLIB) -DSMARTOS_BOOT -I$(UTS)/../common \
     -I$(UTS)/../common/zfs -I$(UTS)/common/fs/zfs/lua
-build/zvolctl: zvol/build.sh zvol/main.c zvol/abi.h zvol/device.h zvol/create.h zvol/staging.h zvol/stream.h zvol/snapshot.h zvol/ctldir.h zvol/inspect.h zvol/directory.h zvol/write.c zvol/root.c zvol/receive.c zvol/read.c \
+build/zvolctl: zvol/build.sh zvol/main.c zvol/abi.h zvol/device.h zvol/create.h zvol/rename.h zvol/staging.h zvol/stream.h zvol/snapshot.h zvol/ctldir.h zvol/inspect.h zvol/directory.h zvol/write.c zvol/root.c zvol/receive.c zvol/read.c \
     $(HEADERS) $(UTS)/../common/acl/acl_common.c
 	UTS="$(UTS)" CLANG="$(CLANG)" sh zvol/build.sh
 

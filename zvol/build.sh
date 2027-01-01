@@ -47,6 +47,7 @@ stub libzpool dmu_recv_begin dmu_recv_stream dmu_recv_end dsl_prop_set_string ds
     dmu_object_claim dmu_objset_create dmu_objset_own dmu_objset_disown dmu_objset_pool \
     dmu_objset_snapshot_one dmu_objset_hold dmu_objset_rele dmu_snapshot_list_next \
     dmu_objset_fast_stat dmu_objset_clone dmu_dir_list_next \
+    dsl_dir_rename dsl_dataset_rename_snapshot \
     dmu_objset_type zfs_component_namecheck \
     dmu_tx_create dmu_tx_hold_write dmu_tx_assign dmu_tx_commit dmu_tx_abort \
     dmu_write dmu_read txg_wait_synced zap_create_claim zap_update zap_lookup zap_remove zap_count

@@ -237,6 +237,41 @@ receive_dataset(zfs_cmd_t *zc)
 	return 0;
 }
 
+/* libzfs unmounts filesystems before renaming them and mounts the new
+ * name afterwards. Do not leave an old mapping behind on raw ioctls. */
+static int
+rename_request(zfs_cmd_t *zc)
+{
+	static struct zvol_query q;
+	if (curproc->p_cred->cr_uid)
+		return EPERM;
+	if (zpl_readonly())
+		return EROFS;
+	if (zc->zc_cookie || zc->zc_objset_type != DMU_OST_ZFS)
+		return ENOTSUP;
+	if (strnlen(zc->zc_name, sizeof (q.name)) >= sizeof (q.name) ||
+	    strnlen(zc->zc_value, sizeof (q.name)) >= sizeof (q.name))
+		return EINVAL;
+	char path[ZPL_PATH_MAX] = "/";
+	if (strlcat(path, zc->zc_name, sizeof (path)) >= sizeof (path))
+		return ENAMETOOLONG;
+	char *at = strchr(path, '@');
+	if (at) {
+		*at = 0;
+		if (strlcat(path, "/.zfs/snapshot/", sizeof (path)) >= sizeof (path) ||
+		    strlcat(path, strchr(zc->zc_name, '@') + 1, sizeof (path)) >= sizeof (path))
+			return ENAMETOOLONG;
+	} else if (zpl_prefix(path)) {
+		return EBUSY;
+	}
+	if (zpl_busy(path))
+		return EBUSY;
+	strlcpy(q.name, zc->zc_name, sizeof (q.name));
+	q.size = strlcpy(q.packed, zc->zc_value, sizeof (q.name)) + 1;
+	q.op = ZQ_DATASET_RENAME;
+	return zvol_mutate(&q);
+}
+
 int
 boot_zfs_ioctl(unsigned cmd, uint32_t addr)
 {
@@ -245,7 +280,7 @@ boot_zfs_ioctl(unsigned cmd, uint32_t addr)
 	static zfs_cmd_t zc;
 	static int initialized;
 
-	if (cmd != ZFS_IOC_RECV && cmd != ZFS_IOC_DESTROY && cmd != ZFS_IOC_CLONE && cmd != ZFS_IOC_SNAPSHOT &&
+	if (cmd != ZFS_IOC_RENAME && cmd != ZFS_IOC_RECV && cmd != ZFS_IOC_DESTROY && cmd != ZFS_IOC_CLONE && cmd != ZFS_IOC_SNAPSHOT &&
 	    cmd != ZFS_IOC_CREATE && cmd != ZFS_IOC_POOL_CREATE &&
 	    cmd != ZFS_IOC_POOL_CONFIGS && cmd != ZFS_IOC_POOL_STATS &&
 	    cmd != ZFS_IOC_DATASET_LIST_NEXT && cmd != ZFS_IOC_SNAPSHOT_LIST_NEXT &&
@@ -256,6 +291,8 @@ boot_zfs_ioctl(unsigned cmd, uint32_t addr)
 	    copyin(user, &zc, sizeof (zc)))
 		return -EFAULT;
 
+	if (cmd == ZFS_IOC_RENAME)
+		return -rename_request(&zc);
 	if (cmd == ZFS_IOC_RECV) {
 		int error = receive_dataset(&zc);
 		if (!error && copyout(&zc, user, sizeof (zc)))

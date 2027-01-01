@@ -158,7 +158,7 @@ cancels an interrupted receive before it can reuse the writer.
 For a direct child the mountpoint is none. The snapshot keeps its name
 and GUID. A supported legacy ZPL v2 filesystem can be cloned from the
 snapshot to read its files. The only supported nested destination is
-zones/<uuid>-partial/image under a real quota-bearing imgadm holder with
+`zones/<uuid>-partial/image` under a real quota-bearing imgadm holder with
 canmount=noauto. That child inherits its mountpoint and uses canmount=noauto.
 
 Use a single little-endian, full, uncompressed filesystem substream.
@@ -173,6 +173,27 @@ named test with the text “success” and a newline. The larger one contains
 a file generated with printf '%1212416s' success. Its 1,268,920-byte
 stream exceeds the 1 MiB pipe. After browser restart the test compares
 the checksum and byte count on a clone and checks the nested mountpoint.
+
+### Finish a staged image
+
+After receiving a supported filesystem, the stock tools can rename
+its snapshot, mount the image and move it to the matching UUID.
+The holder must be empty before cleanup. For a test stream named
+`@before` and the UUID stored in `$id`, run the following.
+
+    source=zones/$id-partial/image
+    zfs rename $source@before $source@final
+    zfs mount $source
+    zfs rename $source zones/$id
+    zfs destroy -r zones/$id-partial
+    zfs clone zones/$id@final zones/instance
+
+The image retains `canmount=noauto`. After a restart, mount it explicitly
+or clone the snapshot. Direct child filesystems and snapshots also support
+nonrecursive renames. A staged image may move only to its own UUID.
+Standalone sessions can print libshare warnings during a successful
+rename because the SMF repository is offline. The browser receive test
+checks the original GUID and clone data after another cold restart.
 
 ### Guest allocation checks
 

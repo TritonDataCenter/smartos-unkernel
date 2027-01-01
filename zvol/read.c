@@ -51,7 +51,7 @@ zpl_target(const struct zvol_query *q, char *dataset, const char **path)
 		return EINVAL;
 	bcopy(q->name + 1, dataset, n - 1);
 	dataset[n - 1] = 0;
-	if (q->props && (strchr(dataset + 6, '/') || strchr(dataset, '@') ||
+	if (q->props && ((strchr(dataset + 6, '/') && !staged_image(dataset)) || strchr(dataset, '@') ||
 	    strchr(dataset, '%') || strchr(dataset, '$') || strchr(dataset, '#')))
 		return EINVAL;
 	*path = q->name + n;
