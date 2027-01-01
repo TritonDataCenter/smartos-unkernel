@@ -1014,7 +1014,14 @@ The browser caches up to 512 immutable archive chunks of 64 KiB for
 random I/O. The trace distinguishes unhandled calls from the execution
 limits of 2,097,152 dispatches and ten billion instructions between inputs.
 The longer /sbin/init trace allows 4,194,304 dispatches with the same
-instruction limit.
+instruction limit. A command can earn up to 128 extra windows, each
+requiring at least 4 MiB of new ZFS receive data. Of those windows, up to
+four can instead be earned by consuming 64 MiB of new TCP data or reading
+64 MiB of a staged image file. Staged reads count once per open file
+description from the beginning of a contiguous file in /var/tmp. A dup
+or rewind shares the same high-water mark. Sparse holes, positional reads,
+writes, peeks and failed reads earn no credit.
+The counters restart with each new command.
 The Console retains startup steps while Trace displays the latest
 progress update until the full trace is available. The browser reports
 progress every 4096 completed door calls and stops

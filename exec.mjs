@@ -65,6 +65,32 @@ export function guest(cpu, trace, argv = ['/sbin/init'], readLine) {
     return runtime;
 }
 
+// Each command starts at the current counters. Credit only new data
+// consumed since the previous extension, never time spent in a wait.
+export function executionProgress(runtime, sys) {
+    const mib = 1024 * 1024;
+    let received = runtime?.receiveBytes ?? 0;
+    let downloaded = runtime?.networkBytes ?? 0;
+    let staged = sys?.stageBytes?.() ?? 0;
+    let transfers = 0, extensions = 0;
+    return () => {
+        const zfs = runtime?.receiveBytes ?? 0;
+        const network = runtime?.networkBytes ?? 0;
+        const file = sys?.stageBytes?.() ?? 0;
+        if (extensions >= 128) return false;
+        if (zfs - received < 4 * mib) {
+            if (transfers >= 4 || Math.max(network - downloaded, file - staged) < 64 * mib)
+                return false;
+            transfers++;
+        }
+        received = zfs;
+        downloaded = network;
+        staged = file;
+        extensions++;
+        return true;
+    };
+}
+
 function consoleText(sys) {
     return sys?.consoleSize ? new TextDecoder().decode(new Uint8Array(
         sys.memory.buffer, Number(sys.consoleBytes()), sys.consoleSize())) : '';
@@ -323,7 +349,7 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
     const dispatchLimit = argv[0] === '/sbin/init' ? 4_194_304 : 2_097_152;
     // Bound stalled programs as before. A large receive needs multiple
     // windows for the producer and the isolated libzpool writer.
-    let budgetStart = 0n, received = runtime?.receiveBytes ?? 0, extensions = 0;
+    let budgetStart = 0n, extend = executionProgress(runtime, sys);
     const progressInterval = 32_000_000n;
     let nextProgress = progressInterval;
     if (readLine && terminal?.onPause)
@@ -380,13 +406,10 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
             continue;
         }
         if (step === dispatchLimit || instructions - budgetStart >= 10_000_000_000n) {
-            const bytes = runtime?.receiveBytes ?? 0;
-            if (bytes - received < 4 * 1024 * 1024 || extensions >= 128) {
+            if (!extend()) {
                 limit = step === dispatchLimit ? 'dispatch' : 'instruction';
                 break;
             }
-            received = bytes;
-            extensions++;
             step = 0;
             budgetStart = instructions;
         }
@@ -850,8 +873,7 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
                 if (sys.feed(bytes.length)) throw Error('Console buffer full');
                 step = 0;
                 origin = budgetStart = instructions;
-                received = runtime?.receiveBytes ?? 0;
-                extensions = 0;
+                extend = executionProgress(runtime, sys);
                 nextProgress = progressInterval;
                 result = invoke();
             }

@@ -5,7 +5,39 @@ import {openArchive} from '../archive.mjs';
 import {commitAnonymous, readVector, TOP, STACK, PAGE} from '../image.mjs';
 import {amd64Args} from '../process.mjs';
 import {spawnArgs} from '../spawn.mjs';
-import {load, probe, describe} from '../exec.mjs';
+import {load, probe, describe, executionProgress} from '../exec.mjs';
+
+test('only new image data extends execution and each command stays bounded', () => {
+    const mib = 1024 * 1024;
+    const guest = {receiveBytes: 8 * mib, networkBytes: 128 * mib};
+    let staged = 128 * mib;
+    const sys = {stageBytes: () => staged};
+    const extend = executionProgress(guest, sys);
+    assert.equal(extend(), false);
+    staged += 64 * mib - 1;
+    guest.networkBytes += 64 * mib - 1;
+    assert.equal(extend(), false);
+    staged++;
+    assert.equal(extend(), true);
+    assert.equal(extend(), false);
+    for (let i = 0; i < 3; i++) {
+        guest.networkBytes += 64 * mib;
+        assert.equal(extend(), true);
+    }
+    guest.networkBytes += 64 * mib;
+    assert.equal(extend(), false);
+    for (let i = 4; i < 128; i++) {
+        guest.receiveBytes += 4 * mib;
+        assert.equal(extend(), true);
+    }
+    guest.receiveBytes += 4 * mib;
+    assert.equal(extend(), false);
+    const next = executionProgress(guest, sys);
+    assert.equal(next(), false);
+    guest.receiveBytes += 4 * mib;
+    assert.equal(next(), true);
+    assert.equal(executionProgress()(), false);
+});
 
 test('V8 commits only aligned anonymous ranges within a PROT_NONE reservation', () => {
     const vm = new WebAssembly.Instance(new WebAssembly.Module(readFileSync('build/cpu.wasm'))).exports;

@@ -167,9 +167,11 @@ canmount=noauto. That child inherits its mountpoint and uses canmount=noauto.
 Use a single little-endian, full, uncompressed filesystem substream.
 Force, incremental and resumable receives and property overrides are
 unsupported. Use disposable test disks. The producer and isolated writer
-each receive an additional execution window only after at least 4 MiB
-of successful input since the last window. Empty reads and errors do
-not count. Each command can receive at most 128 extensions.
+can earn another execution window after at least 4 MiB of successful
+receive input since the last window. Empty reads and errors do not count.
+Each command can receive at most 128 extensions. Up to four of those
+can instead follow 64 MiB of new TCP data or sequential staged file reads,
+so downloading or verifying an image can finish before the receive starts.
 
 To exercise the full-size receiver independently of imgadm and network
 downloads, run the following after make site. Point BASE_ZFS at the

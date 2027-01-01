@@ -62,7 +62,7 @@ static struct description {
 	struct tcp_stream tcp;
 	struct counter event;
 	struct devpoll *devpoll;
-	size_t offset;
+	size_t offset, staged;
 	int access, refs, append, disk;
 	struct stat64_32 st;
 } pool[BOOT_NFDS * (BOOT_CHILDREN + 1)], *files[BOOT_NFDS];
@@ -1332,7 +1332,9 @@ ordinary:
 			(void) ram_stat(NULL, files[a]->ram, &st);
 			files[a]->offset = st.st_size;
 		}
-		return ram_io(files[a]->ram, call == SYS_write, &files[a]->offset, b, c);
+		if (call == SYS_read)
+			return ram_read(files[a]->ram, &files[a]->offset, b, c, &files[a]->staged);
+		return ram_io(files[a]->ram, 1, &files[a]->offset, b, c);
 	case SYS_close:
 		return boot_close_fd(a);
 	case SYS_pathconf:

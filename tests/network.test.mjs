@@ -167,7 +167,10 @@ test('External TCP is opt-in and a failed copyout preserves queued bytes across 
         assert.equal(closed, 0);
         assert.equal(sock(237, dup, 8192, 1, 0), -14);
         assert.equal(consumed, false);
+        assert.equal(sock(237, dup, 4160, 1, 2), 1);
+        assert.equal(runtime.networkBytes, undefined);
         assert.equal(file(3, dup, 4160, 1), 1);
+        assert.equal(runtime.networkBytes, 1);
         assert.equal(bytes[64], 42);
         assert.equal(file(3, dup, 4160, 1), -11);
         assert.equal(file(6, dup), 0);

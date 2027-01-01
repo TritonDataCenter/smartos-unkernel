@@ -35,7 +35,7 @@ static struct ramfile {
 	uid_t uid;
 	gid_t gid;
 	timespec32_t atime, mtime, ctime;
-	size_t size;
+	size_t size, contiguous;
 	size_t limit;
 	uint8_t *chunk[CHUNKS];
 	uint8_t **extra[GROUPS - 1];
@@ -81,6 +81,8 @@ resize(ramfile_t *f, size_t n)
 		}
 	}
 	f->size = n;
+	if (n < f->contiguous)
+		f->contiguous = n;
 }
 
 /* SQLite 2 rolls back with ftruncate64(3C) even if the size is unchanged. */
@@ -397,7 +399,7 @@ ram_open(const char *name, int flags, int mode, ramfile_t **handle)
 		f->gid = curproc->p_cred->cr_gid;
 		f->mode = S_IFREG | (mode & 0777 & ~PTOU(curproc)->u_cmask);
 		bcopy(name, f->name, strlen(name) + 1);
-		f->size = 0;
+		f->size = f->contiguous = 0;
 	} else if ((flags & O_CREAT) && (flags & O_EXCL)) {
 		return EEXIST;
 	}
@@ -671,7 +673,36 @@ transfer(ramfile_t *f, int writing, size_t *off, uint32_t ptr, size_t len, char 
 int
 ram_io(ramfile_t *f, int writing, size_t *off, uint32_t ptr, size_t len)
 {
-	return transfer(f, writing, off, ptr, len, NULL);
+	size_t start = *off;
+	int n = transfer(f, writing, off, ptr, len, NULL);
+	if (writing && n > 0 && start <= f->contiguous && *off > f->contiguous)
+		f->contiguous = *off;
+	return n;
+}
+
+/* Count progress on large staged files only. A dup or rewind shares
+ * the same high-water mark. Holes and failed reads earn no credit. */
+static uint64_t staged;
+
+__attribute__((export_name("stageBytes")))
+double
+stage_bytes(void)
+{
+	return (double)staged;
+}
+
+int
+ram_read(ramfile_t *f, size_t *off, uint32_t ptr, size_t len, size_t *through)
+{
+	size_t start = *off;
+	int n = transfer(f, 0, off, ptr, len, NULL);
+	if (n > 0 && f->limit == STAGING_LIMIT && f->contiguous >= 64 * 1024 * 1024 &&
+	    start <= *through && *through < f->contiguous && *off > *through) {
+		size_t end = MIN(*off, f->contiguous);
+		staged += end - *through;
+		*through = end;
+	}
+	return n;
 }
 
 int

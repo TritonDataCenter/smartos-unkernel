@@ -74,7 +74,14 @@ export async function start(module, mib = 128, read, {clock = realtime, guest} =
         }),
         park: threads.park,
         block: bridge.suspend(block),
-        tcp: (...args) => transport(guest?.network, kernel.memory, ...args),
+        tcp(...args) {
+            const n = transport(guest?.network, kernel.memory, ...args);
+            // CONSUME alone advances the receive queue. A peek gives
+            // no execution credit, even when repeated on a full socket.
+            if (args[0] === 4 && n > 0)
+                guest.networkBytes = (guest.networkBytes ?? 0) + n;
+            return n;
+        },
         now: () => BigInt(Math.trunc((clock.now() - origin) * 1e6)),
         seconds: () => BigInt(Math.floor(Date.now() / 1000)),
         wallMillis: () => BigInt(Date.now()),

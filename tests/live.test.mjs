@@ -3478,6 +3478,7 @@ test('image staging grows past 8 MiB, stays sparse and frees chunks after unlink
         seek(512 * mb - 1);
         assert.equal(file(4, fd, 4224, 1), 1);
         assert.equal(file(4, fd, 4224, 1), -27);
+        assert.equal(sys.stageBytes(), 0); // sparse reads
         assert.equal(file(10, 4096), 0);
         seek(248683168);
         assert.equal(file(3, fd, 4256, 2), 2);
@@ -3509,6 +3510,7 @@ test('image staging round-trips the selected compressed dataset', {skip: !proces
             page.set(chunk);
             assert.equal(file(4, fd, 4096, chunk.length), chunk.length);
         }
+        assert.equal(sys.stageBytes(), 0); // writes
         assert.equal(sys.seek(fd, 0n, 0), 0);
         for (let offset = 0; offset < input.length; offset += page.length) {
             const chunk = input.subarray(offset, offset + page.length);
@@ -3516,6 +3518,11 @@ test('image staging round-trips the selected compressed dataset', {skip: !proces
             assert.equal(Buffer.compare(page.subarray(0, chunk.length), chunk), 0);
         }
         assert.equal(file(3, fd, 4096, 1), 0);
+        const expected = input.length >= 64 * 1024 * 1024 ? input.length : 0;
+        assert.equal(sys.stageBytes(), expected);
+        assert.equal(sys.seek(fd, 0n, 0), 0);
+        assert.equal(file(3, fd, 4096, page.length), Math.min(page.length, input.length));
+        assert.equal(sys.stageBytes(), expected); // rewinding cannot extend the budget
         assert.equal(file(6, fd), 0);
         page.set(new TextEncoder().encode('/var/tmp/compressed.file\0'));
         assert.equal(file(10, 4096), 0);

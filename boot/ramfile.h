@@ -26,5 +26,6 @@ int ram_rmdir(const char *);
 int ram_entries(const char *, ino_t, size_t *, uint32_t, unsigned, int);
 int ram_remove(const char *, const char *);
 int ram_copy(ramfile_t *, size_t *, void *, size_t);
+int ram_read(ramfile_t *, size_t *, uint32_t, size_t, size_t *);
 int ram_io(ramfile_t *, int, size_t *, uint32_t, size_t);
 int ram_stat(const char *, ramfile_t *, struct stat64_32 *);
