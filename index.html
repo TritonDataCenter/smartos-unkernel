@@ -262,6 +262,7 @@ ping ::1</pre></section>
 <p><strong>Base image downloads.</strong> Open Storage → Install a local SmartOS image for the base-64-lts manifest and dataset. You can keep the original download names.</p>
 <p><strong>Offline image install.</strong> Chromium installed base-64-lts 24.4.1 from local files and read a clone after restart. Choose a JSON manifest and a gzip dataset in Storage to see the command with their file names.</p>
 <p><strong>Local files.</strong> Open Storage after starting a shell. Choose files and select <strong>Reboot with files</strong> to copy them into <code>/var/tmp</code> for one session.</p>
+<p><strong>Service timers.</strong> The sendmail queue runner can sleep until its alarm without blocking its launcher. Mail delivery remains unavailable.</p>
 <p><strong>Zone events.</strong> The stock sysevent tool can open the zone status channel. Event delivery and VM management remain unavailable.</p>
 <p><strong>System report.</strong> In Network, choose Prepare system report and run the command. Browser shows a snapshot from the guest’s own tools.</p>
 <p><strong>Guest API requests.</strong> In Browser, open POST JSON and choose Send POST to send JSON to a running guest service. Refresh and history always send GET.</p>

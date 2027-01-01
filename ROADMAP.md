@@ -82,6 +82,8 @@ test environment in [performance notes](PERFORMANCE.md).
   answer loopback queries through the service door.
 - [x] Reach the SMF single-user milestone on the reference image.
 - [x] Start the stock cron service and wake it twice through its FIFO.
+- [x] Wake the detached i386 sendmail queue runner through a one-shot
+  [alarm](TIMERS.md) and observe it pause again with a controlled clock.
 - [x] Bind the global zone status channel with the stock sysevent tool.
   Verify channel names, binding counts and cleanup after the last close.
 - [ ] Deliver zone status callbacks and the legacy zone and ZFS events

@@ -54,6 +54,7 @@ static struct group {
 	klwp_t extra[NLWP_BOOT - 1];
 	klwp_t *initial;
 	uint8_t zombie[NLWP_BOOT];
+	hrtime_t boot_poll_wait;
 } groups[BOOT_CHILDREN + 1];
 
 void
@@ -569,7 +570,7 @@ cancel_pipe_wait(unsigned fd)
 
 __attribute__((export_name("waitDevpoll")))
 int
-wait_devpoll(unsigned fd, uint32_t addr)
+wait_devpoll(unsigned fd, uint32_t addr, int inspect)
 {
 	struct context *slots = groups[boot_slot].slots;
 	struct context *self = slots + curthread->t_tid - 1;
@@ -592,6 +593,15 @@ wait_devpoll(unsigned fd, uint32_t addr)
 		first = MIN(first, poll_deadline(&self->poll, now));
 		if (first == INT64_MAX)
 			return -ENOTSUP;
+		/* A service retry loop can otherwise occupy the entire offline
+		 * startup worker. Leave the syscall unanswered for inspection
+		 * before this image would spend over ten seconds asleep here. */
+		if (inspect && first > now) {
+			hrtime_t *spent = &groups[boot_slot].boot_poll_wait;
+			if (first - now > 10LL * NANOSEC - *spent)
+				return -ETIME;
+			*spent += first - now;
+		}
 		if (first > now && idle_ns(first - now))
 			return -EINTR;
 	}

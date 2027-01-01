@@ -98,7 +98,8 @@ async function offerDiagnostics(boot, events) {
         !boot.servers.length || boot.servers.includes(boot.pid)) return;
     const maintenance = boot.eax === 3 &&
         boot.execs.some(e => e.pid === boot.pid && e.name === '/sbin/sulogin');
-    const stop = maintenance ? 'Maintenance' : 'PID ' + boot.pid + ' · syscall ' + boot.eax;
+    const stop = boot.pollStop ? boot.pollStop + ' waiting on /dev/poll' :
+        maintenance ? 'Maintenance' : 'PID ' + boot.pid + ' · syscall ' + boot.eax;
     pending = Promise.withResolvers();
     postMessage({target: 'trace', text: describe(boot), output: boot.output, inspect: stop});
     if (await pending.promise === true) return output => readLine(output, events, boot.program);

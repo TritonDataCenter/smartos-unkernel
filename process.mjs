@@ -210,6 +210,14 @@ export function processCall(vm, sys, args, top, size) {
             break;
         }
         case 29: // pause
+            if (vm.bits() === 32) {
+                const frame = sys.deliverChild(0, top - size, top);
+                if (frame) {
+                    vm.signal32(Number(frame & 0xffffffffn), Number(frame >> 32n));
+                    break;
+                }
+            }
+            // Fall through to a runnable peer when there is no child signal.
         case 144: {
             if (call === 144 && c) return false;
             const from = Number(sys.identity(164));

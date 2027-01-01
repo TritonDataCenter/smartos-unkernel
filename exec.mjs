@@ -140,7 +140,7 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
     // fork copies pages, but their virtual ranges remain reserved until
     // the last inheriting process releases them, even after reparenting.
     let references = new Map();
-    const waiters = runtime ? runtime.fifoWaiters ??= new Map() : new Map();
+    const waiters = runtime ? runtime.daemonWaiters ??= new Map() : new Map();
     function releaseMappings() {
         for (const m of mappings) {
             const count = references.get(m);
@@ -155,7 +155,7 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
     let fds = new Map(), parent;
     const opens = [], children = [], execs = [], attachments = [];
     let socketRequests = 0;
-    let event, args, exitCode, limit, clocks = 0, origin = 0n, instructions = 0n;
+    let event, args, exitCode, limit, pollStop, clocks = 0, origin = 0n, instructions = 0n;
     const promising = runtime?.promising ?? WebAssembly.promising;
     const diskCall = runtime?.disk && promising(sys.fileCall);
     const zones = diskCall && typeof runtime.zvol === 'boolean' && !runtime.exchange;
@@ -195,7 +195,7 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
         runtime.vm = vm = parent.vm;
         ({app, linker, fds, mappings} = parent);
         retry = Boolean(parent.retry);
-        if (parent.fifo) references = parent.references;
+        if (parent.daemon) references = parent.references;
         else if (!retry) vm.pair32(BigInt(parent.pid));
         parent = parent.previous;
     }
@@ -218,15 +218,20 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
         restoreParent();
         return true;
     }
-    function runFifo() {
+    function runWaiter() {
         const now = sys.monotonic();
         for (const [pid, job] of waiters) {
-            if ((job.deadline == null || now < job.deadline) && !sys.fifoReady(pid)) continue;
+            if ((job.deadline == null || now < job.deadline) && (job.alarm || !sys.fifoReady(pid))) continue;
             waiters.delete(pid);
-            parent = {previous: parent, vm, app, linker, fds, pid, mappings, retry, references, fifo: true};
+            parent = {previous: parent, vm, app, linker, fds, pid, mappings, retry, references, daemon: true};
             runtime.vm = vm = job.vm;
             ({app, linker, fds, mappings, references} = job);
-            vm.result32(sys.resumeFifo(pid, job.address));
+            if (job.alarm) {
+                sys.resumeAlarm(pid);
+                const frame = sys.deliverAlarm(TOP - STACK, TOP);
+                if (!frame) throw Error('Cannot deliver daemon alarm');
+                vm.signal32(Number(frame & 0xffffffffn), Number(frame >> 32n));
+            } else vm.result32(sys.resumeFifo(pid, job.address));
             retry = false;
             return;
         }
@@ -243,7 +248,7 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
         retry = child.retry;
     }
     function yieldChild(deadline, again = false) {
-        if (!parent || parent.fifo || sys.yieldChild()) return false;
+        if (!parent || parent.daemon || sys.yieldChild()) return false;
         const {pid, quantum, background} = parent;
         const owner = parent.previous?.pid ?? rootPid;
         suspended.set(pid, {owner, vm, app, linker, fds, mappings, quantum, background, deadline, retry: again});
@@ -379,7 +384,7 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
     for (let step = 0; step <= dispatchLimit; step++) {
         if (readLine && runtime) {
             if (terminal.closing && !caller) { exitCode = 129; break; }
-            terminal.canStop = Boolean((parent || suspended.size) && !parent?.fifo && !caller);
+            terminal.canStop = Boolean((parent || suspended.size) && !parent?.daemon && !caller);
             if (terminal.interrupted && terminal.canStop) {
                 const suspend = terminal.interrupted === 'suspend';
                 terminal.interrupted = false;
@@ -401,8 +406,8 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
         }
         // Slice direct shell children. Nested programs using event ports
         // need their LWP dispatcher to run before the parent blocks.
-        if (!caller && !parent && waiters.size) runFifo();
-        if (!caller && parent && !parent.fifo && !parent.previous && (runtime.mountUsr || readLine)) {
+        if (!caller && !parent && waiters.size) runWaiter();
+        if (!caller && parent && !parent.daemon && !parent.previous && (runtime.mountUsr || readLine)) {
             if (!parent.quantum) setQuantum(sys.adjustNice(0));
             if (!retry && instructions >= parent.until && yieldChild(0n)) continue;
         }
@@ -760,7 +765,11 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
         } else if (parent && event === 256 && (vm.ax() === 29n ||
             (vm.ax() === 96n && args[0]) ||
             (vm.ax() === 201n && args[5] === 10 && !args[0] && !args[1] && !args[2]))) {
-            if (!parkDoor()) break;
+            const deadline = !app.wide && !caller && vm.ax() === 29n && sys.parkAlarm?.();
+            if (deadline) {
+                waiters.set(parent.pid, {vm, app, linker, fds, mappings, references, deadline, alarm: true});
+                restoreParent();
+            } else if (!parkDoor()) break;
         } else if (sys?.mapObject && event === 256 && vm.ax() === 127n) {
             const result = sys.mapObject(...args);
             if (!result) objects.push(fds.get(args[0]));
@@ -863,7 +872,12 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
             }
             if (call === 54 && result === -11 && args[1] === 0xd001) {
                 const from = Number(sys.identity(164));
-                const to = await promising(sys.waitDevpoll)(args[0], args[2]);
+                const inspect = initTrace && !runtime?.network && !caller;
+                const to = await promising(sys.waitDevpoll)(args[0], args[2], inspect);
+                if (inspect && to === -62) {
+                    pollStop = execs.findLast(e => e.pid === parent?.pid)?.name ?? argv[0];
+                    break;
+                }
                 vm.result32(Math.min(0, to));
                 if (to > 0) vm.switchLwp(from, to);
                 continue;
@@ -962,7 +976,7 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
     }
     const path = event === 256 && vm.ax() === 209n ? readPath(vm, args[0]) : undefined;
     const output = consoleText(sys);
-    const result = {program: argv[0], failures, limit, doorCalls, deferred, pid: caller?.pid ?? parent?.pid ?? rootPid, children, execs, attachments, servers: [...servers.keys()], waiters: [...waiters.keys()], socketRequests, exitCode, output, path, paths, opens, objects, args, queries, mappings, interpreter: app.interp, entry: linker.entry, clocks, event,
+    const result = {program: argv[0], failures, limit, pollStop, doorCalls, deferred, pid: caller?.pid ?? parent?.pid ?? rootPid, children, execs, attachments, servers: [...servers.keys()], waiters: [...waiters.keys()], socketRequests, exitCode, output, path, paths, opens, objects, args, queries, mappings, interpreter: app.interp, entry: linker.entry, clocks, event,
         pc: Number(vm.pc()), eax: Number(vm.ax()), fault: event === 2 ? Number(vm.fault()) : undefined,
         instructions: Number(instructions)};
     // Preserve the stopped VM's diagnostics while unwinding every active
@@ -981,7 +995,8 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
 export function describe(result) {
     const hex = n => '0x' + n.toString(16);
     const names = {201: result.args[5] === 10 ? 'door_return' : 'door', 142: 'forksys', 115: 'mmap', 131: 'memcntl', 137: 'sysconfig', 139: 'systeminfo', 209: 'resolvepath'};
-    const stop = result.limit ? 'Reached ' + result.limit + ' limit' : result.event === 256
+    const stop = result.pollStop ? result.pollStop + ' waiting on /dev/poll during offline startup' :
+        result.limit ? 'Reached ' + result.limit + ' limit' : result.event === 256
         ? 'System call ' + result.eax + (names[result.eax] ? ' (' + names[result.eax] + ')' : '')
         : 'kwemu event ' + result.event + (result.fault == null ? '' : ' at ' + hex(result.fault));
     return [

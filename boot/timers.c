@@ -11,11 +11,14 @@ static struct timer_slot {
 	int allocated;
 	hrtime_t deadline;
 } timers[BOOT_CHILDREN + 1];
+extern int can_pause_alarm(void);
+static hrtime_t real_deadlines[BOOT_CHILDREN + 1];
 
 void
 reset_timer(void)
 {
 	timers[boot_slot] = (struct timer_slot){0};
+	real_deadlines[boot_slot] = 0;
 }
 
 static int
@@ -30,9 +33,8 @@ remaining(struct timer_slot *t, uint32_t addr)
 	return -copyout(value, (void *)(uintptr_t)addr, sizeof (value));
 }
 
-/* ITIMER_REAL is independent of timer_create. The worker cannot yet
- * schedule asynchronous interval alarms, but it can store and query a
- * disarmed interval on the process. Copy out the previous setting before
+/* ITIMER_REAL is independent of timer_create. Store its relative deadline
+ * on the monotonic clock. Copy out the previous setting before
  * reading the replacement, as in illumos common/os/timers.c. */
 static int
 real_interval(int op, unsigned which, uint32_t addr, uint32_t old)
@@ -43,6 +45,11 @@ real_interval(int op, unsigned which, uint32_t addr, uint32_t old)
 		return which <= ITIMER_REALPROF ? -ENOTSUP : -EINVAL;
 	if (op == SYS_getitimer || old) {
 		ITIMERVAL_TO_ITIMERVAL32(&value, current);
+		hrtime_t left = real_deadlines[boot_slot] - gethrtime();
+		if (left < 0)
+			left = 0;
+		value.it_value.tv_sec = left / NANOSEC;
+		value.it_value.tv_usec = (left % NANOSEC) / 1000;
 		uint32_t out = op == SYS_getitimer ? addr : old;
 		if (copyout(&value, (void *)(uintptr_t)out, sizeof (value)))
 			return -EFAULT;
@@ -59,8 +66,15 @@ real_interval(int op, unsigned which, uint32_t addr, uint32_t old)
 	    (active && ((unsigned)value.it_interval.tv_sec > 100000000 ||
 	    (unsigned)value.it_interval.tv_usec >= MICROSEC)))
 		return -EINVAL;
-	if (active)
+	if (active && (value.it_interval.tv_sec || value.it_interval.tv_usec ||
+	    !can_pause_alarm() || curthread->t_tid != 1 ||
+	    (uintptr_t)PTOU(curproc)->u_signal[SIGALRM - 1] <= 1))
 		return -ENOTSUP;
+	if (active && !value.it_value.tv_sec && value.it_value.tv_usec < MICROSEC / hz)
+		value.it_value.tv_usec = MICROSEC / hz;
+	real_deadlines[boot_slot] = active ? gethrtime() +
+	    (hrtime_t)value.it_value.tv_sec * NANOSEC +
+	    (hrtime_t)value.it_value.tv_usec * 1000 : 0;
 	if (!value.it_interval.tv_sec && value.it_interval.tv_usec > 0 &&
 	    value.it_interval.tv_usec < MICROSEC / hz)
 		value.it_interval.tv_usec = MICROSEC / hz;
@@ -94,7 +108,7 @@ timer_call(int op, unsigned id, unsigned flags, uint32_t addr, uint32_t old)
 	case SYS_timer_getoverrun:
 		return 0;
 	case SYS_timer_delete:
-		reset_timer();
+		*t = (struct timer_slot){0};
 		return 0;
 	case SYS_timer_gettime:
 		return remaining(t, flags);
@@ -129,6 +143,28 @@ __attribute__((import_module("host"), import_name("idle")))
 extern int idle_ns(hrtime_t);
 
 extern uint64_t deliver_signal(int, uint32_t, uint32_t, uint32_t);
+
+hrtime_t
+real_deadline(void)
+{
+	if (sigismember(&curthread->t_hold, SIGALRM) ||
+	    (uintptr_t)PTOU(curproc)->u_signal[SIGALRM - 1] <= 1)
+		return 0;
+	return real_deadlines[boot_slot];
+}
+
+__attribute__((export_name("deliverAlarm")))
+uint64_t
+deliver_alarm(uint32_t bottom, uint32_t top)
+{
+	hrtime_t deadline = real_deadline();
+	if (!deadline || gethrtime() < deadline)
+		return 0;
+	uint64_t frame = deliver_signal(SIGALRM, 0, bottom, top);
+	if (frame)
+		real_deadlines[boot_slot] = 0;
+	return frame;
+}
 
 __attribute__((export_name("waitTimer")))
 uint64_t

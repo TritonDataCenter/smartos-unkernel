@@ -30,7 +30,7 @@ extern char canonical[MAXPATHLEN];
 extern caddr32_t user_stack;
 extern uint32_t object_base;
 
-enum { PARK_DOOR = 1, PARK_FIFO };
+enum { PARK_DOOR = 1, PARK_FIFO, PARK_ALARM };
 
 static struct child_slot {
 	struct pid id, group;
@@ -340,6 +340,37 @@ fifo_interrupted(proc_t *p, k_sigset_t mask)
 	return !sigisempty(&pending);
 }
 
+static int
+can_park(struct child_slot *slot)
+{
+	return boot_slot && !slot->parked && suspended[slot->parent].lwp &&
+	    curproc->p_lwpcnt == 1 && curproc->p_sessp->s_sid == curproc->p_pid;
+}
+
+int
+can_pause_alarm(void)
+{
+	return can_park(&slots[boot_slot]);
+}
+
+/* A detached single-threaded daemon can pause until its one-shot alarm.
+ * Its launcher must be free to return to the service restarter meanwhile. */
+extern hrtime_t real_deadline(void);
+
+__attribute__((export_name("parkAlarm")))
+hrtime_t
+park_alarm(void)
+{
+	struct child_slot *slot = &slots[boot_slot];
+	hrtime_t deadline = real_deadline();
+	if (!deadline || !can_pause_alarm())
+		return 0;
+	slot->parked = PARK_ALARM;
+	save_current();
+	resume_process(slot->parent);
+	return deadline;
+}
+
 __attribute__((export_name("parkFifo")))
 int
 park_fifo(uint32_t addr, uint32_t sigmask, int nowait)
@@ -358,8 +389,7 @@ park_fifo(uint32_t addr, uint32_t sigmask, int nowait)
 	if (ready || nowait)
 		return ready;
 	/* Only a detached session leader can outlive its launcher. */
-	if (!boot_slot || slot->parked || !suspended[slot->parent].lwp ||
-	    curproc->p_lwpcnt != 1 || curproc->p_sessp->s_sid != curproc->p_pid)
+	if (!can_park(slot))
 		return -ENOTSUP;
 	if (!(slot->fifo = fd_pipe(p.fd)))
 		return -EBADF;
@@ -373,10 +403,10 @@ park_fifo(uint32_t addr, uint32_t sigmask, int nowait)
 }
 
 static unsigned
-fifo_slot(pid_t pid)
+wait_slot(pid_t pid, int kind)
 {
 	for (unsigned i = 1; i <= BOOT_CHILDREN; i++)
-		if (slots[i].parked == PARK_FIFO && slots[i].id.pid_id == pid)
+		if (slots[i].parked == kind && slots[i].id.pid_id == pid)
 			return i;
 	return 0;
 }
@@ -385,16 +415,15 @@ __attribute__((export_name("fifoReady")))
 int
 fifo_ready(pid_t pid)
 {
-	unsigned i = fifo_slot(pid);
+	unsigned i = wait_slot(pid, PARK_FIFO);
 	return i && ((pipe_ready(slots[i].fifo) & slots[i].poll_events) ||
 	    fifo_interrupted(&slots[i].process, suspended[i].mask));
 }
 
-__attribute__((export_name("resumeFifo")))
-int
-resume_fifo(pid_t pid, uint32_t addr)
+static struct child_slot *
+resume_waiter(pid_t pid, int kind)
 {
-	unsigned i = fifo_slot(pid);
+	unsigned i = wait_slot(pid, kind);
 	if (!i)
 		__builtin_trap();
 	struct child_slot *slot = &slots[i];
@@ -403,6 +432,21 @@ resume_fifo(pid_t pid, uint32_t addr)
 	slot->fifo = NULL;
 	save_current();
 	resume_process(i);
+	return slot;
+}
+
+__attribute__((export_name("resumeAlarm")))
+void
+resume_alarm(pid_t pid)
+{
+	(void) resume_waiter(pid, PARK_ALARM);
+}
+
+__attribute__((export_name("resumeFifo")))
+int
+resume_fifo(pid_t pid, uint32_t addr)
+{
+	struct child_slot *slot = resume_waiter(pid, PARK_FIFO);
 	int pending = fifo_interrupted(curproc, curthread->t_hold);
 	curthread->t_hold = slot->saved_mask;
 	return pending ? -EINTR : poll_files(addr, 1, 1);
@@ -430,7 +474,7 @@ finish(int code, int reason)
 	if (p->p_child && p->p_child->p_stat == SRUN) {
 		proc_t *daemon = p->p_child;
 		struct child_slot *child = process_slot(daemon);
-		child->detached = child->parked == PARK_FIFO;
+		child->detached = child->parked == PARK_FIFO || child->parked == PARK_ALARM;
 		daemon->p_parent = suspended[0].proc;
 		daemon->p_ppid = 1;
 		p->p_child = daemon->p_sibling;

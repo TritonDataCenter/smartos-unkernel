@@ -91,6 +91,64 @@ test('i386 ITIMER_REAL disarm preserves independent timers and validates buffers
     }});
 });
 
+test('one-shot ITIMER_REAL tracks time independently of timer_delete and fork', pi, async () => {
+    const {vm} = guest(cpu);
+    const words = new Int32Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 64);
+    let ms = 0;
+    await run({vm, enter(sys) {
+        const timer = sys.timerCall;
+        words[17] = 0x1234;
+        assert.equal(sys.signalCall(98, 14, 4160, 0), 0);
+        words.set([0, 0, 2, 0]);
+        assert.equal(timer(158, 0, 4096), -48); // no detached child
+        assert.equal(sys.fork32(0, 0), 2);
+        assert.equal(sys.processInfo(39, 3), 2);
+        assert.equal(timer(158, 0, 4096), 0);
+        assert.equal(timer(194, 3, 0, 4128), 0);
+        assert.equal(timer(195, 0), 0);
+        ms += 250;
+        assert.equal(timer(157, 0, 4112), 0);
+        assert.deepEqual([...words.slice(4, 8)], [0, 0, 1, 750000]);
+        assert.equal(sys.fork32(0, 0), 3);
+        assert.equal(timer(157, 0, 4112), 0);
+        assert.deepEqual([...words.slice(4, 8)], [0, 0, 0, 0]);
+        sys.finishChild(0);
+        words.set([0, 0, 0, 1]);
+        assert.equal(timer(158, 0, 4096, 4112), 0);
+        assert.deepEqual([...words.slice(4, 8)], [0, 0, 1, 750000]);
+        words[3] = 0;
+        assert.equal(timer(158, 0, 4096, 4112), 0);
+        assert.deepEqual([...words.slice(4, 8)], [0, 0, 0, 10000]);
+        assert.equal(sys.parkAlarm(), 0n);
+        assert.equal(sys.wait32(0, 3, 4352, 1), 0);
+        sys.finishChild(0);
+    }}, {now: () => ms, async idle(ns) { ms += Number(ns) / 1e6; }});
+});
+
+test('detached sendmail queue runner wakes on SIGALRM and re-arms pause', pi, async () => {
+    let ms = 0, pauses = 0, advanced = false;
+    const runtime = guest(cpu, (event, call) => {
+        if (event !== 256) return;
+        if (call === 29) pauses++;
+        if (pauses && !advanced && runtime.daemonWaiters?.size &&
+            Number(runtime.kernel.identity(20) & 0xffffffffn) === 1) {
+            advanced = true;
+            ms += 901000;
+        }
+    }, ['/sbin/sh', '-c', '/usr/lib/smtp/sendmail/sendmail -Ac -q15m; print launched; ps -ef']);
+    runtime.mountUsr = true;
+    const {result} = await run(runtime, {now: () => ms, async idle(ns) { ms += Number(ns) / 1e6; }});
+    assert.ok(advanced);
+    // Pending SIGCLD, the actual pause and the new pause after SIGALRM.
+    assert.equal(pauses, 3);
+    assert.doesNotMatch(result.output, /<defunct>/);
+    assert.equal(result.waiters.length, 1);
+    assert.match(result.output, /launched\n/);
+    assert.match(result.output, /smmsp\s+\d+\s+1\s+.*sendmail -Ac -q15m/);
+    assert.deepEqual(result.failures, []);
+    assert.equal(result.exitCode, 0);
+});
+
 test('sendmail address test queries load and disarms its interval timer during exit', pi, async () => {
     const calls = [];
     const runtime = guest(cpu, (_, call, args) => {

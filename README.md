@@ -1105,10 +1105,11 @@ with `svcs -H -o state,fmri svc:/system/hotplug:default`. The stock
 `hotplug list` client reaches hotplugd and reports no connections.
 The worker has no emulated hotplug hardware.
 
-The i386 runtime supports querying and disarming ITIMER_REAL through
-getitimer and setitimer. Arming an interval timer is unsupported. This
-timer is separate from alarm and POSIX timers. The stock sendmail
-binary can now finish cleanup. Run
+The i386 runtime supports querying and disarming ITIMER_REAL. A detached
+single-threaded session leader with a signal handler can arm a one-shot
+timer and pause. The [timer tests](TIMERS.md) advance the guest clock
+through the sendmail queue runner's first 15-minute alarm and verify
+that it re-arms the timer. This test sends no mail. Run
 `/usr/lib/smtp/sendmail/sendmail -bt </dev/null` for address test mode.
 Rebuilding aliases still fails because /etc/mail is read-only.
 
@@ -1141,9 +1142,23 @@ The browser caches up to 512 immutable archive chunks of 64 KiB for
 random I/O. The trace distinguishes unhandled calls from the execution
 limits of 2,097,152 dispatches and ten billion instructions between inputs.
 The /sbin/init trace allows 4,194,304 dispatches and 10.5 billion
-instructions. On the reference PI, init reached the sendmail-client
-queue runner after 10.30 billion instructions and stopped at pause(2).
-The inspection shell uses the ordinary command limits.
+instructions. The offline trace stops for inspection before one program
+would spend more than ten seconds asleep in /dev/poll without runnable
+peers. This is a cumulative limit per exec, separate from the browser
+watchdog. The trace reports the waiting executable. The guest receives
+no fabricated response and the inspection shell uses ordinary command limits.
+
+The Rust test image gets past the sendmail-client queue runner and reaches
+/usr/vm/sbin/metadata. The metadata agent backs off and retries the
+vminfod watcher connection. Compare these two checks in the inspection shell.
+
+    svcs -H -o state,fmri svc:/system/smartdc/vminfod:default
+    /usr/vm/sbin/vminfo ping
+
+The first can report online while the second returns ECONNREFUSED. Service
+readiness requires a response from vminfod on loopback. The metadata service
+cannot serve zones until the connection succeeds.
+
 A command can earn up to 128 extra windows, each
 requiring at least 4 MiB of new ZFS receive data. Of those windows, up to
 four can instead be earned by consuming 64 MiB of new TCP data or reading

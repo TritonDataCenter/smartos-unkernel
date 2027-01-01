@@ -391,6 +391,11 @@ test('stock init launches configd and checkpoints the archive repository byte fo
     const mail = result.execs.filter(e => e.name === '/usr/lib/smtp/sendmail/sendmail');
     assert.ok(mail.some(e => e.argv.includes('-bi')), 'SMTP method tried to rebuild aliases');
     assert.ok(mail.some(e => e.argv.includes('-Ac')), 'sendmail-client launched its queue runner');
+    if (result.pollStop) {
+        assert.equal(result.eax, 54);
+        assert.equal(result.pollStop, '/usr/vm/sbin/metadata');
+        assert.ok(result.waiters.some(pid => pid !== Number(cron[1])));
+    }
     const watchers = result.execs.filter(e => e.name === '/usr/vm/sbin/fswatcher');
     assert.equal(watchers.length, 1);
     assert.ok(result.opens.some(o => o.path === '/dev/sysevent' && channelFds.has(o.result)));
@@ -3278,6 +3283,12 @@ test('a timed DP_POLL yields to a peer LWP and wakes on a pipe write', pi, async
         const start = sys.monotonic();
         assert.equal(await wait(poll, 4736), 0);
         assert.ok(sys.monotonic() - start >= 3000000n);
+        data.setUint32(648, 15000, true);
+        assert.equal(await wait(poll, 4736, 1), -62); // offline boot inspection
+        data.setUint32(648, 3, true);
+        assert.equal(await wait(poll, 4736, 1), 0);
+        data.setUint32(648, 10000, true);
+        assert.equal(await wait(poll, 4736, 1), -62); // cumulative across calls
         assert.equal(sys.context32(0, 4096, 0xdfff0000, 0xe0000000), 0);
         data.setUint32(36, 56 * 8 + 3, true);
         assert.equal(sys.createLwp(4096, 0, 0), 2);
