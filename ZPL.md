@@ -152,8 +152,11 @@ destination, run the stock utility.
 The isolated writer uses the PI’s dmu_recv_begin, dmu_recv_stream and
 dmu_recv_end. Its input vnode requests up to 64 KiB at a time from a
 regular tmpfs file, pipe or local socket pair. The receive stays on the
-same writer across requests. A subsequent unrelated pool operation
-cancels an interrupted receive before it can reuse the writer.
+same writer across requests. Between input chunks the same import can
+serve read-only queries. This lets imgadm check available space with
+zfs list while its receiver waits for pipe data. Reads do not advance
+the stream or extend its execution budget. A second mutation or direct
+disk access still cancels an interrupted receive before reusing the disk.
 
 For a direct child the mountpoint is none. The snapshot keeps its name
 and GUID. A supported legacy ZPL v2 filesystem can be cloned from the

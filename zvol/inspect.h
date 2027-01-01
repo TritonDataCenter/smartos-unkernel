@@ -114,6 +114,40 @@ query_pool(struct zvol_query *q, nvlist_t **out)
 	return EINVAL;
 }
 
+static void
+pack_reply(struct zvol_query *q, nvlist_t *out)
+{
+	q->size = 0;
+	if (q->error && out) {
+		nvlist_free(out);
+		out = 0;
+	}
+	if (out) {
+		char *data = q->packed;
+		u64 size = sizeof (q->packed);
+		/* ENOMEM from the fixed relay is not a signal for the
+		 * caller to grow its own buffer and keep retrying. */
+		q->error = nvlist_size(out, &size, 0) || size > sizeof (q->packed) ||
+		    nvlist_pack(out, &data, &size, 0, 0) ? EIO : 0;
+		nvlist_free(out);
+		if (!q->error)
+			q->size = size;
+	}
+}
+
+static void
+read_request(struct zvol_query *q)
+{
+	if (q->op == ZQ_STAT || q->op == ZQ_READ || q->op == ZQ_READDIR) {
+		extern int zpl_query(struct zvol_query *);
+		q->error = zpl_query(q);
+		return;
+	}
+	nvlist_t *out = 0;
+	q->error = query_pool(q, &out);
+	pack_reply(q, out);
+}
+
 static _Noreturn void
 inspect(void)
 {
@@ -170,33 +204,14 @@ inspect(void)
 			q.error = writable ? zpl_write(&q) : ENOTSUP;
 			continue;
 		}
-		nvlist_t *out = 0;
 		if (q.op == ZQ_RECEIVE) {
+			nvlist_t *out = 0;
 			q.error = writable ? receive_request(&q, fd) : ENOTSUP;
 			if (!q.error)
 				q.error = nvlist_alloc(&out, 1, 0);
-		} else if (q.op == ZQ_STAT || q.op == ZQ_READ || q.op == ZQ_READDIR) {
-			extern int zpl_query(struct zvol_query *);
-			q.error = zpl_query(&q);
-			continue;
+			pack_reply(&q, out);
 		} else {
-			q.error = query_pool(&q, &out);
-		}
-		q.size = 0;
-		if (q.error && out) {
-			nvlist_free(out);
-			out = 0;
-		}
-		if (out) {
-			char *data = q.packed;
-			u64 size = sizeof (q.packed);
-			/* ENOMEM from the fixed relay is not a signal for the
-			 * caller to grow its own buffer and keep retrying. */
-			q.error = nvlist_size(out, &size, 0) || size > sizeof (q.packed) ||
-			    nvlist_pack(out, &data, &size, 0, 0) ? EIO : 0;
-			nvlist_free(out);
-			if (!q.error)
-				q.size = size;
+			read_request(&q);
 		}
 	} while (!ioctl(fd, ZVOL_EXCHANGE, &q));
 	close(fd);

@@ -4,6 +4,7 @@
 static struct zvol_query chunk;
 static int source_fd = -1;
 static u64 cursor;
+static void read_request(struct zvol_query *);
 
 int
 vn_rdwr(int uio, void *vp, void *addr, long len, long off,
@@ -23,9 +24,18 @@ vn_rdwr(int uio, void *vp, void *addr, long len, long off,
 	if (chunk.cookie == chunk.size) {
 		chunk.op = ZQ_MORE;
 		chunk.error = chunk.cookie = chunk.size = 0;
-		if (ioctl(source_fd, ZVOL_EXCHANGE, &chunk) ||
-		    (chunk.op & ~ZQ_RW) != ZQ_MORE || chunk.error ||
-		    chunk.cookie || chunk.size > sizeof (chunk.packed))
+		/* While the stream producer is waiting for free-space stats,
+		 * serve its reads on this import. The input buffer is empty.
+		 * Never run a second mutation inside dmu_recv_stream. */
+		for (;;) {
+			if (ioctl(source_fd, ZVOL_EXCHANGE, &chunk))
+				return EIO;
+			chunk.op &= ~ZQ_RW;
+			if (chunk.op == ZQ_MORE)
+				break;
+			read_request(&chunk);
+		}
+		if (chunk.error || chunk.cookie || chunk.size > sizeof (chunk.packed))
 			return EIO;
 	}
 	u64 n = chunk.size - chunk.cookie;

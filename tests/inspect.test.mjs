@@ -45,7 +45,8 @@ test('a receive stays on its writer until the last chunk or cancellation', async
         writer = reader;
         const buffer = new Uint8Array(24);
         while (await reader.exchange(() => buffer) === 0) {
-            buffer[0] = 52; // ZQ_MORE
+            // Leave interleaved queries untouched as in the native reply.
+            if (buffer[0] === 51) buffer[0] = 52; // ZQ_MORE
         }
         // A cancelled stream must be able to report the abort and exit.
         assert.equal(await reader.exchange(() => buffer), -5);
@@ -60,6 +61,22 @@ test('a receive stays on its writer until the last chunk or cancellation', async
     assert.equal(writer.receiveBytes, undefined); // no data yet
     new DataView(request.buffer).setBigUint64(16, 65536n, true);
     assert.equal(await pool.query(() => request), 0);
+    assert.equal(writer.receiveBytes, 65536);
+    assert.equal(owner.receiveBytes, 65536);
+    // A zfs list subprocess can check free space between pipe refills,
+    // even when the inspector would normally export a busy writer.
+    const stats = request.slice();
+    for (const op of [1, 2, 3, 4, 5, 6, 8, 9, 10, 14]) {
+        stats[0] = op;
+        assert.equal(pool.needsExport(() => stats), false);
+        assert.equal(await pool.query(() => stats), 0);
+        assert.equal(stats[0], op);
+    }
+    for (const op of [7, 11, 12, 13, 30, 51, 53, 60]) {
+        stats[0] = op;
+        assert.equal(pool.needsExport(() => stats), true);
+        assert.equal(await pool.query(() => stats), -5);
+    }
     assert.equal(writer.receiveBytes, 65536);
     assert.equal(owner.receiveBytes, 65536);
     request[4] = 5; // I/O failure

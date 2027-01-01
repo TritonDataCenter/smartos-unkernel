@@ -97,7 +97,7 @@ test environment in [performance notes](PERFORMANCE.md).
 
 - [x] Install a small compressed ZFS fixture using Rust `imgadm install`.
   Reopen the browser disk and verify a clone of `@final` against its source.
-- [x] Import the same fixture through a local Wisp test server with
+- [x] Import two compressed fixtures, including a 1.21 MB file, through a local Wisp test server with
   `imgadm import`. The test server has no external connections.
 
 1. Import a pinned base image using `imgadm import`. Verify its digest and

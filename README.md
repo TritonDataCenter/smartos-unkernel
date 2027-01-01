@@ -248,6 +248,16 @@ Other /var/imgadm files and import locks remain volatile. Rust `imgadm list`
 and `imgadm get <uuid>` consult ZFS for installed datasets before using
 their manifests. The restart test creates a UUID dataset and snapshot
 explicitly to test discovery independently of stream import.
+
+Run both successful imports separately from the malformed stream test
+with `RUST_IMGADM=1 ZPL=1 PI=/path/to/rust.ufs node --experimental-wasm-jspi --test tests/imgadm.test.mjs`.
+A local WebSocket double supplies the pinned gzip fixtures to the guest
+over Wisp. The larger filesystem expands beyond the child socket's 256 KiB
+and the pipe's 1 MiB. For each case, a new guest starts with only its disk,
+clones @final and checks the file length and checksum. The test also checks
+the image UUID, version and compressed digest via imgadm list and get.
+It never connects to an external image service or relay.
+
 TCP keepalive and TCP_NODELAY are unavailable through Wisp and the
 Rust client logs both warnings. Staging under /var/tmp can use up
 to 512 MiB per file as the selected heap allows. Large images require a
