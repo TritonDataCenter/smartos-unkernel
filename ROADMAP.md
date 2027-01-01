@@ -140,7 +140,8 @@ AdminUI and see the result of that action.
 
 - Save and restore sessions, including terminal state. Detect incompatible
   images and handle disconnected sockets on restore.
-- Add guest file transfer, a system dashboard, private networking through
+- [x] Copy local files into a fresh shell for one session.
+- Add guest file export, a system dashboard, private networking through
   Tailscale and a documented embedding API.
 - Benchmark [parallel workers](SMP.md) and memory pressure with real workloads.
   Track guest CPU count separately from emulator helpers.

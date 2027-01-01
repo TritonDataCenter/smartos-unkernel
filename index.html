@@ -145,6 +145,18 @@ zfs list
 echo hello &gt; /zones/note
 cat /zones/note</pre>
 <p>To create another filesystem, run <code>zfs create zones/test</code>. Use <code>df -k /zones/test</code> to check its mount. Back up important data.</p>
+<section id="localFiles" hidden>
+<h3>Copy files to the shell</h3>
+<p>Choose up to eight local files for <code>/var/tmp</code> in a fresh shell. Only share files with a trusted guest. Rebooting ends the current session. Files you copy are temporary.</p>
+<button id="pickFiles">Choose files…</button>
+<button id="copyFiles" disabled>Reboot with files</button>
+<p id="fileStatus" role="status"></p>
+<details><summary>Install a local SmartOS image</summary>
+<p>Choose a 512 MiB heap in Machine, attach a ZFS disk and select the image manifest and compressed dataset together. Use the Rust tools image. Create the pool only if the disk is blank. Adjust the names below to match your files.</p>
+<pre>imgadm install -m /var/tmp/base-64-lts.json -f /var/tmp/base-64-lts.zfs.gz
+imgadm list</pre>
+</details>
+</section>
 <h3>Configure a zone</h3>
 <p>Once the pool is mounted, create an alternate configuration root on a fresh disk. Run the first line only once. The zone stays configured and does not run.</p>
 <pre>mkdir -p /zones/etc /zones/var/run &amp;&amp; mkdir /zones/etc/zones &amp;&amp; cp /etc/zones/index /etc/zones/SUNW*.xml /zones/etc/zones/
@@ -206,6 +218,7 @@ ping ::1</pre></section>
 <p><strong>Zone updates.</strong> Edit an existing configuration with <code>zonecfg -R /zones -z demo "set autoboot=true; verify; commit"</code>. The stock tool now uses a ZFS hard link for its backup.</p>
 <p><strong>Persistent zone configuration.</strong> With a mounted pool, use <code>zonecfg -R /zones</code> to keep a joyent configuration across restarts. See Storage for the commands. Installation and boot are still pending.</p>
 <p><strong>Guest API responses.</strong> The Browser tab can now display JSON and chunked responses up to 1 MiB.</p>
+<p><strong>Local files.</strong> Open Storage after starting a shell. Choose files and select <strong>Reboot with files</strong> to copy them into <code>/var/tmp</code> for one session.</p>
 <p><strong>Guest styles.</strong> Select <strong>Load styles</strong> above a guest page for basic colors, fonts and alignment from its first local stylesheet. Scripts stay disabled.</p>
 <p><strong>Guest images.</strong> See PNGs served by your guest. Select <strong>Load image</strong> above a page to fetch a picture from the same guest port, or enter its address directly.</p>
 <p><strong>Guest browser.</strong> Open the globe next to Terminal to visit a guest HTTP server. Enter a local address or follow a page link. Back, Forward and Refresh each request a fresh page.</p>

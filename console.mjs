@@ -1,4 +1,5 @@
-import {dataDisk, forgetDisk, limitHeap, directShell, heapSize, networkStatus, show, verbose, wispUrl} from './desktop/window.mjs';
+import {validateFiles} from './boot/stage.mjs';
+import {applySettings, dataDisk, forgetDisk, limitHeap, directShell, heapSize, networkStatus, show, verbose, wispUrl} from './desktop/window.mjs';
 
 import {terminalTabs} from './desktop/tabs.mjs';
 import {preview} from './desktop/preview.mjs';
@@ -35,7 +36,47 @@ function step(text, busy = false) {
     $('steps').append(status, text + '\n');
 }
 
-function run(interactive = false) {
+// Only this explicit reboot shares selected files with the current image.
+// Closing Settings, changing images and normal restarts discard the batch.
+let selected = [];
+function resetFiles() {
+    selected = [];
+    $('copyFiles').disabled = true;
+    $('fileStatus').textContent = '';
+}
+document.querySelector('dialog').addEventListener('close', resetFiles);
+$('pickFiles').onclick = () => {
+    const picker = document.createElement('input');
+    picker.type = 'file';
+    picker.multiple = true;
+    picker.onchange = () => {
+        resetFiles();
+        if (!picker.files.length) return;
+        selected = Array.from(picker.files);
+        $('fileStatus').textContent = selected.map(f => f.name).join(', ');
+        $('copyFiles').disabled = false;
+    };
+    picker.click();
+};
+$('copyFiles').onclick = () => {
+    if (!selected.length || !file) return;
+    if (!directShell()) {
+        $('fileStatus').textContent = 'Select the shell in Machine before copying files.';
+        return;
+    }
+    try {
+        validateFiles(selected, heapSize());
+    } catch (e) {
+        $('fileStatus').textContent = e.message;
+        return;
+    }
+    const batch = selected;
+    if (applySettings()) run(true, batch);
+};
+
+function run(interactive = false, batch = []) {
+    resetFiles();
+    $('localFiles').hidden = !file;
     cancelTransfer();
     stop?.();
     preview.reset();
@@ -291,6 +332,10 @@ function run(interactive = false) {
             clearTimeout(timer);
             if (form.hidden) {
                 markStartup(false);
+                if (batch.length) {
+                    step('Copied to /var/tmp · ' + batch.map(f => f.name).join(', '));
+                    batch = [];
+                }
                 const mode = diagnostic ? 'boot diagnostics' : 'standalone session';
                 const isa = data.bits === 64 ? 'amd64' : 'i386';
                 if (data.cpuMode) step(data.cpuMode);
@@ -306,7 +351,7 @@ function run(interactive = false) {
     arm();
     stop = finish;
     const pair = new URLSearchParams(location.search).get('cpus') === '2';
-    worker.postMessage({file, shell: interactive, heap, wispUrl, dataDisk, pair});
+    worker.postMessage({file, shell: interactive, heap, wispUrl, dataDisk, pair, batch});
 }
 
 function cancelTransfer(message = '') {

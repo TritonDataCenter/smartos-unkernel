@@ -31,6 +31,7 @@ export function guest(cpu, trace, argv = ['/sbin/init'], readLine) {
         vm: create(), program, create,
         segment: (...args) => segment(runtime.vm, ...args),
         async enter(sys, files, events, promising) {
+            if (runtime.prepare) await runtime.prepare(sys);
             runtime.promising = promising;
             const interpreter = files.get('/lib/ld.so.1');
             runtime.kernel = sys;

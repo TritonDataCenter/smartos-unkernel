@@ -279,7 +279,28 @@ clones @final, and reads the release file from the clone offline.
 When a full pipe blocks the guest writer, a ready child can run before
 unrelated timer threads put the process to sleep.
 
-For an offline install, use the same files and change the test name
+### Copy local files into a fresh shell
+
+Start a trusted image. Open Storage and choose up to eight files, then
+select **Reboot with files**. This ends the old session. Only this reboot
+copies them to /var/tmp, with mode 0600 and no overwrite. The page does
+not upload the files or store them for future visits. The guest can read
+them and can send data through a configured relay. Files must fit in half
+the selected kernel heap, up to 512 MiB total. Use unique names of up to
+100 ASCII letters, digits, dots, underscores and hyphens starting with a
+letter or digit. Closing Settings discards the selection.
+
+For an offline install in the Rust shell, select a 512 MiB heap, attach
+a disposable ZFS disk and copy the manifest and dataset together. Create
+the zones pool once on a blank disk. Adjust the names as needed.
+
+    imgadm install -m /var/tmp/base-64-lts.json -f /var/tmp/base-64-lts.zfs.gz
+    imgadm list
+
+To exercise staging with Playwright after building the site, run
+`PI=/path/to/boot_archive python3 tests/staging.py`.
+
+For an offline install test in Node, use the same files and change the test name
 pattern to 'staged base'. This test writes the manifest and gzip to
 guest /var/tmp, then runs `imgadm install`. Both paths check that the
 promoted @final retains the original snapshot GUID after restart.

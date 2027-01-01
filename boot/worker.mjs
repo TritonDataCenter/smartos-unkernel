@@ -1,3 +1,4 @@
+import {stageFiles} from './stage.mjs';
 import {wisp} from '../wisp.mjs';
 import {start, formatBoot, cachedDisk} from './start.mjs';
 import {complete} from './complete.mjs';
@@ -175,6 +176,12 @@ self.onmessage = async ({data}) => {
             }
         }
         if (runtime && shell) {
+            if (data.batch?.length) {
+                runtime.prepare = async sys => {
+                    await stageFiles(runtime.vm, sys, data.batch, heap);
+                    data.batch = [];
+                };
+            }
             runtime.mountUsr = runtime.multi = true;
             ports = terminalPorts(runtime, beginPreview, finishPreview);
         }

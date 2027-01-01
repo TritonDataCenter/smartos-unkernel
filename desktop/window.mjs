@@ -147,13 +147,14 @@ for (const [button, panel] of Object.entries({
 })) $(button).onclick = () => settings(panel);
 $('close').onclick = () => dialog.close();
 $('done').onclick = () => { if (saveSettings()) dialog.close(); };
+export function applySettings() {
+    if (!saveSettings()) return false;
+    dialog.close();
+    minimize(false);
+    return true;
+}
 for (const [button, action] of [['reboot','restart'], ['change','open']]) {
-    $(button).onclick = () => {
-        if (!saveSettings()) return;
-        dialog.close();
-        minimize(false);
-        $(action).click();
-    };
+    $(button).onclick = () => { if (applySettings()) $(action).click(); };
 }
 $('save').onclick = () => {
     const blob = new Blob([$('boot').textContent, '\n\n', $('trace').textContent], {type:'text/plain'});
