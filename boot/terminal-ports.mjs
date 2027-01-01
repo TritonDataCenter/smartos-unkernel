@@ -27,8 +27,8 @@ export function terminalPorts(runtime, beginPreview, finishPreview) {
                 });
             },
             onPromptOutput: text => send({target: 'output', text}),
-            async commandProgress(instructions, output) {
-                send({instructions, live: port.canStop, output});
+            async commandProgress(instructions, output, transferred) {
+                send({instructions, transferred, live: port.canStop, output});
                 await new Promise(resolve => setTimeout(resolve, 0));
             },
             cancel() {

@@ -5,7 +5,7 @@ import {openArchive} from '../archive.mjs';
 import {commitAnonymous, readVector, TOP, STACK, PAGE} from '../image.mjs';
 import {amd64Args} from '../process.mjs';
 import {spawnArgs} from '../spawn.mjs';
-import {load, probe, describe, executionProgress} from '../exec.mjs';
+import {load, probe, describe, executionProgress, transferPulse} from '../exec.mjs';
 
 test('only new image data extends execution and each command stays bounded', () => {
     const mib = 1024 * 1024;
@@ -233,4 +233,23 @@ test('spawn checks vector boundaries, string counts and unsupported actions', ()
     words[36] = 4;
     memory[159] = 65;
     assert.equal(decode(), -22);
+});
+
+test('the desktop watchdog only extends for fresh transfer progress', () => {
+    const mib = 1024 * 1024;
+    const runtime = {networkBytes: 237 * mib};
+    let staged = 0;
+    const sys = {stageBytes: () => staged};
+    const pulse = transferPulse(runtime, sys);
+    assert.equal(pulse(), false);
+    runtime.networkBytes += 4 * mib - 1;
+    assert.equal(pulse(), false);
+    runtime.networkBytes++;
+    assert.equal(pulse(), true);
+    assert.equal(pulse(), false);
+    staged += 4 * mib;
+    assert.equal(pulse(), true);
+    runtime.receiveBytes = 8 * mib;
+    assert.equal(pulse(), true);
+    assert.equal(transferPulse(runtime, sys)(), false);
 });

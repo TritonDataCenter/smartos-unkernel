@@ -95,7 +95,12 @@ function run(interactive = false) {
         else interrupt.click();
     }
     document.addEventListener('keydown', onInterrupt);
-    let commandDeadline = 0;
+    let commandDeadline = 0, transferLimit = 0;
+    function startWatchdog() {
+        const now = performance.now();
+        transferLimit = now + 40 * 60000;
+        return now + 180000;
+    }
     function arm() {
         clearTimeout(timer);
         const budget = commandDeadline ? Math.min(30000, commandDeadline - performance.now()) :
@@ -108,7 +113,7 @@ function run(interactive = false) {
         command.setCustomValidity('');
         history = tab.history ?? [];
         cursor = tab.cursor ?? 0;
-        commandDeadline = tab.busy ? performance.now() + 180000 : 0;
+        commandDeadline = tab.busy ? startWatchdog() : 0;
         if (tab.busy) arm();
     });
     function finish(status) {
@@ -167,7 +172,7 @@ function run(interactive = false) {
         cursor = history.length;
         clearMatches();
         command.disabled = true;
-        commandDeadline = performance.now() + 180000;
+        commandDeadline = startWatchdog();
         $('state').textContent = 'Running command';
         worker.postMessage({pty: tabs.id, line: command.value, preview: preview.takePort()});
         command.value = '';
@@ -201,6 +206,8 @@ function run(interactive = false) {
         if (interactive && !diagnostic && tabs.receive(data)) return;
         if (data.live || data.instructions) {
             if (commandDeadline) {
+                if (data.transferred)
+                    commandDeadline = Math.min(transferLimit, performance.now() + 180000);
                 interrupt.hidden = !data.live;
                 $('output').textContent = data.output;
                 screen.scrollTop = screen.scrollHeight;

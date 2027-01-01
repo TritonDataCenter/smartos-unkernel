@@ -65,6 +65,19 @@ export function guest(cpu, trace, argv = ['/sbin/init'], readLine) {
     return runtime;
 }
 
+// The desktop watchdog can expire before a full instruction window.
+export function transferPulse(runtime, sys) {
+    const bytes = () => (runtime?.networkBytes ?? 0) + (runtime?.receiveBytes ?? 0) +
+        (sys?.stageBytes?.() ?? 0);
+    let last = bytes();
+    return () => {
+        const now = bytes();
+        if (now - last < 4 * 1024 * 1024) return false;
+        last = now;
+        return true;
+    };
+}
+
 // Each command starts at the current counters. Credit only new data
 // consumed since the previous extension, never time spent in a wait.
 export function executionProgress(runtime, sys) {
@@ -354,6 +367,7 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
     const dispatchLimit = argv[0] === '/sbin/init' ? 4_194_304 : 2_097_152;
     // Bound stalled programs as before. A large receive needs multiple
     // windows for the producer and the isolated libzpool writer.
+    let pulse = transferPulse(runtime, sys);
     let budgetStart = 0n, extend = executionProgress(runtime, sys);
     const progressInterval = 32_000_000n;
     let nextProgress = progressInterval;
@@ -419,7 +433,7 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
             budgetStart = instructions;
         }
         if (readLine && terminal?.commandProgress && instructions - origin >= nextProgress) {
-            await terminalWait(terminal.commandProgress(instructions - origin, consoleText(sys)));
+            await terminalWait(terminal.commandProgress(instructions - origin, consoleText(sys), pulse()));
             nextProgress = instructions - origin + progressInterval;
         }
         if (event === 0) {
@@ -894,6 +908,7 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
                 step = 0;
                 origin = budgetStart = instructions;
                 extend = executionProgress(runtime, sys);
+                pulse = transferPulse(runtime, sys);
                 nextProgress = progressInterval;
                 result = invoke();
             }

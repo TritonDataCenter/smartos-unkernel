@@ -144,8 +144,8 @@ self.onmessage = async ({data}) => {
         if (runtime) {
             runtime.onPause = pause;
             runtime.onPromptOutput = text => postMessage({target: 'output', text});
-            runtime.commandProgress = async (instructions, output) => {
-                postMessage({instructions, live: runtime.canStop, output});
+            runtime.commandProgress = async (instructions, output, transferred) => {
+                postMessage({instructions, transferred, live: runtime.canStop, output});
                 await new Promise(resolve => setTimeout(resolve, 0));
             };
         }

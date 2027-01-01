@@ -443,7 +443,9 @@ illumos startup log and Trace shows guest operations. A boot times out
 after 60 seconds without progress. The shell waits indefinitely for input.
 While a command runs, the worker reports progress every 32 million guest
 instructions. The console stops the worker after 30 seconds without
-progress or three minutes total. The instruction and dispatch limits
+progress or three minutes per foreground command. Every 4 MiB of new
+guest network, staged file or ZFS receive data renews the three-minute
+deadline for up to 40 minutes in the active tab. The instruction and dispatch limits
 still apply. Loading Node-based tools can take longer than 30 seconds.
 
 Open Settings with the gear in the toolbar or desktop panel. Machine
