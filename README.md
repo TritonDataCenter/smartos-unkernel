@@ -220,6 +220,9 @@ The guest HTTP runtime opens /dev/poll for epoll compatibility, then
 registers an eventfd and a pipe. The adapter supports eight poll sets
 of 32 watches each. It handles level and edge notifications,
 descriptor duplication, close and timed waits across cooperative LWPs.
+Pipe watches track read and write edges independently. Sixteen pipe
+pairs allow four vminfod watchers to each open stdin, stdout and stderr.
+The service still needs /dev/sysevent and concurrent watcher lifetimes.
 IPv4 TCP streams support read and write watches and vectored writes.
 Unbounded sleeps without a runnable peer remain unsupported.
 
@@ -891,8 +894,8 @@ Directory reads resume from the start of the containing UFS block and
 skip records already returned. The PI test reads all 192 entries in
 /lib with 192-byte buffers, crossing the 4096-byte block boundary.
 
-The repository daemon forks PID 7 with a readiness pipe. Each of eight
-pipe pairs can buffer 4096 bytes per direction. Both ends allow reads and
+The repository daemon forks PID 7 with a readiness pipe. Each of sixteen
+pipe pairs can buffer 1 MiB per direction on demand. Both ends allow reads and
 writes, share state across dup and fork, and return EOF after the last
 peer closes and the queue drains. Operations that would block return
 EAGAIN. When PID 7 parks in door_return, PID 6 reads the readiness

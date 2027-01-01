@@ -88,7 +88,7 @@ devpoll_consumed(struct description *file)
 			if (w->file != file || !(w->events & POLLET) || !w->prior)
 				continue;
 			if (!sampled) {
-				events = devpoll_events(file, &generation, &remote);
+				events = devpoll_events(file, w->events, &generation, &remote);
 				if (events & POLLRDHUP)
 					events = (events & ~POLLRDHUP) | EPOLLRDHUP;
 				sampled = 1;
@@ -197,7 +197,7 @@ devpoll_pending(struct devpoll_wait *wait)
 		struct watch *w = &p->watch[(p->first + i) % WATCHES];
 		if (!w->file)
 			continue;
-		unsigned events = devpoll_events(w->file, &generations[n], &wait->remote) &
+		unsigned events = devpoll_events(w->file, w->events, &generations[n], &wait->remote) &
 		    (w->events | POLLHUP | POLLERR);
 		if (events & POLLRDHUP)
 			events = (events & ~POLLRDHUP) | EPOLLRDHUP;

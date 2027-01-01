@@ -2960,6 +2960,41 @@ test('/dev/poll tracks eventfd edges, descriptor reuse and both DP_POLL layouts'
     }});
 });
 
+test('pipe write edges rearm after a full queue drains', pi, async () => {
+    const {vm} = guest(cpu);
+    const page = new Uint8Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
+    const data = new DataView(page.buffer, page.byteOffset, page.length);
+    page.set(new TextEncoder().encode('/dev/poll\0'));
+    await run({vm, enter(sys) {
+        const f = sys.fileCall, poll = f(5, 4096, 2);
+        assert.equal(f(54, poll, 0xd004, 0), 0);
+        // Four watchers with dedicated stdin, stdout and stderr need 12 pairs.
+        for (let i = 0; i < 12; i++) assert.equal(f(42, 4160, 0), 0);
+        const first = data.getInt32(64, true), peer = data.getInt32(68, true);
+        data.setInt32(80, first, true);
+        data.setUint16(84, 0x2004, true); // POLLET | POLLOUT
+        data.setBigUint64(88, 77n, true);
+        assert.equal(f(4, poll, 4176, 16), 16);
+        data.setUint32(128, 4352, true);
+        data.setUint32(132, 1, true);
+        const query = () => f(54, poll, 0xd001, 4224);
+        assert.equal(query(), 1);
+        assert.equal(data.getUint32(256, true), 4);
+        assert.equal(data.getBigUint64(260, true), 77n);
+        assert.equal(query(), 0);
+        assert.equal(f(4, peer, 4096, 1), 1);
+        assert.equal(query(), 0); // a read edge does not rearm a write watch
+        for (let i = 0; i < 256; i++) assert.equal(f(4, first, 4096, 4096), 4096);
+        assert.equal(f(4, first, 4096, 1), -11);
+        assert.equal(f(3, peer, 4608, 1), 1);
+        assert.equal(query(), 1); // no poll in between the full and writable states
+        assert.equal(query(), 0);
+        assert.equal(f(6, peer), 0);
+        assert.equal(query(), 1);
+        assert.equal(data.getUint32(256, true), 0x10); // POLLHUP
+    }});
+});
+
 test('a timed DP_POLL yields to a peer LWP and wakes on a pipe write', pi, async () => {
     const {vm} = guest(cpu);
     const page = new Uint8Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);

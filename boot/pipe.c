@@ -19,9 +19,9 @@ static struct pipe_end {
 	void *node;
 	unsigned readers, writers;
 	unsigned head, used;
-	uint64_t generation;
+	uint64_t generation, writable;
 	char *chunks[PIPE_CAPACITY / PIPE_CHUNK];
-} ends[16], named[16];
+} ends[32], named[16];
 
 /* Named endpoints all share one ring keyed by node identity. An unlink
  * followed by recreation cannot attach to the old open descriptions. */
@@ -64,7 +64,7 @@ fifo_close(struct pipe_end *q, int flags)
 struct pipe_end *
 pipe_pair(void)
 {
-	for (unsigned i = 0; i < 16; i += 2) {
+	for (unsigned i = 0; i < ARRAY_SIZE(ends); i += 2) {
 		struct pipe_end *a = &ends[i], *b = a + 1;
 		if (!a->peer && !b->peer) {
 			a->peer = b;
@@ -90,9 +90,10 @@ pipe_inode(struct pipe_end *end)
 }
 
 uint64_t
-pipe_generation(struct pipe_end *end)
+pipe_generation(struct pipe_end *end, unsigned events)
 {
-	return end->generation;
+	return ((events & POLLIN) ? end->generation : 0) +
+	    ((events & POLLOUT) ? end->writable : 0);
 }
 
 int
@@ -163,6 +164,10 @@ transfer(struct pipe_end *end, int write, uint32_t buf, unsigned n, char *dst)
 			q->generation++;
 		q->used += n;
 	} else {
+		/* A write watch can see a fresh edge even if no poll sampled
+		 * the full queue before this read made room again. */
+		if (q->used == PIPE_CAPACITY && q->peer->peer)
+			q->peer->writable++;
 		q->used -= n;
 		q->head = q->used ? (q->head + n) % PIPE_CAPACITY : 0;
 	}

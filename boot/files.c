@@ -208,15 +208,15 @@ devpoll_source(unsigned fd, unsigned events, struct description **out)
 {
 	if (!valid(fd))
 		return -EBADF;
-	if (!files[fd]->tcp.peer.sin_family && ((events & POLLOUT) ||
-	    (!files[fd]->pipe && !is_counter(&files[fd]->st))))
+	if (!files[fd]->tcp.peer.sin_family && !files[fd]->pipe &&
+	    ((events & POLLOUT) || !is_counter(&files[fd]->st)))
 		return -ENOTSUP;
 	*out = files[fd];
 	return 0;
 }
 
 unsigned
-devpoll_events(struct description *f, uint64_t *generation, int *remote)
+devpoll_events(struct description *f, unsigned mask, uint64_t *generation, int *remote)
 {
 	if (f->tcp.peer.sin_family) {
 		*generation = 0;
@@ -225,7 +225,7 @@ devpoll_events(struct description *f, uint64_t *generation, int *remote)
 		return events & POLLHUP ? events | POLLRDHUP | POLLIN : events;
 	}
 	if (f->pipe) {
-		*generation = pipe_generation(f->pipe);
+		*generation = pipe_generation(f->pipe, mask);
 		unsigned events = pipe_ready(f->pipe);
 		return events & POLLHUP ? events | POLLRDHUP | POLLIN : events;
 	}
