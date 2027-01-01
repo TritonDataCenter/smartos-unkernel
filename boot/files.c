@@ -47,8 +47,8 @@ extern int console_output(uint32_t, uint32_t);
 extern int console_stat(const char *, struct stat64_32 *);
 extern int console_ioctl(unsigned, uint32_t);
 extern struct boot_fs_ops bufs_ops;
-extern void unlock_file(const struct stat64_32 *);
-extern int lock_file(const struct stat64_32 *, int, int, uint32_t);
+extern void unlock_file(const struct stat64_32 *, const struct description *);
+extern int lock_file(const struct stat64_32 *, int, int, uint32_t, const struct description *);
 extern int boot_walk(pathname_t *, pathname_t *, struct inode **, int);
 
 static struct description {
@@ -95,8 +95,10 @@ close_file(unsigned fd)
 	struct description *f = files[fd];
 	if (f->pipe)
 		forget_pipe_fd(fd);
-	unlock_file(&f->st);
+	unlock_file(&f->st, NULL);
 	if (--f->refs == 0) {
+		if (S_ISREG(f->st.st_mode))
+			unlock_file(&f->st, f);
 		if (f->devpoll)
 			devpoll_close(f->devpoll);
 		if (is_counter(&f->st) || f->pipe || f->tcp.peer.sin_family)
@@ -1082,7 +1084,12 @@ ordinary:
 		case F_SETLK64:
 		case F_GETLK64:
 		case F_SETLKW64:
-			return lock_file(&files[a]->st, files[a]->access, b, c);
+			return lock_file(&files[a]->st, files[a]->access, b, c, NULL);
+		case F_FLOCK:
+		case F_FLOCKW:
+		case F_FLOCK64:
+		case F_FLOCKW64:
+			return lock_file(&files[a]->st, files[a]->access, b, c, files[a]);
 		case F_DUP2FD:
 		case F_DUP2FD_CLOEXEC:
 			if (c >= BOOT_NFDS)

@@ -915,6 +915,50 @@ test('daemon pipe transfers a byte across fork and reports EOF on final close', 
     }});
 });
 
+test('flock follows an open description through dup and fork until its final close', pi, async () => {
+    for (const bits of [32, 64]) {
+        const {vm} = guest(cpu);
+        const page = new Uint8Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
+        const data = new DataView(page.buffer, page.byteOffset);
+        page.set(new TextEncoder().encode('/var/run/img.test.import.lock\0'));
+        for (const [i, name] of ['swap', '/var/run', 'tmpfs'].entries())
+            page.set(new TextEncoder().encode(name + '\0'), 64 + 16 * i);
+        await run({vm, enter(sys) {
+            const file = sys.fileCall;
+            sys.commitExec(bits);
+            assert.equal(sys.shellRun(), 0);
+            assert.equal(sys.mountUfs(4160, 4176, 384, 4192, 0, 0, 5000), -16);
+            const a = file(5, 4096, 0x502, 0o600), b = file(5, 4096, 0);
+            const dup = file(62, a, 0, 9);
+            assert.ok(a >= 3 && b > a && dup > b);
+            const lock = (fd, type, cmd = 53) => {
+                data.setUint16(256, type, true);
+                return file(62, fd, cmd, 4352);
+            };
+            assert.equal(lock(a, 2), 0);
+            assert.equal(lock(b, 1), -11);
+            assert.equal(lock(b, 1, 14), 0);
+            assert.equal(data.getInt32(bits === 64 ? 284 : 272, true), -1);
+            assert.equal(file(6, a), 0);
+            assert.equal(sys.fork32(0, 0), 2);
+            assert.equal(lock(dup, 2), 0);
+            assert.equal(lock(b, 1), -11);
+            sys.finishChild(0);
+            assert.equal(lock(b, 1), -11);
+            assert.equal(file(6, dup), 0);
+            assert.equal(lock(b, 2), 0); // flock allows exclusive locks on read-only files
+            assert.equal(lock(b, 3), 0);
+            assert.equal(lock(b, 1, 6), 0);
+            assert.equal(lock(b, 2), -11); // POSIX lock still conflicts
+            assert.equal(lock(b, 3, 6), 0);
+            page.fill(0, 256); // the 32-bit PID overlaps flock64's length
+            assert.equal(lock(b, 1, bits === 32 ? 56 : 54), 0);
+            data.setUint16(258, 1, true);
+            assert.equal(lock(b, 2), -22);
+        }});
+    }
+});
+
 test('native file locks share ownership with i386 large-file calls', pi, async () => {
     for (const bits of [32, 64]) {
         const {vm} = guest(cpu);

@@ -227,6 +227,14 @@ ram_mount(const char *path)
 	return 0;
 }
 
+/* The standalone console skips the fs-minimal boot method. */
+__attribute__((export_name("shellRun")))
+int
+shell_run(void)
+{
+	return -ram_mount("/var/run");
+}
+
 static int
 runtime_file(const char *path)
 {

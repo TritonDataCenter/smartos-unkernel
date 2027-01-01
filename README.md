@@ -226,13 +226,23 @@ Unbounded sleeps without a runnable peer remain unsupported.
 To test offline lookup and a delayed response from a local Wisp test
 double on a fresh disposable pool, run
 `RUST_IMGADM=1 ZPL=1 PI=/path/to/rust.ufs node --experimental-wasm-jspi --test tests/zpl.test.mjs`.
-The test serves an in-memory HTTP manifest to the Rust client. No
-external service or dataset is involved. The standalone guest parses the
-manifest, checks ancestry and fails to acquire its import lock under
-/var/run on the read-only archive. TCP keepalive and TCP_NODELAY are
-not available through Wisp and the Rust client logs both warnings.
-Imports still need working locks, staging for large downloads,
-metadata in /var/imgadm/images and ZFS stream reception.
+The test serves a manifest and a one-byte file to the Rust client.
+The WebSocket double never opens an external connection. The guest
+checks ancestry, locks /var/run/img.<uuid>.import.lock and verifies the
+download in /var/tmp/.imgadm-downloads. This fixture is not a ZFS stream.
+The import stops when saving its manifest under /var/imgadm/images.
+TCP keepalive and TCP_NODELAY are unavailable through Wisp and the
+Rust client logs both warnings. Staging under /var/tmp can use up
+to 512 MiB per file as the selected heap allows. Large images require a
+larger heap. Image installation still needs ZFS stream reception.
+
+The standalone browser console mounts tmpfs on /var/run before opening
+shells. This is the same mount as `mount -F tmpfs swap /var/run` in a
+guest without this setup. A second mount returns EBUSY. The SMF boot
+path still mounts /var/run through fs-minimal. Whole-file flock(3C)
+locks follow the open description through dup and fork until unlock or
+the last close. They conflict with POSIX locks on the same file. A
+contended blocking request currently returns EAGAIN.
 
 The live kernel exposes only the global zone. The Rust image’s
 `vmadm list` reports `connect ECONNREFUSED` until vminfod is listening

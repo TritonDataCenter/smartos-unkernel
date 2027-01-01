@@ -36,6 +36,10 @@ export function guest(cpu, trace, argv = ['/sbin/init'], readLine) {
             runtime.kernel = sys;
             const servers = new Map();
             if (runtime.mountUsr) runtime.usrStatus = sys.shellUsr();
+            if (runtime.multi && runtime.mountUsr) {
+                const status = sys.shellRun();
+                if (status) throw Error('Could not mount /var/run (errno ' + -status + ')');
+            }
             if (runtime.multi && runtime.mountUsr && readLine) {
                 runtime.terminals = new Terminals(runtime, (port, pid) =>
                     execute(runtime.vm, sys, runtime.image, interpreter, trace, argv,
