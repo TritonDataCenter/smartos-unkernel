@@ -2,6 +2,7 @@
 #define sigcld_repost boot_sigcld_repost
 #include <syscall/sigaction.c>
 #undef sigcld_repost
+#include <syscall/sigaltstack.c>
 #include <sys/syscall.h>
 
 extern int syscall_errno(void);
@@ -40,6 +41,10 @@ signal_call(int call, int which, uint32_t set, uint32_t old)
 	int rc;
 	switch (call) {
 	case SYS_sigpending: rc = sigpending(which, in); break;
+	case SYS_sigaltstack:
+		rc = curproc->p_model == DATAMODEL_LP64 ?
+		    sigaltstack(in, out) : sigaltstack32(in, out);
+		break;
 	case SYS_sigaction:
 		rc = curproc->p_model == DATAMODEL_LP64 ?
 		    sigaction(which, in, out) : sigaction32(which, in, out);

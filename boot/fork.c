@@ -160,6 +160,7 @@ fork32(int op, unsigned flags)
 	slot->parent = boot_slot;
 	slot->lwp.lwp_thread = curthread;
 	slot->lwp.lwp_procp = p;
+	slot->lwp.lwp_sigaltstack = curthread->t_lwp->lwp_sigaltstack;
 	p->p_sibling = parent->p_child;
 	if (p->p_sibling)
 		p->p_sibling->p_psibling = p;

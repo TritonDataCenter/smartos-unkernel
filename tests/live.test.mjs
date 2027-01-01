@@ -156,6 +156,40 @@ test('native libc gets LP64 stack bounds, registration and rlimits', pi, async (
     }});
 });
 
+test('alternate signal stack is inherited on fork and disabled on exec', pi, async () => {
+    const {vm} = guest(cpu);
+    const page = new Uint32Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 1024);
+    await run({vm, enter(sys) {
+        function alt(set, old) {
+            let result;
+            const probe = {ax: () => 97n, result32: r => result = r};
+            assert.ok(processCall(probe, sys, [set, old]));
+            return result;
+        }
+        assert.equal(alt(0, 4096), 0);
+        assert.equal(page[2], 2); // SS_DISABLE
+        page.set([4096, 128, 0]);
+        assert.equal(alt(4096, 0), -12);
+        page[1] = 4096;
+        assert.equal(alt(4096, 0), 0);
+        assert.equal(sys.fork32(0, 0), 2);
+        assert.equal(alt(0, 4128), 0);
+        assert.deepEqual([...page.slice(8, 11)], [4096, 4096, 0]);
+        sys.commitExec(64);
+        assert.equal(alt(0, 4128), 0);
+        assert.equal(page[12], 2);
+        assert.equal(alt(8192, 0), -14);
+        page.set([4096, 0, 4096, 0, 0, 0]);
+        assert.equal(alt(4096, 4096), 0);
+        assert.equal(page[4], 2);
+        assert.equal(alt(0, 4096), 0);
+        assert.deepEqual([...page.slice(0, 5)], [4096, 0, 4096, 0, 0]);
+        sys.finishChild(0);
+        assert.equal(alt(0, 4096), 0);
+        assert.deepEqual([...page.slice(0, 3)], [4096, 4096, 0]);
+    }});
+});
+
 test('stock init launches configd and checkpoints the archive repository byte for byte', pi, async () => {
     const calls = [], times = [], lwps = [], ports = [], unmaps = [];
     const runtime = guest(cpu, (_, call, args) => {

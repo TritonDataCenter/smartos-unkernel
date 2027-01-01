@@ -86,6 +86,7 @@ run_process(void)
 	t->t_tid = p->p_lwpid;
 	t->t_forw = t->t_back = t;
 	CPU->cpu_lwp = t->t_lwp = &initial;
+	initial.lwp_sigaltstack.ss_flags = SS_DISABLE;
 	console_init();
 	lwp_start();
 	enter_user();

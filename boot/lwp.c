@@ -66,6 +66,7 @@ lwp_reset(void)
 	curthread->t_tid = curproc->p_lwpid = 1;
 	curproc->p_lwpcnt = curproc->p_lwprcnt = 1;
 	CPU->cpu_lwp = curthread->t_lwp = groups[boot_slot].initial;
+	curthread->t_lwp->lwp_sigaltstack = (stack_t){ .ss_flags = SS_DISABLE };
 	lwp_start();
 }
 
@@ -110,6 +111,7 @@ create_lwp(uint32_t addr, unsigned flags, uint32_t out)
 	struct group *g = &groups[boot_slot];
 	struct context *c = &g->slots[id - 1];
 	c->lwp = &g->extra[id - 2];
+	c->lwp->lwp_sigaltstack = (stack_t){ .ss_flags = SS_DISABLE };
 	c->lwp->lwp_thread = curthread;
 	c->lwp->lwp_procp = curproc;
 	c->flags = flags;

@@ -479,7 +479,10 @@ fork1 libc suspends the main LWP while it waits for the repository.
 ### Signal setup
 
 The startup process uses illumos sigaction32, setsigact, sigpending,
-sigprocmask and lwp_sigmask. Masks are reflected in GETCONTEXT. The
+sigprocmask and lwp_sigmask. Both ABIs use the illumos sigaltstack
+syscall to query and register a per-thread stack. Fork inherits it and
+exec disables it. Delivery on an alternate stack remains unsupported.
+Masks are reflected in GETCONTEXT. The
 guest maps one schedctl page at 0x50000000 per VM. Per-LWP slots
 expose cooperative dispatch state and the libc park flag. This avoids
 libc's fallback self-wakeup loop. Scheduling class controls return
