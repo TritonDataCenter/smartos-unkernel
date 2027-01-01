@@ -1,3 +1,5 @@
+import {rustTools} from './rust-image.mjs';
+
 export const release = '20261207T202507Z';
 export const url = 'https://us-central.manta.mnx.io/Joyent_Dev/public/SmartOS/' +
     release + '/platform-release-20261207-' + release + '.tgz';
@@ -62,10 +64,12 @@ const hashes = [
     'eb4e7b20e5809532d9767edbd410d3a54e74f77eb42682ff5ef17d5418fffd81',
 ];
 
+export const official = {release, url, size, start, length, hashes};
+
 // Authenticate each block before it enters the decompressor. WebCrypto
 // needs contiguous input. Hashing smaller blocks avoids a second copy of
 // the entire compressed release and lets us unpack as we download.
-function verify(report) {
+function verify(report, {size, hashes}) {
     let position = 0, index = 0, used = 0;
     let block = new Uint8Array(blockSize);
     return new TransformStream({
@@ -96,7 +100,7 @@ function verify(report) {
 
 // Keep only boot_archive, in Blob parts the worker can slice. Never
 // materialize the full decompressed tar or extract paths to a filesystem.
-async function bootArchive(stream, signal) {
+async function bootArchive(stream, signal, {release, start, length}) {
     const name = 'platform-' + release + '/i86pc/amd64/boot_archive';
     const header = new Uint8Array(512);
     const parts = [];
@@ -132,7 +136,8 @@ async function bootArchive(stream, signal) {
     return new File(parts, 'SmartOS ' + release);
 }
 
-export async function downloadRelease(signal, report, request = fetch) {
+export async function downloadRelease(signal, report, request = fetch, image = rustTools) {
+    const {size, url} = image;
     const response = await request(url, {credentials:'omit', cache:'no-store', referrerPolicy:'no-referrer',
         redirect:'error', signal});
     if (!response.ok || !response.body) throw Error('Download failed (' + response.status + ')');
@@ -141,6 +146,6 @@ export async function downloadRelease(signal, report, request = fetch) {
         await response.body.cancel();
         throw Error('Unexpected download size');
     }
-    const tar = response.body.pipeThrough(verify(report)).pipeThrough(new DecompressionStream('gzip'));
-    return bootArchive(tar, signal);
+    const tar = response.body.pipeThrough(verify(report, image)).pipeThrough(new DecompressionStream('gzip'));
+    return bootArchive(tar, signal, image);
 }

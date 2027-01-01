@@ -2,13 +2,14 @@ import test from 'node:test';
 import {createHash} from 'node:crypto';
 import {createReadStream} from 'node:fs';
 import assert from 'node:assert/strict';
-import {downloadRelease, url} from '../release.mjs';
+import {rustTools} from '../rust-image.mjs';
+import {downloadRelease, official} from '../release.mjs';
 
 test('public SmartOS download uses a pinned HTTPS release and rejects unexpected responses', async () => {
     const {signal} = new AbortController();
     const get = response => downloadRelease(signal, () => {}, (path, options) => {
-        assert.equal(path, url);
-        assert.match(path, /^https:\/\/us-central\.manta\.mnx\.io\/.*20261207T202507Z\.tgz$/);
+        assert.equal(path, rustTools.url);
+        assert.match(path, /^https:\/\/us-central\.manta\.mnx\.io\/.*rust-tools-20270101-59680bf107b2\.tgz$/);
         assert.deepEqual(options, {credentials:'omit', cache:'no-store', referrerPolicy:'no-referrer',
             redirect:'error', signal});
         return response;
@@ -45,6 +46,17 @@ test('cancelling a stalled download propagates to the response stream', async ()
     await cancelled.promise;
 });
 
+const testImage = process.env.SMARTOS_RUST_TGZ;
+test('the default download yields the locked Rust test archive', {skip: !testImage}, async () => {
+    const {signal} = new AbortController();
+    const image = await downloadRelease(signal, () => {}, () =>
+        new Response(createReadStream(testImage, {highWaterMark: 131071})));
+    assert.equal(image.size, 389120000);
+    const hash = createHash('sha256');
+    for await (const bytes of image.stream()) hash.update(bytes);
+    assert.equal(hash.digest('hex'), '59680bf107b26ab06c06f17309b59a6b2a31057d08399fecb547e98316536fdf');
+});
+
 const archive = process.env.SMARTOS_TGZ;
 test('extract the exact UFS image across uneven network chunks', {skip: !archive}, async () => {
     const gzip = createHash('sha256'), ufs = createHash('sha256');
@@ -58,7 +70,7 @@ test('extract the exact UFS image across uneven network chunks', {skip: !archive
             gzip.update(bytes);
             yield bytes;
         }
-    })()));
+    })()), official);
     assert.equal(blocks, 53);
     assert.equal(gzip.digest('hex'), '8308a72c2730c7dd90201e756c271d68c3d4ff1b6d11098871f2151a97d82e80');
     assert.equal(image.size, 368640000);

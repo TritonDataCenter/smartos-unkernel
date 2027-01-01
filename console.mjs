@@ -1,6 +1,6 @@
 import {dataDisk, forgetDisk, limitHeap, directShell, heapSize, networkStatus, show, verbose, wispUrl} from './desktop/window.mjs';
 
-import {downloadRelease} from './release.mjs';
+import {downloadRelease, official} from './release.mjs';
 
 const $ = id => document.getElementById(id);
 const input = document.querySelector('input[type=file]');
@@ -286,6 +286,7 @@ function cancelTransfer(message = '') {
     transfer?.abort();
     transfer = undefined;
     $('download').textContent = message;
+    $('official').disabled = false;
     $('demo').disabled = false;
     $('cancel').hidden = true;
 }
@@ -296,12 +297,14 @@ $('demo').onclick = async () => {
     const report = message => {
         if (controller === transfer) $('download').textContent = message;
     };
+    $('official').disabled = true;
     $('demo').disabled = true;
     $('cancel').hidden = false;
     markStartup(true);
     report('Connecting to SmartOS…');
     try {
-        const image = await downloadRelease(controller.signal, report);
+        const image = await downloadRelease(controller.signal, report, fetch,
+            $('official').checked ? official : undefined);
         if (controller !== transfer) return;
         transfer = undefined;
         file = image;

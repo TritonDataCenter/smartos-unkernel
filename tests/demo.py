@@ -19,13 +19,16 @@ with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server, sync_playwright()
         expect(demo).to_be_in_viewport()
         expect(page.locator("#pick")).to_be_in_viewport()
         assert all(r.url.startswith(page.url) for r in requests)
+        expect(page.locator('#official')).not_to_be_checked()
         demo.click()
+        expect(page.locator('#official')).to_be_disabled()
         expect(page.locator("#cancel")).to_be_visible()
         page.reload()
         expect(page.locator("#download")).to_contain_text("Startup was interrupted")
         demo.click()
         page.locator("#cancel").click()
         expect(demo).to_be_enabled()
+        expect(page.locator('#official')).to_be_enabled()
         page.reload()
         expect(page.locator("#download")).to_be_empty()
         demo.click()
@@ -52,7 +55,10 @@ with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server, sync_playwright()
                             ('prstat -c -Z 1 1', 'ZONEID'), ('zfs list', 'no datasets available'),
                             ('file /sbin/ifconfig', 'ELF 32-bit'), ('df -k / /usr', 'lofi@1:disk'), ('find /etc -name release', '/etc/release'),
                             ('ls -l', 'bin -> usr/bin'), ('uname -a', 'SunOS unkernel'),
-                            ('grep SmartOS /etc/release', '20261207T202507Z'),
+                            ('grep SmartOS /etc/release', '20261227T152814Z'),
+                            ('imgadm --version', 'imgadm 3.9.5'),
+                            ('imgadm sources', 'https://images.smartos.org'),
+                            ('imgadm list; echo list-status=$?', 'list-status=0'),
                             ('print $((6*7))', '42'), ('cd /etc', None), ('pwd', '\n/etc\n'),
                             ('ls sock2path.d', 'driver%2Fnetwork%2Fbpf')]:
             page.locator('#command').fill(line)
@@ -72,21 +78,16 @@ with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server, sync_playwright()
         command.fill('print interrupted=$?')
         command.press('Enter')
         expect(output).to_contain_text('interrupted=130')
-        # The guest loads Node and runs its own zoneadm and zfs children.
-        # Slow browsers can exceed a single watchdog interval.
-        command.fill("imgadm import 2f1dc911-6401-4fa4-8e9d-67ea2e39c271")
+        # Offline shell with no imported pool. Check that the command
+        # fails cleanly and returns control without a stopped guest.
+        command.fill("imgadm import 2f1dc911-6401-4fa4-8e9d-67ea2e39c271; echo import-status=$?")
         command.press("Enter")
-        expect(page.locator("#state")).to_contain_text("M instructions", timeout=30000)
-        expect(output).to_contain_text("getaddrinfo ENOTFOUND", timeout=180000)
-        command.fill("print import-status=$?")
-        command.press("Enter")
-        expect(output).to_contain_text("import-status=1")
+        expect(output).to_contain_text("import-status=1", timeout=30000)
         # WebKit reports FileReaderSync reads from the local archive as blob URLs.
         local = (page.url, 'blob:' + page.url)
         external = [r for r in requests if not r.url.startswith(local)]
         assert external and all(r.method == 'GET' and r.url ==
-            'https://us-central.manta.mnx.io/Joyent_Dev/public/SmartOS/20261207T202507Z/'
-            'platform-release-20261207-20261207T202507Z.tgz' for r in external)
+            'https://us-central.manta.mnx.io/nick.wilkens@mnxsolutions.com/public/try-smartos/experimental/smartos-browser-only-rust-tools-20270101-59680bf107b2.tgz' for r in external)
         print(browser.version, 'verified release download, cancellation and shell commands')
         browser.close()
     finally:

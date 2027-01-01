@@ -255,15 +255,19 @@ distributing a combined build.
 
 Go to http://127.0.0.1:8048/ to run early startup in a fresh worker.
 Choose **Download and start shell** for the standalone Korn shell.
-This fetches the [official 20261207T202507Z release](https://us-central.manta.mnx.io/Joyent_Dev/public/SmartOS/20261207T202507Z/index.html)
-directly from SmartOS over HTTPS (210 MiB). To limit startup memory on
+The default fetches the [January 1 Rust tools test image](https://us-central.manta.mnx.io/nick.wilkens@mnxsolutions.com/public/try-smartos/experimental/smartos-browser-only-rust-tools-20270101-59680bf107b2.tgz)
+(223 MiB). This is a disposable browser archive with a locked root password
+and unreleased ZFS changes. Do not install it on a host or use it with
+bhyve. It contains only the boot archive from platform 20261227T152814Z.
+The checkbox selects the [official December 7 release](https://us-central.manta.mnx.io/Joyent_Dev/public/SmartOS/20261207T202507Z/index.html)
+(210 MiB). To limit startup memory on
 mobile Safari, the app checks each successive 4 MiB block against its
 pinned SHA-256 before streaming it into the gzip decoder. Only the boot
 archive is retained. The app waits for the entire verified stream before
-starting the shell. The block hashes and tar offset in release.mjs are
-specific to this PI. To check them against the original release and the
-expected UFS image, run `SMARTOS_TGZ=build/public-platform.tgz node --test
-tests/release.test.mjs` with a local copy of the official download.
+starting the shell. Each download has independent block hashes and tar
+offsets in rust-image.mjs and release.mjs. To check both UFS images, run
+`SMARTOS_RUST_TGZ=/path/to/test.tgz SMARTOS_TGZ=build/public-platform.tgz
+node --test tests/release.test.mjs` with local copies of the two downloads.
 
 The transfer is opt-in and cancellable. No PI is bundled in build/site.
 Where session storage is available, a flag lets the tab explain a reload
