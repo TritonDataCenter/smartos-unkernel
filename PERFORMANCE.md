@@ -48,7 +48,7 @@ kwemu handles code invalidation and interprets blocks it cannot compile.
 The wasm32 compatibility worker keeps the interpreter.
 
 Building the native CPU with the JIT increases its uncompressed size from
-about 792 KiB to 1.9 MiB. The worker loads it in parallel with the kernel.
+about 792 KiB to 1.8 MiB after lowering. The worker loads it in parallel with the kernel.
 The extra work is most useful for sustained computation. In two local
 runs per mode with the decoded segment cache and the same platform image,
 `imgadm --version` took 12.80 and 12.95 seconds with the interpreter,
@@ -78,3 +78,27 @@ work. Writable mappings and timezone reloads remain unsupported.
 The same listing now retires roughly 8.3 million instructions with
 fewer than 4,000 dispatcher trips. The test checks successful counter
 opens across the listing, independently of machine speed.
+
+### CPU memory indices
+
+The CPU needs about 299 MiB of linear memory per process. Binaryen lowers
+its memory and function table indices to 32 bits so the engine can use
+cheaper bounds checks. The JIT host requests the same memory type for
+generated modules. The kernel still has its independent memory64 heap.
+The guest page table and x86 registers retain their full widths. The
+separate two-CPU build keeps its shared memory64 configuration.
+
+With the same `tzsync` implementation, two runs per configuration in
+memory64, lowered, lowered, memory64 order gave the following timings
+in milliseconds. Each run used a new shell. Both directory listings
+retired exactly the same instruction counts in either configuration.
+
+| Command | CPU memory64 | CPU lowered |
+| --- | ---: | ---: |
+| `ls -la /usr/bin >/dev/null` | 206, 205 | 185, 186 |
+| Repeat listing | 175, 181 | 159, 160 |
+| `imgadm --version` | 7263, 7185 | 5920, 5813 |
+
+The guest's Node runtime still executes about 940 million x86 instructions
+to run `imgadm --version`. Samples span thousands of guest functions and
+regions, including the V8 scanner, parser and property lookup code.

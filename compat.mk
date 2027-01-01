@@ -11,7 +11,9 @@ build/boot32.wasm: build/boot.wasm $(WASM_OPT) compat.mk
 	$(WASM_OPT) $< --memory64-lowering --asyncify \
 	    --pass-arg=asyncify-imports@host.enter,host.park,host.idle,host.block -o $@
 
-build/cpu32.wasm: build/cpu.wasm $(WASM_OPT) compat.mk
+# The CPU has a fixed per-process memory below 4 GiB even with a large
+# kernel heap. The native JIT and compatibility interpreter both fit.
+build/cpu32.wasm build/cpu-jit32.wasm: build/%32.wasm: build/%.wasm $(WASM_OPT) compat.mk
 	$(WASM_OPT) $< --memory64-lowering -o $@
 
 site: build/boot32.wasm build/cpu32.wasm

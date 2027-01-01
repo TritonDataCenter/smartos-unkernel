@@ -52,6 +52,27 @@ for (const bits of [32, 64]) {
     });
 }
 
+test('lowered JIT keeps high amd64 code and data distinct from low addresses', () => {
+    const vm = create();
+    assert.equal(typeof vm.__indirect_function_table.length, 'number');
+    const entry = 0x100001000n;
+    const code = vm.map(entry, 5);
+    const data = vm.map(0x100002000n, 6);
+    const low = vm.map(0x2000n, 6);
+    assert.ok(code && data && low);
+    // movabs $0x100002000, %rsi then loop over addl $1, (%rsi)
+    const bytes = [0x48, 0xbe, 0, 0x20, 0, 0, 1, 0, 0, 0, 0x83, 0x06, 1, 0xeb, 0xfb];
+    new Uint8Array(vm.memory.buffer, Number(code), bytes.length).set(bytes);
+    assert.equal(vm.start(entry, 0n, 64), 1);
+    assert.equal(vm.run(400001), 0);
+    assert.ok(vm.jit.live > 0);
+    assert.equal(vm.jit.failed, 0);
+    assert.equal(vm.pc(), entry + 10n);
+    const view = new DataView(vm.memory.buffer);
+    assert.equal(view.getUint32(Number(data), true), 200000);
+    assert.equal(view.getUint32(Number(low), true), 0);
+});
+
 test('amd64 LWPs share translated code and keep separate registers', () => {
     const vm = create();
     loop(vm, 1);
@@ -71,7 +92,7 @@ test('amd64 LWPs share translated code and keep separate registers', () => {
 test('missing JIT asset falls back to the native interpreter', async t => {
     const warning = t.mock.method(console, 'warn', () => {});
     const fallback = await cpuFactory(true, name => {
-        if (name === 'cpu-jit') throw Error('offline');
+        if (name === 'cpu-jit32') throw Error('offline');
         return module(name);
     });
     assert.equal(warning.mock.callCount(), 1);

@@ -35,7 +35,9 @@ source. Run `npm audit --prefix compat` to check the browser build dependency.
 
 The worker probes for 64-bit tables, memory64 and JavaScript Promise
 Integration (JSPI). When all three are present it loads boot.wasm and
-cpu-jit.wasm with up to 8 GiB of kernel heap. The native worker uses
+cpu-jit32.wasm with up to 8 GiB of kernel heap. Only the CPU module's
+WebAssembly indices are 32-bit. Guest code and data addresses remain
+64-bit for amd64 processes. The native worker uses
 kwemu's JIT for hot x86 blocks. If the JIT assets fail to load, it
 falls back to the cpu.wasm interpreter. Run `make test-jit` to verify
 the packaged modules. See [performance measurements](PERFORMANCE.md).

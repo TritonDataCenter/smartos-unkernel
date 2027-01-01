@@ -39,12 +39,12 @@ audit: $(HEADERS)
 	$(CLANG) $(BOOT_FLAGS) --analyze -Xanalyzer -analyzer-output=text $(BOOT_LOCAL)
 
 .PHONY: site serve probe
-site: all build/cpu-jit.wasm
+site: all build/cpu-jit32.wasm
 	mkdir -p build/site/boot build/site/desktop
 	cp desktop/coast.jpg desktop/screen.css desktop/window.mjs build/site/desktop/
 	node compat/disk.mjs "$(KW)" build/site/unkernel
 	cp boot/smp.mjs boot/peer.mjs boot/jit.mjs boot/storage.mjs boot/block.mjs boot/transport.mjs boot/start.mjs boot/continuations.mjs boot/stacks.mjs boot/worker.mjs boot/complete.mjs build/site/boot/
-	cp index.html wisp.mjs release.mjs image.mjs spawn.mjs console.mjs process.mjs exec.mjs archive.mjs build/cpu-jit.wasm build/cpu.wasm build/kernel.wasm build/boot.wasm build/boot32.wasm build/cpu32.wasm build/site/
+	cp index.html wisp.mjs release.mjs image.mjs spawn.mjs console.mjs process.mjs exec.mjs archive.mjs build/cpu-jit32.wasm build/cpu.wasm build/kernel.wasm build/boot.wasm build/boot32.wasm build/cpu32.wasm build/site/
 
 serve: site
 	python3 -m http.server 8048 --bind 127.0.0.1 --directory build/site
