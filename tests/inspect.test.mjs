@@ -66,7 +66,7 @@ test('a receive stays on its writer until the last chunk or cancellation', async
     // A zfs list subprocess can check free space between pipe refills,
     // even when the inspector would normally export a busy writer.
     const stats = request.slice();
-    for (const op of [1, 2, 3, 4, 5, 6, 8, 9, 10, 14]) {
+    for (const op of [1, 2, 3, 4, 5, 6, 8, 9, 10, 14, 15]) {
         stats[0] = op;
         assert.equal(pool.needsExport(() => stats), false);
         assert.equal(await pool.query(() => stats), 0);

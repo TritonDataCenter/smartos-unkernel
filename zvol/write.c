@@ -199,6 +199,14 @@ zpl_write(struct zvol_query *q)
 	int error = dmu_objset_own(dataset, DMU_OST_ZFS, B_FALSE, B_TRUE, &tag, &os);
 	if (error)
 		return error;
+	/* A received ZPL v5 filesystem can contain legacy znodes alongside
+	 * SA objects. Never apply any legacy mutation to either kind. */
+	uint64_t version;
+	error = zap_lookup(os, MASTER_NODE_OBJ, ZPL_VERSION_STR, 8, 1, &version);
+	if (error || version != ZPL_VERSION_2) {
+		dmu_objset_disown(os, B_TRUE, &tag);
+		return error ? error : EROFS;
+	}
 	struct zvol_stat old = {0};
 	error = resolve_path(os, path, &old);
 	if (q->op == ZQ_LINK) {

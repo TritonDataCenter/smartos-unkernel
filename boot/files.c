@@ -1094,7 +1094,7 @@ ordinary:
 			if ((error = lookup(name, &st, 0)) != 0)
 				return -error;
 			if (zpl_path(name))
-				return -EINVAL;
+				return zpl_readlink(name, b, c);
 			return boot_readlink(st.st_ino, st.st_dev, b, c);
 		}
 		const char *path = boot_executable();

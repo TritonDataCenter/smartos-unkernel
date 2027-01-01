@@ -89,14 +89,15 @@ child_mount(const char *src, const char *dst, unsigned flags, int automatic)
 		return -EIO;
 	if (q.error)
 		return -q.error;
-	if (!S_ISDIR(q.zp.mode) || q.zp.nomount == ZPL_NEVER ||
-	    (automatic && q.zp.nomount == ZPL_MANUAL))
+	unsigned policy = q.zp.nomount & ~ZPL_READONLY;
+	if (!S_ISDIR(q.zp.mode) || policy == ZPL_NEVER ||
+	    (automatic && policy == ZPL_MANUAL))
 		return -EINVAL;
 	struct child_mount *m = children;
 	while (m->len)
 		m++;
 	m->len = strlcpy(m->path, dst, sizeof (m->path));
-	m->readonly = zpl_readonly() || (flags & MS_RDONLY);
+	m->readonly = zpl_readonly() || (q.zp.nomount & ZPL_READONLY) || (flags & MS_RDONLY);
 	count++;
 	return 0;
 }

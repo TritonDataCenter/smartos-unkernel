@@ -34,6 +34,7 @@ extern int zpl_mkdir(const char *, unsigned);
 extern void zpl_restore_children(void);
 extern size_t zpl_mount_rows(char *);
 extern int zpl_stat(const char *, struct stat64_32 *);
+extern int zpl_readlink(const char *, uint32_t, unsigned);
 extern int zpl_access(const char *, const struct stat64_32 *, unsigned, int);
 extern int zpl_statfs(const char *, uint32_t, int);
 extern int zpl_open(const char *, unsigned, unsigned, struct stat64_32 *);

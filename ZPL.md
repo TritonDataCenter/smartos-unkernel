@@ -176,7 +176,21 @@ downloads, run the following after make site. Point BASE_ZFS at the
 trusted base-64-lts 24.4.1 gzip stream and PI at the unpacked browser
 archive. Node decompresses the file and hands the stream to the isolated
 writer. The test uses a fresh sparse disk and checks the saved snapshot
-GUID in a new guest. It does not mount the base image or boot a zone.
+GUID in a new guest. It then clones the snapshot, checks the mount in a
+fresh kernel, reads the SmartOS release file and verifies that creating
+a file fails with a read-only filesystem error.
+
+Received ZPL v5 children use the guest libzpool system attribute (SA)
+table and mount read-only, including clones. For example, after receiving
+the pinned stream as zones/base, run
+
+    zfs clone zones/base@snap89562 zones/readback
+    cat /zones/readback/root/etc/release
+
+Directory traversal, regular file reads and readlink on SA objects
+are available. For example, readlink /zones/readback/root/etc/hosts
+returns inet/hosts. Following links, modifying SA files and booting
+the image as a zone are still unsupported. The browser-created ZPL v2 datasets remain writable.
 
     BASE_ZFS=build/base-64-lts.zfs.gz PI=/path/to/boot_archive node --experimental-wasm-jspi --test tests/base-receive.test.mjs
 

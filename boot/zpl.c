@@ -336,6 +336,19 @@ zpl_stat(const char *name, struct stat64_32 *st)
 	return err;
 }
 
+/* Return the link bytes verbatim. A short read is not NUL-terminated. */
+int
+zpl_readlink(const char *name, uint32_t buf, unsigned len)
+{
+	int error = request(ZQ_READLINK, name, 0, 0, 0);
+	if (error)
+		return -error;
+	if (q.size > sizeof (q.packed))
+		return -EIO;
+	unsigned n = MIN(len, q.size);
+	return copyout(q.packed, (void *)(uintptr_t)buf, n) ? -EFAULT : (int)n;
+}
+
 /* The supported ZPL v2 objects have trivial ACLs derived from mode.
  * Descriptor I/O keeps the access granted at open, including after fork. */
 int

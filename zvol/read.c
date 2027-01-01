@@ -1,4 +1,4 @@
-/* Resolve paths in the dedicated ZPL v2 root. Reject unsupported object
+/* Resolve paths in legacy and read-only SA filesystems. Reject other object
  * types before reading their bonus data as a legacy znode. */
 #include <sys/types.h>
 #include <sys/param.h>
@@ -13,6 +13,7 @@
 #include <sys/dsl_destroy.h>
 #include "device.h"
 #include "staging.h"
+#include "sa.h"
 
 static int
 stat_inode(objset_t *os, uint64_t id, struct zvol_stat *st)
@@ -21,8 +22,11 @@ stat_inode(objset_t *os, uint64_t id, struct zvol_stat *st)
 	int error = dmu_object_info(os, id, &info);
 	if (error)
 		return error;
-	if ((info.doi_type != DMU_OT_DIRECTORY_CONTENTS && info.doi_type != DMU_OT_PLAIN_FILE_CONTENTS) ||
-	    info.doi_bonus_type != DMU_OT_ZNODE || info.doi_bonus_size < sizeof (znode_phys_t))
+	if (info.doi_type != DMU_OT_DIRECTORY_CONTENTS && info.doi_type != DMU_OT_PLAIN_FILE_CONTENTS)
+		return ENOTSUP;
+	if (info.doi_bonus_type == DMU_OT_SA)
+		return stat_sa(os, id, info.doi_type, st);
+	if (info.doi_bonus_type != DMU_OT_ZNODE || info.doi_bonus_size < sizeof (znode_phys_t))
 		return ENOTSUP;
 	dmu_buf_t *db;
 	if ((error = dmu_bonus_hold(os, id, st, &db)) != 0)
@@ -65,7 +69,7 @@ resolve_path(objset_t *os, const char *path, struct zvol_stat *st)
 		return ENOENT;
 	uint64_t version, id;
 	int error = zap_lookup(os, MASTER_NODE_OBJ, ZPL_VERSION_STR, 8, 1, &version);
-	if (error || version != ZPL_VERSION_2)
+	if (error || (version != ZPL_VERSION_2 && version != ZPL_VERSION_SA))
 		return ENOTSUP;
 	error = zap_lookup(os, MASTER_NODE_OBJ, ZFS_ROOT_OBJ, 8, 1, &id);
 	while (!error) {
@@ -226,6 +230,14 @@ zpl_query(struct zvol_query *q)
 		q->zp.nomount = !strcmp(mount, "none") ? ZPL_NEVER : ZPL_AUTO;
 		if (!q->zp.nomount && canmount != ZFS_CANMOUNT_ON)
 			q->zp.nomount = canmount == ZFS_CANMOUNT_NOAUTO ? ZPL_MANUAL : ZPL_NEVER;
+		if (!*path) {
+			uint64_t version;
+			error = zap_lookup(os, MASTER_NODE_OBJ, ZPL_VERSION_STR, 8, 1, &version);
+			if (!error && version == ZPL_VERSION_SA)
+				q->zp.nomount |= ZPL_READONLY;
+		}
+	} else if (!error && q->op == ZQ_READLINK) {
+		error = readlink_sa(os, q);
 	} else if (!error && q->op == ZQ_READDIR) {
 		error = read_dir(os, q);
 	} else if (!error && q->op == ZQ_READ) {
@@ -245,20 +257,27 @@ zpl_query(struct zvol_query *q)
 	return error;
 }
 
-/* zfs_get_zplprop reads these master-node entries. ZPL v2 predates the
- * case, normalization and UTF-8 controls and uses the illumos defaults. */
+/* Match zfs_get_zplprop's master-node names and missing defaults. */
 int
 zpl_properties(objset_t *os, nvlist_t **out)
 {
 	uint64_t version;
 	int error = zap_lookup(os, MASTER_NODE_OBJ, ZPL_VERSION_STR, 8, 1, &version);
-	if (error || version != ZPL_VERSION_2)
+	if (error || (version != ZPL_VERSION_2 && version != ZPL_VERSION_SA))
 		return ENOTSUP;
 	if ((error = nvlist_alloc(out, NV_UNIQUE_NAME, 0)) ||
-	    (error = nvlist_add_uint64(*out, "version", version)) ||
-	    (error = nvlist_add_uint64(*out, "normalization", 0)) ||
-	    (error = nvlist_add_uint64(*out, "utf8only", 0)) ||
-	    (error = nvlist_add_uint64(*out, "casesensitivity", ZFS_CASE_SENSITIVE)))
+	    (error = nvlist_add_uint64(*out, "version", version)))
 		return error;
+	const char *names[] = {"normalization", "utf8only", "casesensitivity"};
+	for (unsigned i = 0; i < ARRAY_SIZE(names); i++) {
+		uint64_t value;
+		error = zap_lookup(os, MASTER_NODE_OBJ, names[i], 8, 1, &value);
+		if (error == ENOENT)
+			value = i == 2 ? ZFS_CASE_SENSITIVE : 0;
+		else if (error)
+			return error;
+		if ((error = nvlist_add_uint64(*out, names[i], value)))
+			return error;
+	}
 	return 0;
 }

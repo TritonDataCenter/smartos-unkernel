@@ -138,7 +138,7 @@ pack_reply(struct zvol_query *q, nvlist_t *out)
 static void
 read_request(struct zvol_query *q)
 {
-	if (q->op == ZQ_STAT || q->op == ZQ_READ || q->op == ZQ_READDIR) {
+	if (q->op == ZQ_STAT || q->op == ZQ_READ || q->op == ZQ_READDIR || q->op == ZQ_READLINK) {
 		extern int zpl_query(struct zvol_query *);
 		q->error = zpl_query(q);
 		return;

@@ -14,7 +14,7 @@ export function inspectPool(owner, run, writer = false) {
     const more = bytes => op(bytes) === 52;
     // imgadm queries available space from another process while sending.
     // Keep this whitelist in sync with the read paths in zvol/inspect.h.
-    const read = bytes => [1, 2, 3, 4, 5, 6, 8, 9, 10, 14].includes(op(bytes));
+    const read = bytes => [1, 2, 3, 4, 5, 6, 8, 9, 10, 14, 15].includes(op(bytes));
     let reply = Promise.withResolvers();
     const reader = guest(owner.create, undefined, ['/sbin/sh', '-c', '/sbin/zvolctl --inspect']);
     reader.mountUsr = true;

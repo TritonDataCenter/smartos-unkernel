@@ -99,4 +99,16 @@ test('receive a full SmartOS base image on a disposable pool', {
     }
     const result = await shell('zfs get -Hp -o value guid zones/base@snap89562');
     assert.equal(result.trim(), String(guid));
+    assert.equal((await shell('zfs get -Hp -o value version zones/base')).trim(), '5');
+    await shell('zfs clone zones/base@snap89562 zones/readback');
+    // A new guest reopens the disk and must enforce read-only access.
+    const mounts = await shell('cat /etc/mnttab');
+    assert.match(mounts, /^zones\/readback\s+\/zones\/readback\s+zfs\s+ro\s/m);
+    assert.equal((await shell('readlink /zones/readback/root/bin')).trim(), './usr/bin');
+    assert.equal((await shell('readlink /zones/readback/root/etc/hosts')).trim(), 'inet/hosts');
+    assert.equal((await shell('readlink /zones/readback/root/etc/release || echo regular')).trim(), 'regular');
+    const release = 'cat /zones/readback/root/etc/release';
+    assert.match(await shell(release), /SmartOS x86_64/);
+    assert.match(await shell('echo unsafe >/zones/readback/bad || echo refused'), /Read-only file system/);
+    assert.match(await shell(release), /SmartOS x86_64/);
 });
