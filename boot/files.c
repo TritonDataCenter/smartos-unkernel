@@ -473,6 +473,41 @@ boot_close_fd(unsigned fd)
 	return 0;
 }
 
+/* boot_ufs scans a directory from the beginning for every lookup.
+ * Avoid repeating that scan for stat, pathconf and ACL queries on the
+ * same immutable /usr files. Never cache a mutable or synthetic device,
+ * an unresolved lookup, or an entry before /usr has mounted. */
+static int
+metadata(uint32_t addr, char *name, struct stat64_32 *st, int follow)
+{
+	if (boot_volume(name) != USR_FS)
+		return lookup(addr, name, st, follow);
+	static struct entry {
+		char path[128];
+		struct stat64_32 st;
+	} cache[1024];
+	size_t len = strlen(name);
+	if (len >= sizeof (cache[0].path))
+		return lookup(addr, name, st, follow);
+	unsigned hash = 0;
+	for (size_t i = 0; i < len; i++)
+		hash = hash * 33 + (unsigned char)name[i];
+	struct entry *e = &cache[hash % 1024];
+	if ((!follow || !S_ISLNK(e->st.st_mode)) &&
+	    !strcmp(name, e->path)) {
+		*st = e->st;
+		return 0;
+	}
+	char path[sizeof (e->path)];
+	bcopy(name, path, len + 1);
+	int error = lookup(addr, name, st, follow);
+	if (!error && st->st_dev == USR_FS && !strcmp(name, path)) {
+		bcopy(path, e->path, len + 1);
+		e->st = *st;
+	}
+	return error;
+}
+
 /* The boot reader exposes only mode bits. Use the four base entries
  * from illumos fs_fab_acl. No named principals or default ACLs. */
 static int
@@ -909,7 +944,7 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t hig
 			door_stat(named_door(name), &st);
 			break;
 		}
-		error = ram_path(name) ? ram_stat(name, NULL, &st) : lookup(a, name, &st,
+		error = ram_path(name) ? ram_stat(name, NULL, &st) : metadata(a, name, &st,
 		    call != SYS_lstat && call != SYS_lstat64);
 		if (error)
 			return -error;

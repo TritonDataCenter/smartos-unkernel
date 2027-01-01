@@ -1373,6 +1373,27 @@ test('read-only /usr mount switches UFS devices and preserves root descriptors',
     }});
 });
 
+test('repeated /usr metadata queries preserve symlinks and the mount boundary', pi, async () => {
+    const {vm} = guest(cpu);
+    const page = new Uint8Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
+    const view = new DataView(page.buffer, page.byteOffset, page.length);
+    await run({vm, enter(sys) {
+        assert.equal(sys.shellUsr(), 0);
+        const inspect = (path, follow) => {
+            page.set(new TextEncoder().encode(path + '\0'));
+            assert.equal(sys.fileCall(follow ? 215 : 216, 4096, 4352), 0);
+            return [view.getUint32(256, true), view.getUint32(280, true) & 0xf000];
+        };
+        for (let i = 0; i < 3; i++) {
+            assert.deepEqual(inspect('/usr/bin/sh', false), [8, 0xa000]);
+            assert.deepEqual(inspect('/usr/bin/sh', true), [8, 0x8000]);
+            assert.deepEqual(inspect('/usr/../sbin/init', true), [1, 0x8000]);
+            assert.deepEqual(inspect('/usr/bin/i86/ksh93', false), [8, 0x8000]);
+            assert.deepEqual(inspect('/usr/bin/i86/ksh93', true), [8, 0x8000]);
+        }
+    }});
+});
+
 test('waitid can collect completed siblings by PID out of order', pi, async () => {
     const {vm} = guest(cpu);
     const view = new DataView(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);

@@ -102,3 +102,13 @@ retired exactly the same instruction counts in either configuration.
 The guest's Node runtime still executes about 940 million x86 instructions
 to run `imgadm --version`. Samples span thousands of guest functions and
 regions, including the V8 scanner, parser and property lookup code.
+
+## Directory metadata
+
+The standalone UFS reader scans directory entries from the first one
+on each lookup. Long listings request metadata for the same names via
+lstat, stat, pathconf and ACL calls. The boot instance now retains 1,024
+metadata records for canonical paths under the mounted read-only /usr,
+with a 127-byte path limit. Each hit checks the full pathname. A stat
+that follows links never uses a cached symlink as the target. Dynamic
+files, mount crossings, missing names and longer paths use normal lookup.
