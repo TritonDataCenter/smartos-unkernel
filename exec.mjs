@@ -111,7 +111,7 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
     let event, args, exitCode, limit, clocks = 0, origin = 0n, instructions = 0n;
     const promising = runtime?.promising ?? WebAssembly.promising;
     const diskCall = runtime?.disk && promising(sys.fileCall);
-    const zones = diskCall && runtime.zvol && !runtime.exchange;
+    const zones = diskCall && typeof runtime.zvol === 'boolean' && !runtime.exchange;
     if (zones && rootPid === 1 && runtime.disk.extents)
         await promising(sys.restoreZones)();
     const mounted = () => zones && sys.zplMounted();

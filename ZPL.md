@@ -1,6 +1,6 @@
 # Mounted pool root
 
-Select the dedicated ZFS disk on a fresh browser profile. On an empty disk run
+Select either disk in Storage and restart the guest. On an empty disk run
 
 ```sh
 zpool create zones c0t0d0

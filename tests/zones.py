@@ -15,11 +15,12 @@ def boot(context, url):
     page = context.new_page()
     page.goto(url)
     page.locator('#storage').click()
-    page.locator('#zfsDisk').check()
+    raw = bool(os.environ.get('RAW'))
+    page.locator('#dataDisk' if raw else '#zfsDisk').check()
     page.locator('#done').click()
     page.locator('input[type=file]').set_input_files(Path(os.environ['PI']).resolve(strict=True))
     expect(page.locator('#command')).to_be_focused(timeout=90000)
-    expect(page.locator('#steps')).to_contain_text('ZFS disk attached at /dev/dsk/c0t0d0')
+    expect(page.locator('#steps')).to_contain_text(('Raw' if raw else 'ZFS') + ' disk attached at /dev/dsk/c0t0d0')
     return page
 
 

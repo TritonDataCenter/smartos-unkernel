@@ -8,8 +8,13 @@
 #include "disk.h"
 #include "../zvol/device.h"
 
+/* Matches the disk roles passed by boot/start.mjs. Only a separate
+ * helper sees the ioctl exchange. Raw disks can host a pool but do
+ * not expose the volume creation shortcut. */
+enum { DISK_PLAIN, DISK_ZFS, DISK_READER, DISK_WRITER, DISK_RAW };
 static int zvol, blank, verified;
-int zvol_writer(void) { return zvol == 3; }
+static int pool_disk(void) { return zvol == DISK_ZFS || zvol == DISK_RAW; }
+int zvol_writer(void) { return zvol == DISK_WRITER; }
 
 static uint64_t capacity;
 static uint8_t buffer[65536];
@@ -20,17 +25,18 @@ extern int block_io(unsigned, uint64_t, void *, unsigned);
 
 __attribute__((export_name("attachDisk")))
 void
-attach_disk(uint64_t bytes, int dedicated, int empty)
+attach_disk(uint64_t bytes, int role, int empty)
 {
 	capacity = bytes;
-	zvol = dedicated;
-	blank = dedicated && empty;
+	zvol = role;
+	verified = 0;
+	blank = role && empty;
 }
 
 int
 zvol_command(const char *path)
 {
-	return zvol && !strcmp(path, "/sbin/zvolctl");
+	return zvol && zvol != DISK_RAW && !strcmp(path, "/sbin/zvolctl");
 }
 
 int
@@ -86,7 +92,7 @@ disk_stat(const char *path, struct stat64_32 *st)
 int
 zvol_active(void)
 {
-	return zvol == 1 && !blank;
+	return pool_disk() && !blank;
 }
 
 int
@@ -97,16 +103,21 @@ zvol_query(struct zvol_query *q)
 		return block_io(DISK_ACTIVE, 0, q, sizeof (*q));
 	}
 	int rc = block_io(DISK_QUERY, 0, q, sizeof (*q));
-	if (!rc && !q->error && q->op == ZQ_STAT && !strcmp(q->name, "/zones") &&
-	    S_ISDIR(q->zp.mode) && !q->zp.nomount)
-		verified = 1;
+	if (q->op == ZQ_STAT && !strcmp(q->name, "/zones")) {
+		/* A raw disk can contain arbitrary bytes. Leave the namespace
+		 * empty unless the read-only probe recognized our ZPL root. */
+		if (!rc && !q->error && S_ISDIR(q->zp.mode))
+			verified = !q->zp.nomount;
+		else if (zvol == DISK_RAW)
+			zvol = DISK_PLAIN;
+	}
 	return rc;
 }
 
 int
 zvol_mutate(struct zvol_query *q)
 {
-	if (zvol != 1)
+	if (!pool_disk())
 		return ENOTSUP;
 	if (q->op == ZQ_CREATE ? !blank : blank)
 		return q->op == ZQ_CREATE ? EEXIST : ENOENT;
@@ -146,7 +157,7 @@ disk_ioctl(unsigned cmd, uint32_t addr)
 	switch (cmd) {
 	case ZVOL_EXCHANGE: {
 		static struct zvol_query q;
-		if (zvol != 2 && zvol != 3)
+		if (zvol != DISK_READER && zvol != DISK_WRITER)
 			return -ENOTTY;
 		if (copyin(dst, &q, sizeof (q)))
 			return -EFAULT;
@@ -200,12 +211,15 @@ disk_io(int write, size_t *off, uint32_t addr, unsigned len)
 		if (n > sizeof (buffer))
 			n = sizeof (buffer);
 		void *ptr = (void *)(uintptr_t)(addr + done);
-		if (write && zvol == 2)
+		if (write && zvol == DISK_READER)
 			return -EROFS;
 		if (write && copyin(ptr, buffer, n))
 			return done ? (int)done : -EFAULT;
-		if (write)
+		if (write) {
+			if (zvol == DISK_RAW && blank)
+				zvol = DISK_PLAIN;
 			verified = blank = 0;
+		}
 		int rc = block_io(write ? DISK_WRITE : DISK_READ, *off, buffer, n);
 		if (rc)
 			return done ? (int)done : rc;

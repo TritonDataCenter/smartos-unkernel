@@ -874,8 +874,12 @@ kwdisk/smartos-data-v1. The browser charges for extent files as they
 grow. The 4 GiB capacity is not reserved and site data can be evicted.
 Every acknowledged write has passed a flush. The device also handles
 fsync, DKIOCFLUSHWRITECACHE, media information and 64-bit offsets.
-No filesystem is mounted on this disk. Raw writes can overwrite existing
-data. The disk does not yet provide a ZFS pool or a persistent /zones.
+A blank raw disk can also hold a [persistent /zones](ZPL.md) created
+by `zpool create zones c0t0d0`. Choose one use for each disk. Raw writes
+can destroy a pool. Pool creation refuses allocated disks even with
+`-f`. On restart a read-only probe checks for the browser pool before
+activating it. Unrecognized data stays available through the disk nodes.
+Run `RAW=1 PI=/path/to/boot_archive python3 tests/zones.py` to check this path.
 
 Run `make site`, then `PI=/path/to/boot_archive python3 tests/storage.py`
 with Playwright installed. Repeat with `BROWSER=webkit`. These tests
@@ -933,7 +937,7 @@ commands with the data disk enabled.
     zpool create -n zones c0t0d0
 
 On a blank disk the first three commands report an empty namespace.
-The last command is a dry run. With the separate ZFS disk attached,
+The last command is a dry run. With either blank browser disk attached,
 use the [stock create command](ZFS.md#create-a-pool-on-a-new-zfs-disk)
 to create the pool and [mount its root](ZPL.md).
 
@@ -947,7 +951,7 @@ python3 tests/zones.py` after `make site`. The test uses a disposable profile.
 
 The bootstrap initializes the SPA namespace lock and AVL tree. The
 `/dev/zfs` control node calls the illumos `zfs_ioc_pool_configs` handler,
-including its generation cookie and native nvlist packing. The dedicated disk routes creation and supported pool
+including its generation cookie and native nvlist packing. The attached disk routes creation and supported pool
 and dataset queries to an isolated guest libzpool instance. Unsupported
 ioctls return ENOTSUP. The disk checks also query swap usage through
 `A_SWAPCTL/SC_GETNSWP`. The guest has no swap devices. The writable helper runs

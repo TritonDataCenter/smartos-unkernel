@@ -68,10 +68,10 @@ with TemporaryDirectory() as profile, ThreadingHTTPServer(('127.0.0.1', 0), hand
         assert 'no such pool available' in scan
         layout = command(first, 'zpool create -n zones c0t0d0')
         assert "would create 'zones'" in layout and '\n\t  c0t0d0' in layout
-        assert 'raw=1' in command(first, 'zpool create -m none zones c0t0d0; print raw=$?')
         command(first, f'print -n SmartOS | dd of={disk} bs=512 seek=6291456 conv=notrunc')
         read = f'dd if={raw} bs=1 iseek=3221225472 count=7'
         assert 'SmartOS' in command(first, read)
+        assert 'raw=1' in command(first, 'zpool create -f zones c0t0d0; print raw=$?')
         first.locator('#restart').click()
         expect(first.locator('#command')).to_be_visible(timeout=30000)
         expect(first.locator('#diskStatus')).to_contain_text('Attached')
@@ -84,6 +84,8 @@ with TemporaryDirectory() as profile, ThreadingHTTPServer(('127.0.0.1', 0), hand
         context = playwright[engine].launch_persistent_context(profile)
         reopened = boot(context, url)
         expect(reopened.locator('#diskStatus')).to_contain_text('Attached')
+        assert 'no pools available' in command(reopened, 'zpool status')
+        assert 'raw=1' in command(reopened, 'zpool create -f zones c0t0d0; print raw=$?')
         assert 'SmartOS' in command(reopened, read)
         usage = reopened.locator('#diskStatus').text_content()
         assert 'Attached' in usage

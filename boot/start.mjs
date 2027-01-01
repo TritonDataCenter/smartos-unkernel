@@ -26,6 +26,9 @@ export async function start(module, mib = 128, read, {clock = realtime, guest} =
     let result;
     const program = guest?.program ?? '/sbin/init';
     const paths = {6: program, 7: '/lib/ld.so.1'};
+    // Explicit browser choices permit a pool on either disk. Backends
+    // without the boolean selector retain plain block I/O only.
+    const poolDisk = typeof guest?.zvol === 'boolean' && !guest.exchange;
     let inspector;
     async function block(op, offset, ptr, size) {
         const view = () => new Uint8Array(kernel.memory.buffer, Number(ptr), size);
@@ -38,12 +41,12 @@ export async function start(module, mib = 128, read, {clock = realtime, guest} =
             inspector = undefined;
         }
         if (op === 3 || op === 6) {
-            if (op === 6 && (!guest?.zvol || guest.exchange || !guest.disk?.write)) return -5;
+            if (op === 6 && (!poolDisk || !guest.disk?.write)) return -5;
             inspector ??= inspectPool(guest, isolated => start(module, 32, read, {guest: isolated}), op === 6);
             return inspector.query(view);
         }
         if (op === 5) {
-            if (!guest?.zvol || guest.exchange || !guest.disk?.write) return -5;
+            if (!poolDisk || !guest.disk?.write) return -5;
             const writer = inspectPool(guest, isolated => start(module, 32, read, {guest: isolated}), true);
             try {
                 const error = await writer.query(view);
@@ -113,7 +116,8 @@ export async function start(module, mib = 128, read, {clock = realtime, guest} =
     }});
     bridge.setup?.(kernel);
     if (guest?.disk) kernel.attachDisk(BigInt(guest.disk.size),
-        guest.exchange ? (guest.writer ? 3 : 2) : guest.zvol === true, guest.disk.extents === 0);
+        guest.exchange ? (guest.writer ? 3 : 2) : poolDisk ? (guest.zvol ? 1 : 4) : 0,
+        guest.disk.extents === 0);
     const name = new TextEncoder().encode(program + '\0');
     if (!program.startsWith('/') || program.includes('\0') || name.length > 1024)
         throw RangeError('Invalid guest executable path');

@@ -2,7 +2,7 @@
 
 ## Create a pool on a new ZFS disk
 
-Choose the dedicated ZFS disk in Storage. On a fresh disk, the stock
+Attach either the raw disk or the separate ZFS disk in Storage. On a fresh disk, the stock
 SmartOS pool utility can create the single pool `zones`. To leave its
 root unmounted, run
 
@@ -22,7 +22,7 @@ The guest passes the stock command's native nvlist through
 device and supported properties before calling illumos `spa_create`.
 The guest's libzpool file vdev points to the same browser disk. The
 default feature flags are passed through. Only the default mountpoint
-and `-m none` are supported. Raw disks, nonempty disks, extra devices,
+and `-m none` are supported. Nonempty disks, extra devices,
 other pool names and unsupported properties are refused, even with
 `-f`. No existing pool is reformatted or upgraded.
 

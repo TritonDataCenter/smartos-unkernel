@@ -129,7 +129,7 @@
 <p>Only attach to a trusted image. The guest can overwrite this entire disk. It grows as you write, subject to browser storage limits. Clearing site data removes it.</p>
 <p>One disk at a time is available at <code>/dev/dsk/c0t0d0</code>. Only one tab can use each disk.</p>
 <h3>Create a ZFS pool</h3>
-<p>Select the separate ZFS disk and restart. On a blank disk, run the first command once. On later visits, attach the same disk to reopen <code>/zones</code> with your files.</p>
+<p>Select either disk and restart. On a blank disk, run the first command once. On later visits, attach the same disk to reopen <code>/zones</code> with your files.</p>
 <pre>zpool create zones c0t0d0
 zpool status
 zfs list
@@ -184,7 +184,7 @@ ping ::1</pre></section>
 </section>
 <section id="changes" hidden><h2>What’s new</h2>
 <h3>January 1, 2027</h3>
-<p><strong>Writable /zones.</strong> Attach the separate ZFS disk in Storage and restart. On a blank disk, run <code>zpool create zones c0t0d0</code>. Files you save under <code>/zones</code> are there when you reattach the disk.</p>
+<p><strong>Writable /zones.</strong> Attach either disk in Storage and restart. On a blank disk, run <code>zpool create zones c0t0d0</code>. Reattach the same disk to reopen your files. Both disks refuse creation if they contain data, even with <code>-f</code>.</p>
 <p><strong>Multiple terminals.</strong> Choose New tab to run up to four shells in the same guest. Processes and files are shared. Each tab keeps its own command history.</p>
 <p><strong>Background jobs.</strong> Try <code>(sleep 2; print finished) &amp; print parent</code>. You can keep typing at the prompt while the job runs.</p>
 <p><strong>Volume details.</strong> On the ZFS disk, use <code>zfs list -r -t all zones/browser</code> to see a volume and its snapshots. Use the full dataset name on older volume disks.</p>
