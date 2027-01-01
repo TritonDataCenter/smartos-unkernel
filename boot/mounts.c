@@ -14,7 +14,7 @@
 #define ROOT_SIZE (sizeof (ROOT_ROW) - 1)
 #define USR_ROW USR_DEVICE "\t/usr\tufs\tro\t0\n"
 #define ZPL_ROW(mode) "zones\t/zones\tzfs\t" mode "\t0\n"
-static char mounts[sizeof (ROOT_ROW USR_ROW ZPL_ROW("rw"))] = ROOT_ROW;
+static char mounts[sizeof (ROOT_ROW USR_ROW ZPL_ROW("rw")) + ZPL_CHILDREN * ZPL_ROW_MAX] = ROOT_ROW;
 
 size_t
 mount_table_size(void)
@@ -28,6 +28,7 @@ mount_table_size(void)
 		bcopy(zpl_readonly() ? ZPL_ROW("ro") : ZPL_ROW("rw"),
 		    mounts + end, sizeof (ZPL_ROW("rw")) - 1);
 		end += sizeof (ZPL_ROW("rw")) - 1;
+		end += zpl_mount_rows(mounts + end);
 	}
 	return end;
 }
@@ -53,7 +54,7 @@ mount_table_ioctl(size_t *off, unsigned cmd, uint32_t arg)
 {
 	size_t end = mount_table_size();
 	if (cmd == MNTIOC_NMNTS) {
-		uint32_t count = 1 + (boot_volume("/usr") == USR_FS) + zpl_mounted();
+		uint32_t count = 1 + (boot_volume("/usr") == USR_FS) + zpl_mounted() + zpl_child_count();
 		return copyout(&count, (void *)(uintptr_t)arg, sizeof (count)) ? -EFAULT : 0;
 	}
 	if (cmd != MNTIOC_GETMNTENT && cmd != MNTIOC_GETEXTMNTENT)
@@ -82,11 +83,12 @@ mount_table_ioctl(size_t *off, unsigned cmd, uint32_t arg)
 		return MNTFS_TOOLONG;
 	if (request.entry > UINT32_MAX || request.buf > UINT32_MAX - (n - 1))
 		return -EFAULT;
-	char row[sizeof (mounts)];
+	char row[ZPL_ROW_MAX];
+	if (n > sizeof (row))
+		return MNTFS_TOOLONG;
 	bcopy(mounts + *off, row, n);
 	uint32_t dev = !*off ? ROOT_FS : row[0] == 'z' ? ZPL_FS : USR_FS;
 	uint32_t fields[12] = { request.buf };
-	fields[wide ? 11 : 6] = dev;
 	unsigned next = 1;
 	for (size_t i = 0; i < n; i++) {
 		if (row[i] == '\t') {
@@ -95,6 +97,9 @@ mount_table_ioctl(size_t *off, unsigned cmd, uint32_t arg)
 		}
 	}
 	row[n - 1] = 0;
+	if (dev == ZPL_FS)
+		dev = zpl_device(row + strlen(row) + 1);
+	fields[wide ? 11 : 6] = dev;
 	size_t size = 5 * (wide ? 8 : 4);
 	if (cmd == MNTIOC_GETEXTMNTENT)
 		size += 2 * sizeof (uint32_t);

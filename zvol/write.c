@@ -12,6 +12,7 @@
 #include <sys/zfs_sa.h>
 #include "device.h"
 
+extern int zpl_target(const struct zvol_query *, char *, const char **);
 extern int resolve_path(objset_t *, const char *, struct zvol_stat *);
 extern void zpl_acl(znode_phys_t *);
 static char tag;
@@ -38,7 +39,7 @@ stamp(znode_phys_t *zp, uint64_t now)
 
 /* Link the new znode and update the parent's entry count in one txg. */
 static int
-create_file(objset_t *os, const char *name, mode_t mode, uint64_t now)
+create_node(objset_t *os, const char *name, mode_t mode, uint64_t now, int directory)
 {
 	uint64_t root;
 	int error = zap_lookup(os, MASTER_NODE_OBJ, ZFS_ROOT_OBJ, 8, 1, &root);
@@ -51,12 +52,16 @@ create_file(objset_t *os, const char *name, mode_t mode, uint64_t now)
 	dmu_tx_hold_bonus(tx, root);
 	dmu_tx_hold_zap(tx, root, B_TRUE, name);
 	dmu_tx_hold_bonus(tx, DMU_NEW_OBJECT);
+	if (directory)
+		dmu_tx_hold_zap(tx, DMU_NEW_OBJECT, B_FALSE, NULL);
 	error = dmu_tx_assign(tx, TXG_WAIT);
 	if (error) {
 		dmu_tx_abort(tx);
 		goto out;
 	}
-	uint64_t id = dmu_object_alloc(os, DMU_OT_PLAIN_FILE_CONTENTS,
+	uint64_t id = directory ?
+	    zap_create(os, DMU_OT_DIRECTORY_CONTENTS, DMU_OT_ZNODE, sizeof (znode_phys_t), tx) :
+	    dmu_object_alloc(os, DMU_OT_PLAIN_FILE_CONTENTS,
 	    8192, DMU_OT_ZNODE, sizeof (znode_phys_t), tx);
 	dmu_buf_t *file;
 	error = dmu_bonus_hold(os, id, &tag, &file);
@@ -64,8 +69,8 @@ create_file(objset_t *os, const char *name, mode_t mode, uint64_t now)
 		dmu_buf_will_dirty(file, tx);
 		znode_phys_t *zp = file->db_data;
 		*zp = (znode_phys_t){ .zp_gen = dmu_tx_get_txg(tx),
-		    .zp_mode = S_IFREG | (mode & 0777), .zp_parent = root,
-		    .zp_links = 1, .zp_atime = {now, 0}, .zp_crtime = {now, 0} };
+		    .zp_mode = (directory ? S_IFDIR : S_IFREG) | (mode & 0777), .zp_parent = root,
+		    .zp_size = directory ? 2 : 0, .zp_links = directory ? 2 : 1, .zp_atime = {now, 0}, .zp_crtime = {now, 0} };
 		stamp(zp, now);
 		zpl_acl(zp);
 		uint64_t value = id | ((uint64_t)IFTODT(zp->zp_mode) << 60);
@@ -78,6 +83,8 @@ create_file(objset_t *os, const char *name, mode_t mode, uint64_t now)
 		dmu_buf_will_dirty(dir, tx);
 		znode_phys_t *parent = dir->db_data;
 		parent->zp_size++;
+		if (directory)
+			parent->zp_links++;
 		stamp(parent, now);
 	}
 	dmu_tx_commit(tx);
@@ -133,22 +140,27 @@ out:
 int
 zpl_write(struct zvol_query *q)
 {
-	if (q->op != ZQ_OPEN && q->op != ZQ_WRITE && q->op != ZQ_TRUNCATE)
+	if (q->op != ZQ_MKDIR && q->op != ZQ_OPEN && q->op != ZQ_WRITE && q->op != ZQ_TRUNCATE)
 		return EINVAL;
-	if (q->name[sizeof (q->name) - 1] || strncmp(q->name, "/zones/", 7))
+	char dataset[sizeof (q->name)];
+	const char *path;
+	if (zpl_target(q, dataset, &path) || !*path)
 		return EINVAL;
-	const char *leaf = q->name + 7;
+	const char *leaf = path + 1;
 	if (!*leaf || strchr(leaf, '/') || !strcmp(leaf, ".") ||
 	    !strcmp(leaf, "..") || !strcmp(leaf, ".zfs"))
 		return EINVAL;
 	objset_t *os;
-	int error = dmu_objset_own("zones", DMU_OST_ZFS, B_FALSE, B_TRUE, &tag, &os);
+	int error = dmu_objset_own(dataset, DMU_OST_ZFS, B_FALSE, B_TRUE, &tag, &os);
 	if (error)
 		return error;
 	struct zvol_stat old = {0};
-	error = resolve_path(os, q->name, &old);
-	if (q->op == ZQ_OPEN && error == ENOENT && (q->cookie & O_CREAT)) {
-		error = create_file(os, leaf, q->size, q->zp.mtime);
+	error = resolve_path(os, path, &old);
+	if (q->op == ZQ_MKDIR)
+		error = error == ENOENT ? create_node(os, leaf, q->size, q->zp.mtime, 1) :
+		    error ? error : EEXIST;
+	else if (q->op == ZQ_OPEN && error == ENOENT && (q->cookie & O_CREAT)) {
+		error = create_node(os, leaf, q->size, q->zp.mtime, 0);
 	} else if (!error) {
 		if (!S_ISREG(old.mode))
 			error = EISDIR;
@@ -160,7 +172,7 @@ zpl_write(struct zvol_query *q)
 			error = change_file(os, q, old.ino);
 	}
 	if (!error)
-		error = resolve_path(os, q->name, &q->zp);
+		error = resolve_path(os, path, &q->zp);
 	/* A worker can be closed without a final export. Never acknowledge a
 	 * successful mutation before the transaction group reaches the disk. */
 	if (!error)

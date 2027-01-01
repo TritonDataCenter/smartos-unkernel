@@ -60,3 +60,50 @@ create_request(int fd, struct zvol_query *q)
 	kernel_fini();
 	return error;
 }
+
+/* lzc_create passes an int32 type and an optional property nvlist.
+ * Support one level of filesystems. Reject unsupported options before
+ * creating a dataset so there is no partial property application. */
+static int
+dataset_options(nvlist_t *input, int *nomount)
+{
+	int type;
+	nvlist_t *props;
+	if (nvlist_lookup_int32(input, "type", &type) || type != OST_ZFS)
+		return ENOTSUP;
+	if (count_pairs(input) == 1)
+		return 0;
+	if (count_pairs(input) != 2 || nvlist_lookup_nvlist(input, "props", &props))
+		return ENOTSUP;
+	if (!count_pairs(props))
+		return 0;
+	char *mount;
+	if (count_pairs(props) != 1 || nvlist_lookup_string(props, "mountpoint", &mount) ||
+	    strcmp(mount, "none"))
+		return ENOTSUP;
+	*nomount = 1;
+	return 0;
+}
+
+static int
+create_dataset(struct zvol_query *q)
+{
+	extern create_cb init_directories;
+	extern int zpl_check_mountpoint(const char *);
+	nvlist_t *input;
+	int nomount = 0;
+	if (strncmp(q->name, POOL "/", sizeof (POOL)) ||
+	    zfs_component_namecheck(q->name + sizeof (POOL), 0, 0) ||
+	    !strcmp(q->name, "zones/.") || !strcmp(q->name, "zones/..") ||
+	    !strcmp(q->name, "zones/.zfs"))
+		return EINVAL;
+	if (nvlist_unpack(q->packed, q->size, &input, 0))
+		return EINVAL;
+	int error = dataset_options(input, &nomount);
+	nvlist_free(input);
+	if (!error && !nomount)
+		error = zpl_check_mountpoint(q->name + sizeof (POOL) - 1);
+	if (error)
+		return error;
+	return dmu_objset_create(q->name, OST_ZFS, 0, 0, init_directories, &nomount);
+}

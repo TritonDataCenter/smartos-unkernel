@@ -65,6 +65,22 @@ directory(objset_t *os, const char *key, mode_t mode, dmu_tx_t *tx)
 	REQUIRE(zap_update(os, MASTER_NODE_OBJ, key, 8, 1, &id, tx) == 0);
 }
 
+/* dmu_objset_create calls this while syncing, also used by the pool root. */
+void
+init_directories(objset_t *os, void *arg, cred_t *cr, dmu_tx_t *tx)
+{
+	(void)cr;
+	REQUIRE(zap_create_claim(os, MASTER_NODE_OBJ, DMU_OT_MASTER_NODE, DMU_OT_NONE, 0, tx) == 0);
+	uint64_t version = ZPL_VERSION_2;
+	REQUIRE(zap_update(os, MASTER_NODE_OBJ, ZPL_VERSION_STR, 8, 1, &version, tx) == 0);
+	uint64_t queue = zap_create(os, DMU_OT_UNLINKED_SET, DMU_OT_NONE, 0, tx);
+	REQUIRE(zap_update(os, MASTER_NODE_OBJ, ZFS_UNLINKED_SET, 8, 1, &queue, tx) == 0);
+	directory(os, ZFS_ROOT_OBJ, 0755, tx);
+	directory(os, ZFS_SHARES_DIR, 0555, tx);
+	if (*(int *)arg)
+		dsl_prop_set_sync_impl(dmu_objset_ds(os), "mountpoint", ZPROP_SRC_LOCAL, 1, sizeof ("none"), "none", tx);
+}
+
 struct root_args {
 	spa_t *spa;
 	int nomount;
@@ -79,16 +95,8 @@ root_sync(void *arg, dmu_tx_t *tx)
 	REQUIRE(dmu_objset_from_ds(ds, &os) == 0);
 	REQUIRE(dmu_objset_type(os) == DMU_OST_NONE);
 	os = dmu_objset_create_impl(a->spa, ds, dsl_dataset_get_blkptr(ds), DMU_OST_ZFS, tx);
-	REQUIRE(zap_create_claim(os, MASTER_NODE_OBJ, DMU_OT_MASTER_NODE, DMU_OT_NONE, 0, tx) == 0);
-	uint64_t version = ZPL_VERSION_2;
-	REQUIRE(zap_update(os, MASTER_NODE_OBJ, ZPL_VERSION_STR, 8, 1, &version, tx) == 0);
-	uint64_t queue = zap_create(os, DMU_OT_UNLINKED_SET, DMU_OT_NONE, 0, tx);
-	REQUIRE(zap_update(os, MASTER_NODE_OBJ, ZFS_UNLINKED_SET, 8, 1, &queue, tx) == 0);
-	directory(os, ZFS_ROOT_OBJ, 0755, tx);
-	directory(os, ZFS_SHARES_DIR, 0555, tx);
+	init_directories(os, &a->nomount, NULL, tx);
 	dsl_prop_set_sync_impl(ds, ZPL_OWNER, ZPROP_SRC_LOCAL, 1, sizeof ("1"), "1", tx);
-	if (a->nomount)
-		dsl_prop_set_sync_impl(ds, "mountpoint", ZPROP_SRC_LOCAL, 1, sizeof ("none"), "none", tx);
 	dsl_dataset_rele(ds, arg);
 }
 

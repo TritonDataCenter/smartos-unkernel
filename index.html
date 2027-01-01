@@ -135,7 +135,7 @@ zpool status
 zfs list
 echo hello &gt; /zones/note
 cat /zones/note</pre>
-<p>This preview supports regular files directly under <code>/zones</code>. Keep backups of anything you want to keep.</p>
+<p>To create another filesystem, run <code>zfs create zones/test</code>. Use <code>df -k /zones/test</code> to check its mount. Back up important data.</p>
 <h3>Disk backups</h3>
 <p id="usage"></p><progress id="capacity" hidden aria-label="Site storage used"></progress>
 <p>To export, detach the disk and reboot, then select it above without rebooting again. Import a trusted backup to a separate recovery disk.</p>
@@ -185,6 +185,7 @@ ping ::1</pre></section>
 <section id="changes" hidden><h2>What’s new</h2>
 <h3>January 1, 2027</h3>
 <p><strong>Writable /zones.</strong> Attach either disk in Storage and restart. On a blank disk, run <code>zpool create zones c0t0d0</code>. Reattach the same disk to reopen your files. Both disks refuse creation if they contain data, even with <code>-f</code>.</p>
+<p><strong>Child filesystems.</strong> Try <code>zfs create zones/test</code> and write a file under <code>/zones/test</code>. Reattach the disk after a restart to reopen the filesystem.</p>
 <p><strong>Read-only mounts.</strong> After leaving <code>/zones</code>, use <code>zfs unmount zones</code> and <code>zfs mount -o ro zones</code> to inspect files without allowing writes.</p>
 <p><strong>Multiple terminals.</strong> Choose New tab to run up to four shells in the same guest. Processes and files are shared. Each tab keeps its own command history.</p>
 <p><strong>Background jobs.</strong> Try <code>(sleep 2; print finished) &amp; print parent</code>. You can keep typing at the prompt while the job runs.</p>

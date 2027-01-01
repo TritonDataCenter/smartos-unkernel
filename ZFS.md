@@ -103,8 +103,9 @@ of the relationship.
 New pools expose the root filesystem through `zfs list`. Existing
 volume-only pools retain their original uninitialized root object set
 (`DMU_OST_NONE`). For those pools use the named volume queries above.
-Creating child filesystem datasets and modifying properties through
-`zfs` remain unsupported.
+Use `zfs create zones/test` on a new pool to create a direct child
+filesystem. See [child filesystems](ZPL.md#child-filesystems) for mount
+behavior and limits. Changing properties with `zfs set` remains unsupported.
 
 ## Saving guest files
 

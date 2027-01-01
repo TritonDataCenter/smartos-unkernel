@@ -1,4 +1,4 @@
-/* One mount over the dedicated disk. The resident libzpool instance owns
+/* Filesystem mounts over the dedicated disk. The resident libzpool instance owns
  * DMU objects. Here we hold only paths, inode numbers and file positions.
  * The worker serializes syscalls, including across a suspended query. */
 #include <sys/param.h>
@@ -26,13 +26,19 @@ int zpl_mounted(void) { return mounted; }
 int zpl_readonly(void) { return readonly; }
 
 int
-zpl_path(const char *name)
+zpl_within(const char *name, const char *mount)
 {
-	return !strcmp(name, ZPL_ROOT) || !strncmp(name, ZPL_ROOT "/", sizeof (ZPL_ROOT));
+	size_t n = strlen(mount);
+	return !strncmp(name, mount, n) && (!name[n] || name[n] == '/');
 }
 
-/* Only the mount root is a directory. Do not simplify file/.. to the
- * root or treat file/ as a regular file. */
+int
+zpl_path(const char *name)
+{
+	return zpl_within(name, ZPL_ROOT);
+}
+
+/* Only collapse dot components across known directory boundaries. */
 void
 zpl_normalize(char *name)
 {
@@ -43,6 +49,18 @@ zpl_normalize(char *name)
 	char *s = name + sizeof (ZPL_ROOT) - 1;
 	while (!strncmp(s, "/./", 3))
 		ovbcopy(s + 2, s, strlen(s + 2) + 1);
+	unsigned prefix = zpl_prefix(name);
+	if (prefix) {
+		char *rest = name + prefix;
+		while (!strncmp(rest, "/./", 3))
+			ovbcopy(rest + 2, rest, strlen(rest + 2) + 1);
+		if (!strcmp(rest, "/") || !strcmp(rest, "/.")) {
+			*rest = 0;
+			return;
+		}
+		if (!strcmp(rest, "/..") || !strncmp(rest, "/../", 4))
+			ovbcopy(rest + 3, s, strlen(rest + 3) + 1);
+	}
 	if (!strcmp(s, "/") || !strcmp(s, "/."))
 		*s = 0;
 	else if (present && !strcmp(s, "/.."))
@@ -59,12 +77,13 @@ request(unsigned op, const char *name, uint64_t object, uint64_t off, uint64_t s
 	if (strlcpy(q.name, name, sizeof (q.name)) >= sizeof (q.name))
 		return ENAMETOOLONG;
 	q.op = op;
-	q.error = q.props = q.simple = 0;
+	q.error = q.simple = 0;
+	q.props = zpl_prefix(name);
 	q.object = object;
 	q.cookie = off;
 	q.size = size;
 	q.zp = (struct zvol_stat){ .mtime = gethrestime_sec() };
-	if (op == ZQ_OPEN || op == ZQ_WRITE || op == ZQ_TRUNCATE)
+	if (op == ZQ_MKDIR || op == ZQ_OPEN || op == ZQ_WRITE || op == ZQ_TRUNCATE)
 		return zvol_mutate(&q);
 	if (zvol_query(&q))
 		return EIO;
@@ -110,16 +129,18 @@ mount_options(unsigned *flags)
 int
 zpl_mount(const char *src, const char *dst, unsigned flags)
 {
-	if (strcmp(src, "zones") || strcmp(dst, ZPL_ROOT) ||
-	    flags & ~(MS_FSS | MS_DATA | MS_OPTIONSTR | MS_RDONLY | MS_NOSUID))
+	if (flags & ~(MS_FSS | MS_DATA | MS_OPTIONSTR | MS_RDONLY | MS_NOSUID))
 		return -ENOTSUP;
 	if (curproc->p_cred->cr_uid)
 		return -EPERM;
-	if (mounted || zpl_busy())
-		return -EBUSY;
 	int error = flags & MS_OPTIONSTR ? mount_options(&flags) : 0;
-	if (!error)
-		error = request(ZQ_STAT, ZPL_ROOT, 0, 0, 0);
+	if (error)
+		return -error;
+	if (strcmp(src, "zones") || strcmp(dst, ZPL_ROOT))
+		return zpl_child_mount(src, dst, flags);
+	if (mounted || zpl_busy(ZPL_ROOT))
+		return -EBUSY;
+	error = request(ZQ_STAT, ZPL_ROOT, 0, 0, 0);
 	if (error)
 		return -error;
 	if (!S_ISDIR(q.zp.mode) || q.zp.nomount)
@@ -135,7 +156,28 @@ __attribute__((export_name("restoreZones")))
 int
 restore_zones(void)
 {
-	return zvol_active() ? zpl_mount("zones", ZPL_ROOT, 0) : 0;
+	if (!zvol_active())
+		return 0;
+	int error = zpl_mount("zones", ZPL_ROOT, 0);
+	if (!error)
+		zpl_restore_children();
+	return error;
+}
+
+/* Only an immediate mountpoint may be created under the pool root. */
+int
+zpl_mkdir(const char *name, unsigned mode)
+{
+	if (!mounted || readonly)
+		return -EROFS;
+	if (curproc->p_cred->cr_uid != 0)
+		return -EACCES;
+	if (strchr(name + sizeof (ZPL_ROOT), '/'))
+		return -ENOTSUP;
+	if (zpl_prefix(name))
+		return -EEXIST;
+	mode &= 0777 & ~PTOU(curproc)->u_cmask;
+	return -request(ZQ_MKDIR, name, 0, 0, mode);
 }
 
 int
@@ -156,12 +198,12 @@ zpl_directory(int call)
 	if (call == SYS_umount2) {
 		if (!mounted)
 			return -EINVAL;
-		if (zpl_busy())
+		if (zpl_child_count() || zpl_busy(ZPL_ROOT))
 			return -EBUSY;
 		mounted = readonly = 0;
 		return 0;
 	}
-	if (mounted || zpl_busy())
+	if (mounted || zpl_busy(ZPL_ROOT))
 		return -EBUSY;
 	present = 0;
 	return 0;
@@ -171,7 +213,7 @@ static void
 to_stat(struct stat64_32 *st)
 {
 	bzero(st, sizeof (*st));
-	st->st_dev = ZPL_FS;
+	st->st_dev = zpl_device(q.name);
 	st->st_ino = q.zp.ino;
 	st->st_mode = q.zp.mode;
 	st->st_nlink = q.zp.links;
@@ -209,9 +251,9 @@ zpl_stat(const char *name, struct stat64_32 *st)
 /* The supported ZPL v2 objects have trivial ACLs derived from mode.
  * Descriptor I/O keeps the access granted at open, including after fork. */
 int
-zpl_access(const struct stat64_32 *st, unsigned bits, int effective)
+zpl_access(const char *name, const struct stat64_32 *st, unsigned bits, int effective)
 {
-	if (readonly && (bits & 2))
+	if (zpl_ro(name) && (bits & 2))
 		return EROFS;
 	const cred_t *cr = curproc->p_cred;
 	uid_t uid = effective ? cr->cr_uid : cr->cr_ruid;
@@ -245,16 +287,16 @@ zpl_open(const char *name, unsigned flags, unsigned mode, struct stat64_32 *st)
 	if (!err && S_ISDIR(st->st_mode)) {
 		if ((acc != O_RDONLY && acc != O_SEARCH) || (flags & O_TRUNC))
 			return EISDIR;
-		return zpl_access(st, acc == O_SEARCH ? 1 : 4, 1);
+		return zpl_access(name, st, acc == O_SEARCH ? 1 : 4, 1);
 	}
 	if (flags & O_DIRECTORY || acc == O_SEARCH)
 		return ENOTDIR;
 	if (!err) {
-		int denied = zpl_access(st, acc == O_RDWR ? 6 : acc == O_WRONLY ? 2 : 4, 1);
+		int denied = zpl_access(name, st, acc == O_RDWR ? 6 : acc == O_WRONLY ? 2 : 4, 1);
 		if (denied)
 			return denied;
 	}
-	if (!mounted || (readonly && (err || (flags & O_TRUNC))))
+	if (!mounted || (zpl_ro(name) && (err || (flags & O_TRUNC))))
 		return EROFS;
 	if ((flags & O_TRUNC) && acc == O_RDONLY)
 		return EINVAL;
@@ -273,7 +315,7 @@ int
 zpl_io(const char *name, ino_t ino, int write, int append, size_t *pos,
     uint32_t buf, unsigned n)
 {
-	if (write && readonly)
+	if (write && zpl_ro(name))
 		return -EROFS;
 	if (n > INT32_MAX)
 		return -EINVAL;
@@ -313,7 +355,7 @@ zpl_io(const char *name, ino_t ino, int write, int append, size_t *pos,
 int
 zpl_truncate(const char *name, ino_t ino, int cmd, uint32_t addr)
 {
-	if (readonly)
+	if (zpl_ro(name))
 		return -EROFS;
 	void *p = (void *)(uintptr_t)addr;
 	int64_t start;
@@ -341,8 +383,14 @@ zpl_entries(const char *name, ino_t ino, size_t *pos, uint32_t addr,
 	const char *entry;
 	if (*pos < 2) {
 		entry = *pos ? ".." : ".";
-		if (*pos)
+		if (*pos && strcmp(name, ZPL_ROOT)) {
+			int err = request(ZQ_STAT, ZPL_ROOT, 0, 0, 0);
+			if (err)
+				return -err;
+			ino = q.zp.ino;
+		} else if (*pos) {
 			ino = 2;
+		}
 	} else {
 		if (!mounted)
 			return 0;
@@ -363,9 +411,9 @@ zpl_entries(const char *name, ino_t ino, size_t *pos, uint32_t addr,
 }
 
 int
-zpl_statfs(uint32_t buf, int wide)
+zpl_statfs(const char *name, uint32_t buf, int wide)
 {
-	int err = request(ZQ_STAT, ZPL_ROOT, 0, 0, 0);
+	int err = request(ZQ_STAT, name, 0, 0, 0);
 	if (err)
 		return -err;
 	uint64_t free = q.zp.available / DEV_BSIZE;
@@ -374,8 +422,8 @@ zpl_statfs(uint32_t buf, int wide)
 #define ZPL_STAT { .f_bsize = 8192, .f_frsize = DEV_BSIZE, \
 	.f_blocks = blocks, .f_bfree = free, .f_bavail = free, \
 	.f_files = files, .f_ffree = slots, .f_favail = slots, \
-	.f_fsid = ZPL_FS, .f_basetype = "zfs", .f_namemax = sizeof (q.name) - sizeof (ZPL_ROOT) - 1, \
-	.f_flag = readonly ? ST_RDONLY : 0 }
+	.f_fsid = zpl_device(name), .f_basetype = "zfs", .f_namemax = sizeof (q.name) - sizeof (ZPL_ROOT) - 1, \
+	.f_flag = zpl_ro(name) ? ST_RDONLY : 0 }
 	void *dst = (void *)(uintptr_t)buf;
 	if (curproc->p_model == DATAMODEL_LP64) {
 		statvfs_t native = ZPL_STAT;

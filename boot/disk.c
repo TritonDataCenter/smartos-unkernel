@@ -126,8 +126,15 @@ zvol_mutate(struct zvol_query *q)
 			static struct zvol_query root;
 			root.op = ZQ_STAT;
 			(void) strlcpy(root.name, "/zones", sizeof (root.name));
-			if (zvol_query(&root) || !verified)
+			if (zvol_query(&root) || root.error)
 				return EIO;
+			/* An unmounted root supports explicit dataset creation only. */
+			if (!verified && q->op == ZQ_DATASET_CREATE && root.zp.nomount) {
+				q->op |= ZQ_RW;
+				return block_io(DISK_ACTIVE, 0, q, sizeof (*q)) ? EIO : q->error;
+			}
+			if (!verified)
+				return ENOTSUP;
 		}
 		return zvol_query(q) ? EIO : q->error;
 	}

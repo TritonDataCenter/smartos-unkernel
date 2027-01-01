@@ -69,13 +69,13 @@ boot_proc(unsigned index, hrtime_t *time)
 }
 
 int
-zpl_cwd_busy(void)
+zpl_cwd_busy(const char *mount)
 {
-	if (zpl_path(boot_cwd))
+	if (zpl_within(boot_cwd, mount))
 		return 1;
 	for (unsigned i = 0; i <= BOOT_CHILDREN; i++) {
 		proc_t *p = boot_proc(i, NULL);
-		if (p && p->p_stat != SZOMB && suspended[i].lwp && zpl_path(suspended[i].cwd))
+		if (p && p->p_stat != SZOMB && suspended[i].lwp && zpl_within(suspended[i].cwd, mount))
 			return 1;
 	}
 	return 0;

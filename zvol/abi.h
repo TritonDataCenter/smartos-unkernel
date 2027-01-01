@@ -5,6 +5,7 @@ enum { ENOTSUP = 48, ENOENT = 2, ESRCH = 3, EIO = 5, EEXIST = 17, EINVAL = 22 };
 typedef unsigned long u64;
 typedef struct nvlist nvlist_t;
 typedef struct nvpair nvpair_t;
+extern int nvlist_lookup_int32(nvlist_t *, const char *, int *);
 extern int nvlist_unpack(char *, u64, nvlist_t **, int);
 extern int nvlist_remove_all(nvlist_t *, const char *);
 extern int nvlist_lookup_nvlist_array(nvlist_t *, const char *, nvlist_t ***, unsigned *);

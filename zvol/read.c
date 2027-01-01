@@ -37,18 +37,35 @@ stat_inode(objset_t *os, uint64_t id, struct zvol_stat *st)
 	return 0;
 }
 
+/* For ZPL requests q.props is the length of the mounted child prefix.
+ * Zero selects the pool root. Never derive a dataset from a file name. */
+int
+zpl_target(const struct zvol_query *q, char *dataset, const char **path)
+{
+	unsigned n = q->props ? q->props : 6;
+	if (q->name[sizeof (q->name) - 1] || n > strlen(q->name) ||
+	    strncmp(q->name, "/zones", 6) || (q->name[6] && q->name[6] != '/') ||
+	    (q->name[n] && q->name[n] != '/') || (q->props && n < 8))
+		return EINVAL;
+	bcopy(q->name + 1, dataset, n - 1);
+	dataset[n - 1] = 0;
+	if (q->props && (strchr(dataset + 6, '/') || strchr(dataset, '@') ||
+	    strchr(dataset, '%') || strchr(dataset, '$') || strchr(dataset, '#')))
+		return EINVAL;
+	*path = q->name + n;
+	return 0;
+}
+
 int
 resolve_path(objset_t *os, const char *path, struct zvol_stat *st)
 {
-	if (dmu_objset_type(os) != DMU_OST_ZFS || strncmp(path, "/zones", 6) ||
-	    (path[6] && path[6] != '/'))
+	if (dmu_objset_type(os) != DMU_OST_ZFS || (*path && *path != '/'))
 		return ENOENT;
 	uint64_t version, id;
 	int error = zap_lookup(os, MASTER_NODE_OBJ, ZPL_VERSION_STR, 8, 1, &version);
 	if (error || version != ZPL_VERSION_2)
 		return ENOTSUP;
 	error = zap_lookup(os, MASTER_NODE_OBJ, ZFS_ROOT_OBJ, 8, 1, &id);
-	path += 6;
 	while (!error) {
 		error = stat_inode(os, id, st);
 		if (error || !*path)
@@ -77,6 +94,23 @@ resolve_path(objset_t *os, const char *path, struct zvol_stat *st)
 	return error;
 }
 
+/* Check the underlying directory, even if a child is currently mounted.
+ * The caller serializes all mutations until creation is complete. */
+int
+zpl_check_mountpoint(const char *path)
+{
+	struct zvol_stat st;
+	objset_t *os;
+	int error = dmu_objset_hold("zones", &st, &os);
+	if (error)
+		return error;
+	error = resolve_path(os, path, &st);
+	dmu_objset_rele(os, &st);
+	if (error)
+		return error == ENOENT ? 0 : error;
+	return S_ISDIR(st.mode) && st.size == 2 ? 0 : EEXIST;
+}
+
 static int
 read_dir(objset_t *os, struct zvol_query *q)
 {
@@ -102,8 +136,12 @@ read_dir(objset_t *os, struct zvol_query *q)
 int
 zpl_query(struct zvol_query *q)
 {
-	char mount[MAXPATHLEN];
-	int error = dsl_prop_get("zones", "mountpoint", 1, sizeof (mount), mount, NULL);
+	char dataset[sizeof (q->name)], mount[MAXPATHLEN];
+	const char *path;
+	int error = zpl_target(q, dataset, &path);
+	if (error)
+		return error;
+	error = dsl_prop_get(dataset, "mountpoint", 1, sizeof (mount), mount, NULL);
 	if (error)
 		return error;
 	/* Auto-mount only a dataset initialized by this disk format. */
@@ -112,9 +150,9 @@ zpl_query(struct zvol_query *q)
 	    strcmp(owner, "1"))
 		return ENOTSUP;
 	objset_t *os;
-	if ((error = dmu_objset_hold("zones", q, &os)) != 0)
+	if ((error = dmu_objset_hold(dataset, q, &os)) != 0)
 		return error;
-	error = resolve_path(os, q->name, &q->zp);
+	error = resolve_path(os, path, &q->zp);
 	if (!error && q->op == ZQ_STAT) {
 		uint64_t ref, avail, usedobjs, availobjs;
 		dmu_objset_space(os, &ref, &avail, &usedobjs, &availobjs);

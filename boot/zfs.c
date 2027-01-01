@@ -4,6 +4,7 @@
 #pragma clang diagnostic ignored "-Wswitch"
 #include <zfs_ioctl.c>
 #pragma clang diagnostic pop
+#include <sys/cred_impl.h>
 #include "zfs.h"
 #include "disk.h"
 #include "../zvol/device.h"
@@ -108,6 +109,29 @@ create_pool(zfs_cmd_t *zc)
 	return zvol_mutate(&q);
 }
 
+/* ZFS_IOC_CREATE accepts the libzfs_core input nvlist. zvol_mutate
+ * verifies the browser ZPL root before granting a writable import. */
+static int
+create_dataset(zfs_cmd_t *zc)
+{
+	static struct zvol_query q;
+	if (!zvol_active() || strncmp(zc->zc_name, "zones/", 6))
+		return ENOENT;
+	if (!zc->zc_nvlist_src_size || zc->zc_nvlist_src_size > sizeof (q.packed))
+		return EINVAL;
+	if (curproc->p_cred->cr_uid != 0)
+		return EPERM;
+	/* Leave room for the leading slash in the guest mountpoint. */
+	if (strnlen(zc->zc_name, sizeof (q.name)) >= sizeof (q.name) - 1)
+		return ENAMETOOLONG;
+	strlcpy(q.name, zc->zc_name, sizeof (q.name));
+	q.op = ZQ_DATASET_CREATE;
+	q.size = zc->zc_nvlist_src_size;
+	if (copy_request(zc->zc_nvlist_src, q.size, q.packed))
+		return EFAULT;
+	return zvol_mutate(&q);
+}
+
 int
 boot_zfs_ioctl(unsigned cmd, uint32_t addr)
 {
@@ -116,7 +140,8 @@ boot_zfs_ioctl(unsigned cmd, uint32_t addr)
 	static zfs_cmd_t zc;
 	static int initialized;
 
-	if (cmd != ZFS_IOC_POOL_CREATE && cmd != ZFS_IOC_POOL_CONFIGS && cmd != ZFS_IOC_POOL_STATS &&
+	if (cmd != ZFS_IOC_CREATE && cmd != ZFS_IOC_POOL_CREATE &&
+	    cmd != ZFS_IOC_POOL_CONFIGS && cmd != ZFS_IOC_POOL_STATS &&
 	    cmd != ZFS_IOC_DATASET_LIST_NEXT && cmd != ZFS_IOC_SNAPSHOT_LIST_NEXT &&
 	    cmd != ZFS_IOC_OBJSET_ZPLPROPS && cmd != ZFS_IOC_OBJSET_STATS && cmd != ZFS_IOC_POOL_GET_PROPS)
 		return -ENOTSUP;
@@ -125,6 +150,8 @@ boot_zfs_ioctl(unsigned cmd, uint32_t addr)
 	    copyin(user, &zc, sizeof (zc)))
 		return -EFAULT;
 
+	if (cmd == ZFS_IOC_CREATE)
+		return -create_dataset(&zc);
 	if (cmd == ZFS_IOC_POOL_CREATE)
 		return -create_pool(&zc);
 	if (zvol_active()) {

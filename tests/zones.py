@@ -38,6 +38,16 @@ def command(page, line, success=True):
     return data
 
 
+def check_child(page):
+    rows = command(page, 'zfs list -H -o name,type,version,mounted,mountpoint')
+    assert 'zones/test\tfilesystem\t2\tyes\t/zones/test' in rows
+    assert 'zones/unmounted\tfilesystem\t2\tno\tnone' in rows
+    assert 'zones/test' in command(page, 'df -k /zones/test')
+    assert 'child\nshort\n' in command(page, 'cat /zones/test/note /zones/note')
+    listing = command(page, 'ls -la /zones/test')
+    assert 'note' in listing and 'Invalid argument' not in listing
+
+
 def check_pool(page):
     status = command(page, 'zpool status')
     assert 'pool: zones' in status and 'state: ONLINE' in status and 'c0t0d0' in status
@@ -65,6 +75,24 @@ with TemporaryDirectory() as profile, ThreadingHTTPServer(('127.0.0.1', 0), hand
         command(page, 'print short > /zones/note')
         command(page, 'cp /usr/bin/cmp /zones/binary')
         command(page, 'cmp /zones/binary /usr/bin/cmp')
+        command(page, 'zfs create zones/note', success=False)
+        command(page, 'zfs list zones/note', success=False)
+        assert 'short\nresult=0' in command(page, 'cat /zones/note')
+        command(page, 'zfs create zones/test')
+        command(page, 'zfs create zones/test/nested', success=False)
+        command(page, 'zfs list zones/test/nested', success=False)
+        command(page, 'zfs create -o mountpoint=none zones/unmounted')
+        command(page, 'zfs create zones/test', success=False)
+        command(page, 'zfs create -o compression=on zones/invalid', success=False)
+        command(page, 'zfs list zones/invalid', success=False)
+        command(page, 'print child > /zones/test/note')
+        check_child(page)
+        command(page, 'cd /zones/test && zfs unmount zones/test', success=False)
+        command(page, 'cd / && zfs unmount zones/test')
+        command(page, 'cat /zones/test/note', success=False)
+        command(page, 'zfs mount -o ro zones/test')
+        command(page, 'print blocked >> /zones/test/note', success=False)
+        command(page, 'zfs unmount zones/test && zfs mount zones/test')
         command(page, 'zpool create zones c0t0d0', success=False)
         context.close()
         context = engine.launch_persistent_context(profile)
@@ -73,6 +101,7 @@ with TemporaryDirectory() as profile, ThreadingHTTPServer(('127.0.0.1', 0), hand
         assert 'short\nresult=0' in command(page, 'cat /zones/note')
         assert 'binary' in command(page, 'ls -la /zones')
         command(page, 'cmp /zones/binary /usr/bin/cmp')
+        check_child(page)
         print('Verified stock pool creation and mounted files after cold restart')
         context.close()
     finally:
