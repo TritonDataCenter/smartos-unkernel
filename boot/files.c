@@ -30,6 +30,7 @@
 #include "sessions.h"
 #include <sys/poll.h>
 #include "volume.h"
+#include "zpl.h"
 #include "host.h"
 #include "console.h"
 #include "contracts.h"
@@ -64,6 +65,15 @@ static struct description {
 	struct stat64_32 st;
 } pool[BOOT_NFDS * (BOOT_CHILDREN + 1)], *files[BOOT_NFDS];
 static int fdflags[BOOT_NFDS];
+
+int
+zpl_busy(void)
+{
+	for (unsigned i = 0; i < sizeof (pool) / sizeof (*pool); i++)
+		if (pool[i].refs && (pool[i].st.st_dev == ZPL_FS || pool[i].st.st_dev == ZPL_DIR))
+			return 1;
+	return zpl_cwd_busy();
+}
 
 static struct description *
 allocate_file(void)
@@ -119,6 +129,8 @@ console_init(void)
 static int
 lookup(char *name, struct stat64_32 *st, int follow)
 {
+	if (zpl_path(name))
+		return zpl_stat(name, st);
 	if (procfs_path(name))
 		return procfs_stat(name, st);
 	/* Walk the resolved *at input, keeping scratch space for symlinks. */
@@ -643,6 +655,10 @@ ordinary:
 		error = copy_path(dir, a, name);
 		if (error)
 			return -error;
+		zpl_normalize(name);
+		if (!strcmp(name, ZPL_ROOT) && (call == SYS_mkdir || call == SYS_rmdir ||
+		    call == SYS_umount2))
+			return call == SYS_umount2 && b ? -ENOTSUP : zpl_directory(call);
 	}
 	if (call == SYS_symlink) {
 		error = copyinstr((char *)(uintptr_t)a, dest, sizeof (dest), NULL);
@@ -716,7 +732,8 @@ ordinary:
 			return -EBADF;
 		if (!S_ISDIR(files[a]->st.st_mode))
 			return -ENOTDIR;
-		if (!IS_BOOT_FS(files[a]->st.st_dev) && files[a]->st.st_dev != DISK_DIR)
+		if (!IS_BOOT_FS(files[a]->st.st_dev) && files[a]->st.st_dev != DISK_DIR &&
+		    files[a]->st.st_dev != ZPL_FS && files[a]->st.st_dev != ZPL_DIR)
 			return -ENOTSUP;
 		bcopy(files[a]->path, boot_cwd, strlen(files[a]->path) + 1);
 		return 0;
@@ -728,6 +745,10 @@ ordinary:
 		}
 		if ((error = lookup(name, &st, 1)) != 0)
 			return -error;
+		if (st.st_dev == ZPL_FS)
+			return zpl_statfs(b, call == SYS_statvfs64);
+		if (st.st_dev == ZPL_DIR)
+			return ram_statfs(b, call == SYS_statvfs64);
 		return boot_statfs(b, st.st_dev, call == SYS_statvfs64);
 	case SYS_chdir:
 		if (!disk_stat(name, &st) && (error = lookup(name, &st, 1)) != 0)
@@ -789,7 +810,10 @@ ordinary:
 		int data_device = disk_stat(name, &f->st);
 		if (zvol_command(name))
 			return -ENOTSUP; /* exec-only, never alias the disk node */
-		if (data_device || boot_zfs_stat(name, &f->st)) {
+		if (zpl_path(name)) {
+			if ((error = zpl_open(name, b, c, &f->st)) != 0)
+				return -error;
+		} else if (data_device || boot_zfs_stat(name, &f->st)) {
 			if ((b & O_ACCMODE) > O_RDWR)
 				return -EINVAL;
 			if ((b & O_DIRECTORY) && !S_ISDIR(f->st.st_mode))
@@ -864,7 +888,7 @@ ordinary:
 		    !strcmp(name, "/etc/svc/volatile/") ||
 		    !strcmp(name, "/tmp") || !strcmp(name, "/tmp/")))
 			return 0;
-		if ((b & 2) && IS_BOOT_FS(st.st_dev))
+		if ((b & 2) && (IS_BOOT_FS(st.st_dev) || (st.st_dev == ZPL_FS && zpl_readonly())))
 			return -EROFS;
 		if ((b & 1) && !S_ISDIR(st.st_mode) && !(st.st_mode & 0111))
 			return -EACCES;
@@ -873,6 +897,8 @@ ordinary:
 		if (strcmp(name, "/proc/self/path/a.out")) {
 			if ((error = lookup(name, &st, 0)) != 0)
 				return -error;
+			if (zpl_path(name))
+				return -EINVAL;
 			return boot_readlink(st.st_ino, st.st_dev, b, c);
 		}
 		const char *path = boot_executable();
@@ -895,8 +921,14 @@ ordinary:
 			return -EBADF;
 		switch (b) {
 		case F_ISSTREAM: return 0;
+		case F_FREESP:
 		case F_FREESP64:
-			if (!files[a]->ram || curproc->p_model == DATAMODEL_LP64)
+			if (files[a]->st.st_dev == ZPL_FS) {
+				if ((files[a]->access & O_ACCMODE) == O_RDONLY)
+					return -EBADF;
+				return zpl_truncate(files[a]->path, files[a]->st.st_ino, b, c);
+			}
+			if (b != F_FREESP64 || !files[a]->ram || curproc->p_model == DATAMODEL_LP64)
 				return -ENOTSUP;
 			if ((files[a]->access & O_ACCMODE) == O_RDONLY)
 				return -EBADF;
@@ -930,6 +962,10 @@ ordinary:
 			fdflags[c] = b == F_DUPFD ? 0 : FD_CLOEXEC;
 			return c;
 		case F_SETFL:
+			if (files[a]->st.st_dev == ZPL_FS) {
+				files[a]->append = c & O_APPEND;
+				return 0;
+			}
 			if (!files[a]->tcp.peer.sin_family && !files[a]->pipe)
 				return -ENOTSUP;
 			files[a]->access = O_RDWR | (c & (O_NONBLOCK | O_NDELAY));
@@ -944,7 +980,7 @@ ordinary:
 			return -EBADF;
 		if (b != FDSYNC_FILE && b != FDSYNC_DATA && b != FDSYNC_FS)
 			return -EINVAL;
-		if (files[a]->disk)
+		if (files[a]->disk || files[a]->st.st_dev == ZPL_FS)
 			return disk_flush();
 		/* Volatile writes are synchronous and UFS has no dirty buffers. */
 		return files[a]->ram || IS_BOOT_FS(files[a]->st.st_dev) ? 0 : -EINVAL;
@@ -952,7 +988,9 @@ ordinary:
 	case SYS_fstatvfs64:
 		if (!valid(a))
 			return -EBADF;
-		if (files[a]->ram)
+		if (files[a]->st.st_dev == ZPL_FS)
+			return zpl_statfs(b, call == SYS_fstatvfs64);
+		if (files[a]->ram || files[a]->st.st_dev == ZPL_DIR)
 			return ram_statfs(b, call == SYS_fstatvfs64);
 		return IS_BOOT_FS(files[a]->st.st_dev) ? boot_statfs(b, files[a]->st.st_dev, call == SYS_fstatvfs64) : -ENOTSUP;
 	case SYS_getdents:
@@ -961,6 +999,9 @@ ordinary:
 			return -EBADF;
 		if (!S_ISDIR(files[a]->st.st_mode))
 			return -ENOTDIR;
+		if (files[a]->st.st_dev == ZPL_FS || files[a]->st.st_dev == ZPL_DIR)
+			return zpl_entries(files[a]->path, files[a]->st.st_ino, &files[a]->offset, b, c,
+			    call == SYS_getdents64 || curproc->p_model == DATAMODEL_LP64);
 		if (files[a]->st.st_dev == BOOT_PROCFS)
 			return procfs_entries(files[a]->st.st_ino, &files[a]->offset, b, c,
 			    call == SYS_getdents64 || curproc->p_model == DATAMODEL_LP64);
@@ -1012,6 +1053,8 @@ ordinary:
 		size_t pos = wide ? ((uint64_t)high << 32) | d : d;
 		if (pos > (wide ? INT64_MAX : INT32_MAX) || c > INT32_MAX)
 			return -EINVAL;
+		if (files[a]->st.st_dev == ZPL_FS)
+			return zpl_io(files[a]->path, files[a]->st.st_ino, write, 0, &pos, b, c);
 		if (files[a]->disk)
 			return disk_io(write, &pos, b, c);
 		if (files[a]->ram)
@@ -1053,6 +1096,9 @@ ordinary:
 			return call == SYS_write ? console_output(b, c) : console_input(b, c);
 		if (S_ISDIR(files[a]->st.st_mode))
 			return -EISDIR;
+		if (files[a]->st.st_dev == ZPL_FS)
+			return zpl_io(files[a]->path, files[a]->st.st_ino, call == SYS_write,
+			    files[a]->append, &files[a]->offset, b, c);
 		if (!files[a]->ram)
 			return read_ufs(a, b, c, &files[a]->offset);
 		if (call == SYS_write && files[a]->append) {
@@ -1094,7 +1140,10 @@ ordinary:
 	case SYS_fstat64:
 		if (!valid(a))
 			return -EBADF;
-		if (files[a]->ram)
+		if (files[a]->st.st_dev == ZPL_FS) {
+			if ((error = zpl_stat(files[a]->path, &st)) != 0)
+				return -error;
+		} else if (files[a]->ram)
 			(void) ram_stat(NULL, files[a]->ram, &st);
 		else
 			st = files[a]->st;
@@ -1151,7 +1200,7 @@ open_object(unsigned fd, size_t *len)
 {
 	if (!valid(fd))
 		return -EBADF;
-	if (files[fd]->ram || !S_ISREG(files[fd]->st.st_mode))
+	if (files[fd]->ram || files[fd]->st.st_dev == ZPL_FS || !S_ISREG(files[fd]->st.st_mode))
 		return -ENOEXEC;
 	/* No DTrace helper device. Reject the optional native provider
 	 * at dlopen so the PI's JS provider can select its own fallback. */
@@ -1171,7 +1220,11 @@ seek_limit(unsigned fd, int64_t delta, int whence, int64_t limit)
 	if (!valid(fd))
 		return -EBADF;
 	struct stat64_32 st;
-	if (files[fd]->ram)
+	if (whence == 2 && files[fd]->st.st_dev == ZPL_FS) {
+		int err = zpl_stat(files[fd]->path, &st);
+		if (err)
+			return -err;
+	} else if (files[fd]->ram)
 		(void) ram_stat(NULL, files[fd]->ram, &st);
 	else
 		st = files[fd]->st;

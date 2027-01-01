@@ -1,9 +1,15 @@
 /* Private amd64 ABI of the SmartOS PI. See sys/{spa,dmu,zap,zvol}.h,
  * libzutil.h and libfakekernel/common/taskq.c in illumos-joyent. */
 #pragma once
-enum { ENOENT = 2, ESRCH = 3, EIO = 5, EEXIST = 17, EINVAL = 22 };
+enum { ENOTSUP = 48, ENOENT = 2, ESRCH = 3, EIO = 5, EEXIST = 17, EINVAL = 22 };
 typedef unsigned long u64;
 typedef struct nvlist nvlist_t;
+typedef struct nvpair nvpair_t;
+extern int nvlist_unpack(char *, u64, nvlist_t **, int);
+extern int nvlist_remove_all(nvlist_t *, const char *);
+extern int nvlist_lookup_nvlist_array(nvlist_t *, const char *, nvlist_t ***, unsigned *);
+extern nvpair_t *nvlist_next_nvpair(nvlist_t *, nvpair_t *);
+extern char *nvpair_name(nvpair_t *);
 typedef struct objset objset_t;
 typedef struct dmu_tx dmu_tx_t;
 
@@ -13,6 +19,7 @@ extern int spa_get_stats(const char *, nvlist_t **, char *, u64);
 extern int spa_open(const char *, void **, void *);
 extern void spa_close(void *, void *);
 extern int spa_prop_get(void *, nvlist_t **);
+extern int nvlist_size(nvlist_t *, u64 *, int);
 extern int nvlist_pack(nvlist_t *, char **, u64 *, int, int);
 extern void nvlist_free(nvlist_t *);
 extern int spa_create(const char *, nvlist_t *, nvlist_t *, nvlist_t *, void *);

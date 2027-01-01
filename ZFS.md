@@ -1,5 +1,38 @@
 # ZFS in the SmartOS worker
 
+## Create a pool on a new ZFS disk
+
+Choose the dedicated ZFS disk in Storage. On a fresh disk, the stock
+SmartOS pool utility can create the single pool `zones`. To leave its
+root unmounted, run
+
+    zpool create -m none zones c0t0d0
+    zpool status
+    zfs list
+    zfs get version,mountpoint zones
+
+Use `zpool create zones c0t0d0` for the [writable mount at /zones](ZPL.md).
+Pool creation and the subsequent mount are distinct operations. If the
+mount fails, check `zpool status` before retrying. This path creates only
+the root filesystem. The separate volume workflow below requires its
+own blank disk.
+
+The guest passes the stock command's native nvlist through
+`ZFS_IOC_POOL_CREATE`. A separate guest instance validates the single
+device and supported properties before calling illumos `spa_create`.
+The guest's libzpool file vdev points to the same browser disk. The
+default feature flags are passed through. Only the default mountpoint
+and `-m none` are supported. Raw disks, nonempty disks, extra devices,
+other pool names and unsupported properties are refused, even with
+`-f`. No existing pool is reformatted or upgraded.
+
+Userland libzpool omits the kernel hook that initializes the root
+filesystem. Immediately after pool creation a DMU sync task initializes
+the root as ZPL version 2 using illumos znode, directory ZAP and ACL
+definitions. The guest verifies the root with `zfs_obj_to_stats` and
+`zfs_obj_to_path`. This uses the fixed-size legacy znode format and
+does not enable FUIDs or modern system attributes on the root.
+
 ## Writable volume in the January 1 browser image
 
 In Settings → Storage select the separate ZFS disk and start the shell.
@@ -31,7 +64,7 @@ commands to inspect it.
     zpool list
     zpool get readonly zones
 
-The first query starts an isolated amd64 helper with read-only access
+When reopening a disk the first query starts an isolated amd64 helper with read-only access
 to the same disk. It imports the existing pool with illumos libzpool.
 The worker routes read-only pool and dataset requests on /dev/zfs to
 that live import.
@@ -39,12 +72,16 @@ The guest utilities format the real configuration, statistics and pool
 properties. A blank or detached disk still shows no pools. A disk with
 unrecognized content returns an I/O error and remains untouched.
 
-The query helper receives only a read callback. It shuts down before a
+For mounted filesystems the worker switches to a read-write import
+after verifying the browser root. File writes sync before returning.
+The worker exports the active pool before direct device access.
+
+For volume-only disks the query helper receives only a read callback. It shuts down before a
 write reaches the disk. The next query reopens the pool so allocation
 figures reflect new writes. This is why the pool shows readonly=on even
 while zvolctl can write a volume. The inspector accepts a single file
 vdev and up to 64 KiB of native nvlist data per response. The worker
-still has no writable kernel SPA or mounted filesystem. Pool mutations
+still has no writable kernel SPA. Pool mutations
 such as upgrades, scrubs and export are unsupported.
 
 ## Query a named volume
@@ -63,12 +100,10 @@ of the relationship.
     zfs list -o name,type,origin zones/browser zones/browser-dev
     zfs get clones zones/browser@first
 
-The pool was created by userland libzpool. Its root directory has an
-uninitialized object set (`DMU_OST_NONE`) because the ZFS POSIX layer
-only initializes the root filesystem in a full kernel. A bare `zfs list`
-therefore has no filesystem root from which to enumerate children and
-still reports no datasets. Named volume queries bypass that traversal.
-Mounting, creating filesystem datasets and modifying properties through
+New pools expose the root filesystem through `zfs list`. Existing
+volume-only pools retain their original uninitialized root object set
+(`DMU_OST_NONE`). For those pools use the named volume queries above.
+Creating child filesystem datasets and modifying properties through
 `zfs` remain unsupported.
 
 ## Saving guest files
@@ -147,8 +182,7 @@ from `zones/browser@first`. Blocks are shared until changed. Listing
 prints each short name and origin separated by a tab. The helper checks
 the volume type, size and origin before operating on a clone. Clones
 retain their origin snapshot, consume storage as they diverge and cannot
-yet be removed with this helper. They are raw ZFS volumes. The worker
-still has no mounted filesystem or imported kernel pool.
+yet be removed with this helper. They are raw ZFS volumes.
 
 ## Build and test
 
@@ -167,6 +201,9 @@ an out-of-bounds write. The test checks stock zpool output, verifies
 that allocation increases after a binary write and compares the exact
 allocation after a cold browser restart. It also verifies the live volume
 size, block size, snapshot names and origin of the clone through `zfs`.
+
+For a shorter stock pool creation and restart test use `POOL_CREATE=1`
+instead of `ZVOL=1`. The full run includes both workflows on separate disks.
 
     ZVOL=1 PI=/path/to/boot_archive python3 tests/storage.py
 

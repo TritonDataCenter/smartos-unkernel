@@ -1,0 +1,170 @@
+/* Regular files in a dedicated, legacy ZPL v2 root. The caller imports
+ * exclusively, serializes requests and syncs before acknowledging writes. */
+#include <sys/types.h>
+#include <sys/param.h>
+#include <sys/systm.h>
+#include <sys/dmu_objset.h>
+#include <sys/dmu_tx.h>
+#include <sys/fcntl.h>
+#include <sys/stat.h>
+#include <sys/zap.h>
+#include <sys/zfs_znode.h>
+#include <sys/zfs_sa.h>
+#include "device.h"
+
+extern int resolve_path(objset_t *, const char *, struct zvol_stat *);
+extern void zpl_acl(znode_phys_t *);
+static char tag;
+
+static int
+hold_node(objset_t *os, uint64_t id, dmu_object_type_t type, dmu_buf_t **db)
+{
+	dmu_object_info_t info;
+	int error = dmu_object_info(os, id, &info);
+	if (error)
+		return error;
+	if (info.doi_type != type || info.doi_bonus_type != DMU_OT_ZNODE ||
+	    info.doi_bonus_size < sizeof (znode_phys_t))
+		return EIO;
+	return dmu_bonus_hold(os, id, &tag, db);
+}
+
+static void
+stamp(znode_phys_t *zp, uint64_t now)
+{
+	zp->zp_mtime[0] = zp->zp_ctime[0] = now;
+	zp->zp_mtime[1] = zp->zp_ctime[1] = 0;
+}
+
+/* Link the new znode and update the parent's entry count in one txg. */
+static int
+create_file(objset_t *os, const char *name, mode_t mode, uint64_t now)
+{
+	uint64_t root;
+	int error = zap_lookup(os, MASTER_NODE_OBJ, ZFS_ROOT_OBJ, 8, 1, &root);
+	if (error)
+		return error;
+	dmu_buf_t *dir;
+	if ((error = hold_node(os, root, DMU_OT_DIRECTORY_CONTENTS, &dir)))
+		return error;
+	dmu_tx_t *tx = dmu_tx_create(os);
+	dmu_tx_hold_bonus(tx, root);
+	dmu_tx_hold_zap(tx, root, B_TRUE, name);
+	dmu_tx_hold_bonus(tx, DMU_NEW_OBJECT);
+	error = dmu_tx_assign(tx, TXG_WAIT);
+	if (error) {
+		dmu_tx_abort(tx);
+		goto out;
+	}
+	uint64_t id = dmu_object_alloc(os, DMU_OT_PLAIN_FILE_CONTENTS,
+	    8192, DMU_OT_ZNODE, sizeof (znode_phys_t), tx);
+	dmu_buf_t *file;
+	error = dmu_bonus_hold(os, id, &tag, &file);
+	if (!error) {
+		dmu_buf_will_dirty(file, tx);
+		znode_phys_t *zp = file->db_data;
+		*zp = (znode_phys_t){ .zp_gen = dmu_tx_get_txg(tx),
+		    .zp_mode = S_IFREG | (mode & 0777), .zp_parent = root,
+		    .zp_links = 1, .zp_atime = {now, 0}, .zp_crtime = {now, 0} };
+		stamp(zp, now);
+		zpl_acl(zp);
+		uint64_t value = id | ((uint64_t)IFTODT(zp->zp_mode) << 60);
+		error = zap_add(os, root, name, 8, 1, &value, tx);
+		dmu_buf_rele(file, &tag);
+	}
+	if (error) {
+		(void)dmu_object_free(os, id, tx);
+	} else {
+		dmu_buf_will_dirty(dir, tx);
+		znode_phys_t *parent = dir->db_data;
+		parent->zp_size++;
+		stamp(parent, now);
+	}
+	dmu_tx_commit(tx);
+out:
+	dmu_buf_rele(dir, &tag);
+	return error;
+}
+
+static int
+change_file(objset_t *os, struct zvol_query *q, uint64_t id)
+{
+	int write = q->op == ZQ_WRITE;
+	uint64_t n = q->op == ZQ_OPEN ? 0 : q->size;
+	if (write && n > sizeof (q->packed))
+		return EINVAL;
+	if (n > MAXOFFSET_T || (write && q->cookie > MAXOFFSET_T - n))
+		return EFBIG;
+	dmu_buf_t *db;
+	int error = hold_node(os, id, DMU_OT_PLAIN_FILE_CONTENTS, &db);
+	if (error)
+		return error;
+	znode_phys_t *zp = db->db_data;
+	uint64_t old = zp->zp_size;
+	if ((write && n == 0) || (!write && n == old))
+		goto out;
+	dmu_tx_t *tx = dmu_tx_create(os);
+	dmu_tx_hold_bonus(tx, id);
+	if (write)
+		dmu_tx_hold_write(tx, id, q->cookie, n);
+	else if (n < old)
+		dmu_tx_hold_free(tx, id, n, DMU_OBJECT_END);
+	error = dmu_tx_assign(tx, TXG_WAIT);
+	if (error) {
+		dmu_tx_abort(tx);
+		goto out;
+	}
+	if (write)
+		dmu_write(os, id, q->cookie, n, q->packed, tx);
+	else if (n < old)
+		error = dmu_free_range(os, id, n, DMU_OBJECT_END, tx);
+	if (!error) {
+		dmu_buf_will_dirty(db, tx);
+		zp = db->db_data;
+		zp->zp_size = write ? MAX(old, q->cookie + n) : n;
+		stamp(zp, q->zp.mtime);
+	}
+	dmu_tx_commit(tx);
+out:
+	dmu_buf_rele(db, &tag);
+	return error;
+}
+
+int
+zpl_write(struct zvol_query *q)
+{
+	if (q->op != ZQ_OPEN && q->op != ZQ_WRITE && q->op != ZQ_TRUNCATE)
+		return EINVAL;
+	if (q->name[sizeof (q->name) - 1] || strncmp(q->name, "/zones/", 7))
+		return EINVAL;
+	const char *leaf = q->name + 7;
+	if (!*leaf || strchr(leaf, '/') || !strcmp(leaf, ".") ||
+	    !strcmp(leaf, "..") || !strcmp(leaf, ".zfs"))
+		return EINVAL;
+	objset_t *os;
+	int error = dmu_objset_own("zones", DMU_OST_ZFS, B_FALSE, B_TRUE, &tag, &os);
+	if (error)
+		return error;
+	struct zvol_stat old = {0};
+	error = resolve_path(os, q->name, &old);
+	if (q->op == ZQ_OPEN && error == ENOENT && (q->cookie & O_CREAT)) {
+		error = create_file(os, leaf, q->size, q->zp.mtime);
+	} else if (!error) {
+		if (!S_ISREG(old.mode))
+			error = EISDIR;
+		else if (q->op != ZQ_OPEN && q->object != old.ino)
+			error = ESTALE;
+		else if (q->op == ZQ_OPEN && (q->cookie & O_CREAT) && (q->cookie & O_EXCL))
+			error = EEXIST;
+		else if (q->op != ZQ_OPEN || (q->cookie & O_TRUNC))
+			error = change_file(os, q, old.ino);
+	}
+	if (!error)
+		error = resolve_path(os, q->name, &q->zp);
+	/* A worker can be closed without a final export. Never acknowledge a
+	 * successful mutation before the transaction group reaches the disk. */
+	if (!error)
+		txg_wait_synced(dmu_objset_pool(os), 0);
+	dmu_objset_disown(os, B_TRUE, &tag);
+	return error;
+}

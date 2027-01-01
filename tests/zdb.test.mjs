@@ -38,7 +38,7 @@ test('stock amd64 zdb reads all four labels and rejects an empty disk', {skip: !
 test('ZFS inspection refuses an unrecognized disk without writing it', {skip: !process.env.PI}, async () => {
     let reads = 0, writes = 0;
     const runtime = guest(wasm('cpu'), undefined, ['/sbin/sh', '-c',
-        'zpool status; zvolctl create; print status=$?']);
+        'zpool status; zpool create -f zones c0t0d0; print create=$?; zvolctl create; print status=$?']);
     runtime.mountUsr = true;
     runtime.zvol = true;
     runtime.disk = {
@@ -56,6 +56,7 @@ test('ZFS inspection refuses an unrecognized disk without writing it', {skip: !p
             (off, dst) => readSync(fd, dst, 0, dst.length, off), {guest: runtime});
         assert.deepEqual(result.failures, []);
         assert.match(result.output, /failed to read pool configuration: I\/O error/);
+        assert.match(result.output, /create=1\n/);
         assert.match(result.output, /Creation refused\.\nstatus=1\n/);
         assert.ok(reads > 0);
         assert.equal(writes, 0);

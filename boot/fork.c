@@ -17,6 +17,7 @@
 #include "procfs.h"
 #include <sys/msacct.h>
 #include "volume.h"
+#include "zpl.h"
 extern void boot_copy_cred(proc_t *, unsigned);
 #include "contracts.h"
 #include "doors.h"
@@ -65,6 +66,19 @@ boot_proc(unsigned index, hrtime_t *time)
 		*time = lwp->lwp_mstate.ms_acct[LMS_USER];
 	}
 	return p;
+}
+
+int
+zpl_cwd_busy(void)
+{
+	if (zpl_path(boot_cwd))
+		return 1;
+	for (unsigned i = 0; i <= BOOT_CHILDREN; i++) {
+		proc_t *p = boot_proc(i, NULL);
+		if (p && p->p_stat != SZOMB && suspended[i].lwp && zpl_path(suspended[i].cwd))
+			return 1;
+	}
+	return 0;
 }
 
 static void

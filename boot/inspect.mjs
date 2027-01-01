@@ -1,14 +1,24 @@
 import {guest} from '../exec.mjs';
 
 // Only one ioctl can be in flight on the worker. An isolated guest keeps
-// the real read-only libzpool import live between requests. Stop it before
-// the first write to the disk so no cached blocks can outlive a mutation.
-export function inspectPool(owner, run) {
+// the libzpool import live between requests. Only the active writer gets
+// write and flush callbacks. Close it before direct device access.
+export function inspectPool(owner, run, writer = false) {
+    let wrote = false;
     let reply = Promise.withResolvers();
     const reader = guest(owner.create, undefined, ['/sbin/sh', '-c', '/sbin/zvolctl --inspect']);
     reader.mountUsr = true;
     reader.disk = {size: owner.disk.size, read: (...args) => owner.disk.read(...args)};
     reader.zvol = true;
+    if (writer) {
+        reader.writer = true;
+        reader.disk.extents = owner.disk.extents;
+        reader.disk.write = (...args) => {
+            wrote = true;
+            return owner.disk.write(...args);
+        };
+        reader.disk.flush = () => owner.disk.flush();
+    }
     reader.exchange = async view => {
         const next = Promise.withResolvers();
         reply.resolve({data: view().slice(), send: next.resolve});
@@ -21,6 +31,8 @@ export function inspectPool(owner, run) {
         if (result.exitCode !== 0) console.warn('Inspector stopped', result.output);
     }, error => console.warn('Inspector failed', error)).finally(() => reply.resolve(null));
     return {
+        writer,
+        wrote: () => wrote,
         async query(view) {
             const current = await reply.promise;
             if (!current) return -5;

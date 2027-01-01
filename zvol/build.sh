@@ -14,7 +14,32 @@ stub() {
     done | "$cc" --target=x86_64-unknown-illumos -x assembler -c - -o "$out/stub.o"
     "$ld" -shared -soname "$soname" "$out/stub.o" -o "$out/$soname"
 }
-stub libzpool dmu_object_info dmu_objset_stats dsl_prop_get_all dsl_prop_nvlist_add_uint64 \
+mode=${1-build}
+native() {
+    src=$1 obj=$2
+    set -- --target=x86_64-unknown-illumos -std=gnu11 -nostdinc -Ibuild/include \
+        -I"$UTS/intel" -I"$UTS/i86pc" -I"$UTS/common" -I"$UTS/common/inet" \
+        -I"$UTS/common/io" -I"$UTS/../common" -I"$UTS/../common/zfs" \
+        -I"$UTS/common/fs/zfs" -D_KERNEL -D__sun -D__SVR4 -D_SYSCALL32 -D_SYSCALL32_IMPL \
+        -ffreestanding -fno-stack-protector -O2 -ffunction-sections -fdata-sections \
+        -Wno-ignored-pragmas -Wno-deprecated-non-prototype
+    if [ "$mode" = "--analyze" ]; then
+        "$cc" "$@" --analyze -Xanalyzer -analyzer-output=text "$src"
+    else
+        "$cc" "$@" -MMD -MF "build/zvol-$obj.d" -MT build/zvolctl -c "$src" -o "$out/$obj.o"
+    fi
+}
+native zvol/root.c root
+native zvol/write.c write
+native zvol/read.c read
+[ "$mode" = "build" ] || exit 0
+stub libzpool dmu_free_range dmu_object_free dmu_object_alloc dmu_tx_hold_bonus dmu_tx_hold_zap dmu_tx_hold_free zap_add \
+    dmu_objset_space dsl_prop_get zap_cursor_advance zap_cursor_fini \
+    zap_cursor_init_serialized zap_cursor_retrieve zap_cursor_serialize \
+    dmu_bonus_hold dmu_buf_rele dmu_buf_will_dirty dmu_objset_create_impl \
+    dmu_objset_from_ds dmu_tx_get_txg dmu_tx_pool dsl_dataset_get_blkptr dsl_dataset_hold \
+    dsl_dataset_rele dsl_prop_set_sync_impl dsl_sync_task zap_create zfs_obj_to_path zfs_obj_to_stats \
+    dmu_object_info dmu_objset_stats dsl_prop_get_all dsl_prop_nvlist_add_uint64 \
     spa_all_configs spa_get_stats spa_open spa_close spa_prop_get \
     kernel_init kernel_fini spa_create spa_import spa_export \
     dmu_object_claim dmu_objset_create dmu_objset_own dmu_objset_disown dmu_objset_pool \
@@ -23,13 +48,15 @@ stub libzpool dmu_object_info dmu_objset_stats dsl_prop_get_all dsl_prop_nvlist_
     dmu_objset_type zfs_component_namecheck \
     dmu_tx_create dmu_tx_hold_write dmu_tx_assign dmu_tx_commit dmu_tx_abort \
     dmu_write dmu_read txg_wait_synced zap_create_claim zap_update zap_lookup
-stub libnvpair nvlist_pack nvlist_free nvlist_alloc nvlist_add_string nvlist_add_uint64 nvlist_add_nvlist \
+stub libnvpair nvlist_unpack nvlist_remove_all nvlist_lookup_nvlist_array nvlist_next_nvpair nvpair_name \
+    nvlist_size nvlist_pack nvlist_free nvlist_alloc nvlist_add_string nvlist_add_uint64 nvlist_add_nvlist \
     nvlist_add_nvlist_array nvlist_lookup_uint64 nvlist_lookup_nvlist nvlist_lookup_string
-stub libc memcpy memset _exit open close ioctl read lseek write strlen strchr strlcat strcmp strncmp dlsym _thr_create
+stub libc strlcpy bcopy time memcpy memset _exit open close ioctl read lseek write strlen strchr strlcat strcmp strncmp dlsym _thr_create
 stub libzutil zpool_read_label
 "$cc" --target=x86_64-unknown-illumos -Wall -Wextra -Werror -O2 -ffreestanding \
     -fno-stack-protector -c zvol/main.c -o "$out/main.o"
-"$ld" -z interpose --export-dynamic-symbol=taskq_create_proc --export-dynamic-symbol=thr_create \
+native "$UTS/../common/acl/acl_common.c" acl
+"$ld" --gc-sections -z interpose --export-dynamic-symbol=taskq_create_proc --export-dynamic-symbol=thr_create \
     --hash-style=sysv --dynamic-linker=/lib/amd64/ld.so.1 -z now -z max-page-size=4096 \
-    --image-base=0x400000 -o build/zvolctl "$out/main.o" "$out/libzpool.so.1" \
+    --image-base=0x400000 -o build/zvolctl "$out/main.o" "$out/root.o" "$out/write.o" "$out/read.o" "$out/acl.o" "$out/libzpool.so.1" \
     "$out/libnvpair.so.1" "$out/libc.so.1" "$out/libzutil.so.1"

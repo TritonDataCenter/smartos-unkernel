@@ -9,6 +9,8 @@
 #include <c2/audit.h>
 #include "host.h"
 #include "volume.h"
+#include <sys/stat.h>
+#include "disk.h"
 #include <sys/cred_impl.h>
 #include <sys/syscall.h>
 #include <sys/tsol/tsyscall.h>
@@ -299,7 +301,7 @@ brk32(uint32_t base, uint32_t requested)
 	if (!requested)
 		return old;
 	if (requested < old || requested >= 0x40000000 ||
-	    requested - base > 32 * 1024 * 1024)
+	    requested - base > (zvol_writer() ? 128 : 32) * 1024 * 1024)
 		return -ENOMEM;
 	uint32_t from = (old + 4095) & ~4095;
 	if (requested > from)

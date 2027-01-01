@@ -8,6 +8,7 @@
 #include <sys/systm.h>
 #include "lofi.h"
 #include "volume.h"
+#include "zpl.h"
 #include "ramfile.h"
 #include "disk.h"
 #include <sys/mount.h>
@@ -25,6 +26,8 @@ mount_ufs(uint32_t spec, uint32_t path, unsigned flags, uint32_t type)
 	    copyinstr((void *)(uintptr_t)path, dst, sizeof (dst), NULL) ||
 	    copyinstr((void *)(uintptr_t)spec, src, sizeof (src), NULL))
 		return -EFAULT;
+	if (!strcmp(fs, "zfs"))
+		return zpl_mount(src, dst, flags);
 	/* fs-root's remount enables only the in-memory SMF overlay.
 	 * The underlying UFS and all other archive files remain read-only. */
 	if (!strcmp(fs, "ufs") && !strcmp(src, "/devices/ramdisk:a") &&
@@ -280,7 +283,15 @@ lookuppn(pathname_t *in, pathname_t *out, int follow, vnode_t **dir, vnode_t **v
 	if (!out || dir || vp || follow != FOLLOW)
 		return ENOTSUP;
 	struct stat64_32 st;
-	if (disk_stat(in->pn_path, &st)) {
+	if (zpl_path(in->pn_path)) {
+		zpl_normalize(in->pn_path);
+		if (zpl_path(in->pn_path)) {
+			int err = zpl_stat(in->pn_path, &st);
+			if (err)
+				return err;
+		}
+	}
+	if (zpl_path(in->pn_path) || disk_stat(in->pn_path, &st)) {
 		size_t n = strlcpy(out->pn_buf, in->pn_path, out->pn_bufsize);
 		if (n >= out->pn_bufsize)
 			return ENAMETOOLONG;
@@ -395,6 +406,13 @@ boot_entries(ino_t ino, size_t *pos, uint32_t addr, unsigned len, int wide, int 
 	fileid_t file = { .fi_devp = dev == USR_FS ? &usr_disk : ufs_devp };
 	if (walk_inode(&file, ino))
 		return -EIO;
+	if (dev == ROOT_FS && ino == UFSROOTINO && *pos == file.fi_inode->i_size &&
+	    zpl_present()) {
+		int n = emit_entry(ZPL_NODE, *pos + 1, "zones", 5, addr, len, wide);
+		if (n > 0)
+			(*pos)++;
+		return n;
+	}
 	if (*pos >= file.fi_inode->i_size)
 		return 0;
 	struct dirinfo cursor = { .fi = &file,

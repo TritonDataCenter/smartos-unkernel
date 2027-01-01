@@ -30,13 +30,27 @@ export async function start(module, mib = 128, read, {clock = realtime, guest} =
     async function block(op, offset, ptr, size) {
         const view = () => new Uint8Array(kernel.memory.buffer, Number(ptr), size);
         if (op === 4) return guest.exchange(view);
-        if (op === 3) {
-            inspector ??= inspectPool(guest, isolated => start(module, 32, read, {guest: isolated}));
-            return inspector.query(view);
-        }
-        if (op === 1 && inspector) {
+        // The mounted pool has one reader/writer. Export it before any
+        // direct disk access (including zvolctl reading import labels).
+        if (inspector && ((op === 0 && inspector.writer) || op === 1 || op === 5 ||
+            ((op === 3 || op === 6) && inspector.writer !== (op === 6)))) {
             await inspector.close();
             inspector = undefined;
+        }
+        if (op === 3 || op === 6) {
+            if (op === 6 && (!guest?.zvol || guest.exchange || !guest.disk?.write)) return -5;
+            inspector ??= inspectPool(guest, isolated => start(module, 32, read, {guest: isolated}), op === 6);
+            return inspector.query(view);
+        }
+        if (op === 5) {
+            if (!guest?.zvol || guest.exchange || !guest.disk?.write) return -5;
+            const writer = inspectPool(guest, isolated => start(module, 32, read, {guest: isolated}), true);
+            try {
+                const error = await writer.query(view);
+                return error || Number(writer.wrote());
+            } finally {
+                await writer.close();
+            }
         }
         return blockIO(guest?.disk, kernel.memory, op, offset, ptr, size);
     }
@@ -99,7 +113,7 @@ export async function start(module, mib = 128, read, {clock = realtime, guest} =
     }});
     bridge.setup?.(kernel);
     if (guest?.disk) kernel.attachDisk(BigInt(guest.disk.size),
-        guest.exchange ? 2 : guest.zvol === true, guest.disk.extents === 0);
+        guest.exchange ? (guest.writer ? 3 : 2) : guest.zvol === true, guest.disk.extents === 0);
     const name = new TextEncoder().encode(program + '\0');
     if (!program.startsWith('/') || program.includes('\0') || name.length > 1024)
         throw RangeError('Invalid guest executable path');

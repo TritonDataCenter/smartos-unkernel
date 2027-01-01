@@ -2,6 +2,8 @@
 struct zvol_query;
 extern int zvol_query(struct zvol_query *);
 extern int zvol_active(void);
+extern int zvol_writer(void);
+extern int zvol_mutate(struct zvol_query *);
 #define DISK_DIR 24
 #define DISK_NAME "c0t0d0"
 extern int zvol_command(const char *);

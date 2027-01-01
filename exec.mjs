@@ -111,6 +111,10 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
     let event, args, exitCode, limit, clocks = 0, origin = 0n, instructions = 0n;
     const promising = runtime?.promising ?? WebAssembly.promising;
     const diskCall = runtime?.disk && promising(sys.fileCall);
+    const zones = diskCall && runtime.zvol && !runtime.exchange;
+    if (zones && rootPid === 1 && runtime.disk.extents)
+        await promising(sys.restoreZones)();
+    const mounted = () => zones && sys.zplMounted();
     const clockCall = sys?.clockCall && promising(sys.clockCall);
     const waitTimer = sys?.waitTimer && promising(sys.waitTimer);
     const park = sys?.park && promising(sys.park);
@@ -499,7 +503,8 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
         } else if (sys?.brk32 && event === 256 && vm.ax() === 17n) {
             vm.result32(sys.brk32(app.end, args[0]));
         } else if (sys?.attachDoor && event === 256 && vm.ax() === 21n) {
-            const rc = args[0] ? sys.mountUfs(...args) : sys.attachDoor(...args);
+            const rc = !args[0] ? sys.attachDoor(...args) :
+                zones ? await promising(sys.mountUfs)(...args) : sys.mountUfs(...args);
             if (!rc && !args[0]) attachments.push({pid: parent?.pid ?? rootPid, path: readPath(vm, args[1])});
             vm.result32(rc);
         } else if (park && event === 256 && vm.ax() === 77n && !args[0]) {
@@ -600,11 +605,14 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
             const wide = vm.ax() === 175n;
             const offset = app.wide ? vm.arg64(1) : wide ? BigInt(args[2] | 0) << 32n | BigInt(args[1]) : BigInt(args[1] | 0);
             if (wide || app.wide) {
-                const pos = sys.seek64(args[0], offset, args[wide ? 3 : 2]);
+                const whence = args[wide ? 3 : 2];
+                const pos = whence === 2 && mounted() ?
+                    await promising(sys.seek64)(args[0], offset, whence) : sys.seek64(args[0], offset, whence);
                 if (app.wide) vm.result64(pos);
                 else if (pos >= 0n) vm.pair32(pos);
                 else vm.result32(Number(pos));
-            } else vm.result32(sys.seek(args[0], offset, args[2]));
+            } else vm.result32(args[2] === 2 && mounted() ?
+                await promising(sys.seek)(args[0], offset, args[2]) : sys.seek(args[0], offset, args[2]));
         } else if (sys?.socketCall && event === 256 && vm.ax() >= 230n && vm.ax() <= 246n) {
             const call = Number(vm.ax());
             const invoke = () => sys.socketCall(call, ...args);
@@ -625,7 +633,9 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
             const invoke = () => call === 183 ?
                 (args[3] ? -48 : sys.pollFiles(args[0], args[1], Boolean(args[2] || timedBySignal))) :
                 sys.fileCall(call, ...params);
-            let result = invoke();
+            // A mounted dataset may suspend for path or descriptor I/O.
+            // Retain the usual fd bookkeeping and pipe/console handling.
+            let result = call !== 183 && mounted() ? await diskCall(call, ...params) : invoke();
             if (result === -11 && !caller && (call === 3 || call === 4) &&
                 (runtime?.mountUsr || readLine) && sys.blockingPipe(args[0]) && await blockProcess())
                 continue;
@@ -713,7 +723,7 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
             vm.result32(result);
         } else if (sys?.resolve && event === 256 && vm.ax() === 209n) {
             const path = readPath(vm, args[0]);
-            const result = sys.resolve(...args.slice(0, 3));
+            const result = mounted() ? await promising(sys.resolve)(...args.slice(0, 3)) : sys.resolve(...args.slice(0, 3));
             paths.push({path, result});
             vm.result32(result);
         } else if (sys?.identity && event === 256 && vm.ax() === 131n && args[2] === 8) {

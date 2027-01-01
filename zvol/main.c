@@ -6,7 +6,7 @@
 #define DEV "/dev/dsk/c0t0d0"
 #define POOL "zones"
 #define SIZE (64UL << 20)
-enum { OST_ZVOL = 3, OT_ZVOL = 23, OT_ZVOL_PROP = 24, DATA = 1, PROPS = 2 };
+enum { OST_ZFS = 2, OST_ZVOL = 3, OT_ZVOL = 23, OT_ZVOL_PROP = 24, DATA = 1, PROPS = 2 };
 #define VOLUME POOL "/browser"
 static char volume[] = VOLUME;
 #define CLONE_PREFIX "browser-"
@@ -43,6 +43,9 @@ fail(const char *msg)
 	_exit(1);
 }
 
+extern void init_root(int);
+_Noreturn void root_failure(const char *msg) { fail(msg); }
+
 #define CHECK(expr) do { if ((expr) != 0) fail("zvolctl failed in " #expr "\n"); } while (0)
 
 /* Same on-disk objects as zvol_create_cb in illumos zvol.c. */
@@ -67,8 +70,8 @@ tree(nvlist_t *leaf)
 	return root;
 }
 
-static void
-create_pool(int fd)
+static int
+create_pool(int fd, nvlist_t *props, int nomount)
 {
 	if (ioctl(fd, ZVOL_BLANK, 0))
 		fail("This disk already contains data. Creation refused.\n");
@@ -77,8 +80,11 @@ create_pool(int fd)
 	CHECK(nvlist_add_string(leaf, "type", "file"));
 	CHECK(nvlist_add_string(leaf, "path", DEV));
 	CHECK(nvlist_add_uint64(leaf, "ashift", 12));
-	CHECK(spa_create(POOL, tree(leaf), 0, 0, 0));
-	CHECK(dmu_objset_create(volume, OST_ZVOL, 0, 0, make_volume, 0));
+	int error = spa_create(POOL, tree(leaf), props, 0, 0);
+	if (error)
+		return error;
+	init_root(nomount);
+	return 0;
 }
 
 static void
@@ -294,6 +300,7 @@ parse(long argc, char **argv, int selected)
 	    "load OFFSET FILE\n");
 }
 
+#include "create.h"
 #include "inspect.h"
 
 void
@@ -332,7 +339,8 @@ run(long argc, char **argv)
 	kernel_init(3); /* FREAD | FWRITE */
 	int error = 0;
 	if (op == CREATE) {
-		create_pool(fd);
+		CHECK(create_pool(fd, 0, 1));
+		CHECK(dmu_objset_create(volume, OST_ZVOL, 0, 0, make_volume, 0));
 	} else {
 		import_pool(fd, 0);
 		dmu_objset_stats_t stat;

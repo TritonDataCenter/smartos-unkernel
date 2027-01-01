@@ -68,6 +68,7 @@ with TemporaryDirectory() as profile, ThreadingHTTPServer(('127.0.0.1', 0), hand
         assert 'no such pool available' in scan
         layout = command(first, 'zpool create -n zones c0t0d0')
         assert "would create 'zones'" in layout and '\n\t  c0t0d0' in layout
+        assert 'raw=1' in command(first, 'zpool create -m none zones c0t0d0; print raw=$?')
         command(first, f'print -n SmartOS | dd of={disk} bs=512 seek=6291456 conv=notrunc')
         read = f'dd if={raw} bs=1 iseek=3221225472 count=7'
         assert 'SmartOS' in command(first, read)
@@ -87,6 +88,28 @@ with TemporaryDirectory() as profile, ThreadingHTTPServer(('127.0.0.1', 0), hand
         usage = reopened.locator('#diskStatus').text_content()
         assert 'Attached' in usage
         print(engine, 'verified persisted data and exclusive access')
+        if os.environ.get('POOL_CREATE') or os.environ.get('ZVOL'):
+            # A different profile keeps this empty disk separate from zvolctl.
+            with TemporaryDirectory() as empty:
+                pool = playwright[engine].launch_persistent_context(empty)
+                page = boot(pool, url, zfs=True)
+                for args in ('-m none other', '-m /wrong zones', '-O compression=on zones'):
+                    assert 'bad=1' in command(page, f'zpool create {args} c0t0d0; print bad=$?')
+                assert 'no pools available' in command(page, 'zpool status')
+                assert 'created=0' in command(page, 'zpool create -m none zones c0t0d0; print created=$?')
+                assert 'pool already exists' in command(page, 'zpool create -f zones c0t0d0')
+                names = 'zfs list -H -o name,type,mountpoint'
+                assert command(page, names).splitlines()[1:-1] == ['zones\tfilesystem\tnone']
+                assert command(page, 'zfs get -H -o value version zones').splitlines()[1] == '2'
+                assert 'labels = 0 1 2 3' in command(page, f'zdb -l {disk}')
+                pool.close()
+                pool = playwright[engine].launch_persistent_context(empty)
+                page = boot(pool, url, zfs=True)
+                assert 'state: ONLINE' in command(page, 'zpool status')
+                assert command(page, names).splitlines()[1:-1] == ['zones\tfilesystem\tnone']
+                assert 'pool already exists' in command(page, 'zpool create -f zones c0t0d0')
+                pool.close()
+                print(engine, 'verified stock pool creation and restart')
         if os.environ.get('ZVOL'):
             volume = boot(context, url, zfs=True)
             expect(volume.locator('#diskStatus')).to_contain_text('Attached')
@@ -101,7 +124,8 @@ with TemporaryDirectory() as profile, ThreadingHTTPServer(('127.0.0.1', 0), hand
             sizes = 'zfs get -Hp -o value volsize,volblocksize zones/browser'
             assert command(volume, sizes).splitlines()[1:-1] == ['67108864', '8192']
             assert 'dataset does not exist' in command(volume, 'zfs list zones/missing')
-            assert 'no datasets available' in command(volume, 'zfs list')
+            assert command(volume, 'zfs list -H -o name,type').splitlines()[1:-1] == [
+                'zones\tfilesystem', 'zones/browser\tvolume']
             assert 'write=0' in command(volume, 'zvolctl write 8189 SmartOS; echo write=$?')
             assert 'Invalid snapshot name' in command(volume, 'zvolctl snapshot bad/name')
             assert 'snap=0' in command(volume, 'zvolctl snapshot first; echo snap=$?')

@@ -8,7 +8,7 @@ log in and find their data again after reopening the page.
 
 The [preview](https://tritoncloud.io/try-smartos/) runs an amd64 Korn shell
 and SmartOS tools in a browser worker. The boot image is read-only. A
-separate browser disk can retain ZFS volume data. The shell bypasses service
+separate browser disk can retain files in /zones or ZFS volume data. The shell bypasses service
 startup and the guest currently has only the global zone. See the
 [build and test guide](README.md) for the two boot paths.
 
@@ -42,9 +42,10 @@ test environment in [performance notes](PERFORMANCE.md).
   `zpool status`, `zpool list` and `zpool get readonly zones`.
 - [x] Read [named ZFS volumes and snapshots](ZFS.md#query-a-named-volume)
   through the guest's `zfs list` and `zfs get` commands.
-- [ ] Import a pool in the kernel, mount a filesystem at `/zones` and
-  exercise `zpool status`, `zfs list` and `zfs create zones/test`.
-  Confirm ordinary file writes, snapshots and clones after a cold restart.
+- [x] Run stock `zpool create zones c0t0d0`, `zpool status` and `zfs list`.
+  Mount [the root filesystem](ZPL.md) and verify regular files after a cold restart.
+- [ ] Create a child filesystem with `zfs create zones/test`.
+- [ ] Import in the kernel and verify filesystem snapshots and clones after a cold restart.
 - [x] Expose quota, export, import and recovery controls. Test out-of-space
   errors, two tabs competing for one disk and interrupted writes.
   Never initialize a disk that contains unrecognized data.

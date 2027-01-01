@@ -49,13 +49,11 @@ next_dataset(struct zvol_query *q)
 static int
 query_dataset(struct zvol_query *q, nvlist_t **out)
 {
-	/* libzpool creates the root directory but the _KERNEL-only ZPL
-	 * initializer never runs. Do not send DMU_OST_NONE to libzfs. */
-	if ((strncmp(q->name, POOL "/", sizeof (POOL)) &&
-	    !(q->op == ZQ_CHILD && !strcmp(q->name, POOL))) ||
+	/* Older volume-only pools have a DMU_OST_NONE root. */
+	if ((strncmp(q->name, POOL "/", sizeof (POOL)) && strcmp(q->name, POOL)) ||
 	    strchr(q->name, '$') || strchr(q->name, '%'))
 		return ENOENT;
-	if (q->op != ZQ_OBJSET) {
+	if (q->op != ZQ_OBJSET && q->op != ZQ_ZPLPROPS) {
 		int error = next_dataset(q);
 		if (error || (q->op == ZQ_SNAPSHOT && q->simple))
 			return error;
@@ -68,18 +66,22 @@ query_dataset(struct zvol_query *q, nvlist_t **out)
 	_Static_assert(sizeof (q->stats) == sizeof (stat), "unexpected dmu stats ABI");
 	dmu_objset_fast_stat(os, &stat);
 	__builtin_memcpy(q->stats, &stat, sizeof (stat));
-	if (stat.type != OST_ZVOL) {
+	if (q->op == ZQ_ZPLPROPS) {
+		extern int zpl_properties(objset_t *, nvlist_t **);
+		error = stat.type == OST_ZFS && q->props && !stat.inconsistent ?
+		    zpl_properties(os, out) : ENOENT;
+	} else if (stat.type != OST_ZVOL && stat.type != OST_ZFS) {
 		error = ENOENT;
 	} else if (q->props && !(error = dsl_prop_get_all(os, out))) {
 		dmu_objset_stats(os, *out);
-		if (!stat.inconsistent)
+		if (!stat.inconsistent && stat.type == OST_ZVOL)
 			error = volume_props(os, *out);
 	}
 	dmu_objset_rele(os, volume);
 	return error;
 }
 
-/* One read-only guest libzpool session. Return the native payloads of
+/* One isolated guest libzpool session. Return the native payloads of
  * zfs_ioc_pool_configs, zfs_ioc_pool_stats and zfs_ioc_pool_get_props. */
 static int
 query_pool(struct zvol_query *q, nvlist_t **out)
@@ -90,7 +92,7 @@ query_pool(struct zvol_query *q, nvlist_t **out)
 		q->cookie = generation;
 		return *out ? 0 : EEXIST;
 	}
-	if (q->op == ZQ_OBJSET || q->op == ZQ_CHILD || q->op == ZQ_SNAPSHOT)
+	if (q->op == ZQ_ZPLPROPS || q->op == ZQ_OBJSET || q->op == ZQ_CHILD || q->op == ZQ_SNAPSHOT)
 		return query_dataset(q, out);
 	if (strcmp(q->name, POOL))
 		return ENOENT;
@@ -116,13 +118,31 @@ inspect(void)
 {
 	static struct zvol_query q;
 	int fd = open(DEV, 0);
-	/* The exchange is available only on the separate read-only instance. */
+	/* The exchange is available only on the separate helper instance. */
 	if (fd < 0 || ioctl(fd, ZVOL_EXCHANGE, &q))
-		fail("No read-only inspector channel.\n");
-	kernel_init(1); /* FREAD */
-	import_pool(fd, 1);
+		fail("No inspector channel.\n");
+	if (q.op == ZQ_CREATE) {
+		q.error = create_request(fd, &q);
+		ioctl(fd, ZVOL_EXCHANGE, &q);
+		close(fd);
+		_exit(0);
+	}
+	int writable = !!(q.op & ZQ_RW);
+	kernel_init(writable ? 3 : 1);
+	import_pool(fd, !writable);
 	do {
+		q.op &= ~ZQ_RW;
+		if (q.op == ZQ_OPEN || q.op == ZQ_WRITE || q.op == ZQ_TRUNCATE) {
+			extern int zpl_write(struct zvol_query *);
+			q.error = writable ? zpl_write(&q) : ENOTSUP;
+			continue;
+		}
 		nvlist_t *out = 0;
+		if (q.op == ZQ_STAT || q.op == ZQ_READ || q.op == ZQ_READDIR) {
+			extern int zpl_query(struct zvol_query *);
+			q.error = zpl_query(&q);
+			continue;
+		}
 		q.size = 0;
 		q.error = query_pool(&q, &out);
 		if (q.error && out) {
@@ -134,14 +154,16 @@ inspect(void)
 			u64 size = sizeof (q.packed);
 			/* ENOMEM from the fixed relay is not a signal for the
 			 * caller to grow its own buffer and keep retrying. */
-			q.error = nvlist_pack(out, &data, &size, 0, 0) ? EIO : 0;
+			q.error = nvlist_size(out, &size, 0) || size > sizeof (q.packed) ||
+			    nvlist_pack(out, &data, &size, 0, 0) ? EIO : 0;
 			nvlist_free(out);
 			if (!q.error)
 				q.size = size;
 		}
 	} while (!ioctl(fd, ZVOL_EXCHANGE, &q));
 	close(fd);
-	/* As in zdb, spa_fini evicts the readonly pool. Export needs FWRITE. */
+	if (writable)
+		CHECK(spa_export(POOL, 0, 0, 0));
 	kernel_fini();
 	_exit(0);
 }

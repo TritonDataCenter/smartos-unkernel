@@ -4,8 +4,8 @@ An experimental browser port of SmartOS using the x86 emulator from
 [Unkernel](https://github.com/pithings/unkernel). Try the
 [hosted preview](https://tritoncloud.io/try-smartos/) or build locally.
 The interactive shell runs the platform image's Korn shell and utilities.
-You can try a [writable ZFS volume](ZFS.md) on a dedicated browser disk.
-Full service startup, mounted ZFS filesystems and zones remain unavailable.
+Use [zpool create](ZPL.md) for a writable /zones on a dedicated browser disk.
+Full service startup and native zones remain unavailable.
 The preview can lag behind this branch. See the [roadmap](ROADMAP.md)
 for milestones and the tests that establish native-zone readiness.
 
@@ -213,8 +213,8 @@ base-64-lts 24.4.1 UUID comes from smartos-live's build instructions.
 The Rust image supports `imgadm --version`, `imgadm sources` and an
 empty `imgadm list`. Import still encounters a read-only filesystem.
 The official image can reach image source lookup and report ENOTFOUND
-when offline. The kernel ZFS namespace is empty even when zvolctl has
-written a volume. No filesystem is mounted at /zones. VM commands require
+when offline. A mounted /zones supports regular files only.
+VM commands require
 vminfod on 127.0.0.1 port 9090, TCP and a working zone lifecycle. This
 kernel exposes only the global zone. None of these probes can currently
 import a dataset or create a zone in the browser.
@@ -932,17 +932,23 @@ commands with the data disk enabled.
     zfs list
     zpool create -n zones c0t0d0
 
-The first three inspect the empty imported-pool namespace. The last
-command is a dry run. It checks the proposed layout without creating a
-pool or storing a dataset. To scan the disk for an existing pool, run
-`zpool import -d /dev/dsk zones`. Its amd64 worker thread reads the four
-label regions. A blank disk reports no such pool. The kernel does not yet support
-creating or importing pools through zpool.
+On a blank disk the first three commands report an empty namespace.
+The last command is a dry run. With the separate ZFS disk attached,
+use the [stock create command](ZFS.md#create-a-pool-on-a-new-zfs-disk)
+to create the pool and [mount its root](ZPL.md).
+
+    zpool create zones c0t0d0
+    echo hello > /zones/note
+    cat /zones/note
+
+Reattach the same disk on restart. Do not repeat creation. To test a
+fresh disk and cold restart with Playwright, run `PI=/path/to/boot_archive
+python3 tests/zones.py` after `make site`. The test uses a disposable profile.
 
 The bootstrap initializes the SPA namespace lock and AVL tree. The
 `/dev/zfs` control node calls the illumos `zfs_ioc_pool_configs` handler,
-including its generation cookie and native nvlist packing. Named pool
-and dataset lookups report missing pools through `spa_lookup`. Other
+including its generation cookie and native nvlist packing. The dedicated disk routes creation and supported pool
+and dataset queries to an isolated guest libzpool instance. Unsupported
 ioctls return ENOTSUP. The disk checks also query swap usage through
 `A_SWAPCTL/SC_GETNSWP`. The guest has no swap devices. The writable helper runs
 the DMU, ARC, transaction groups and vdev I/O in guest userland.

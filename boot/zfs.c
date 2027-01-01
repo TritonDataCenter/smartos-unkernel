@@ -1,4 +1,4 @@
-/* A read-only subset of the native /dev/zfs ioctl protocol. LTO retains
+/* A limited subset of the native /dev/zfs ioctl protocol. LTO retains
  * the gate's internal zfs_ioc_pool_configs() and put_nvlist() paths. */
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wswitch"
@@ -42,6 +42,7 @@ inspect_pool(unsigned cmd, zfs_cmd_t *zc)
 	case ZFS_IOC_POOL_CONFIGS: q.op = ZQ_CONFIGS; break;
 	case ZFS_IOC_POOL_STATS: q.op = ZQ_STATS; break;
 	case ZFS_IOC_POOL_GET_PROPS: q.op = ZQ_PROPS; break;
+	case ZFS_IOC_OBJSET_ZPLPROPS: q.op = ZQ_ZPLPROPS; break;
 	case ZFS_IOC_OBJSET_STATS: q.op = ZQ_OBJSET; break;
 	case ZFS_IOC_DATASET_LIST_NEXT: q.op = ZQ_CHILD; break;
 	case ZFS_IOC_SNAPSHOT_LIST_NEXT: q.op = ZQ_SNAPSHOT; break;
@@ -80,6 +81,33 @@ inspect_pool(unsigned cmd, zfs_cmd_t *zc)
 	return error;
 }
 
+static int
+copy_request(uint64_t ptr, uint64_t len, char *dst)
+{
+	if (len == 0)
+		return 0;
+	if (ptr > UINT32_MAX || len > (1ULL << 32) - ptr)
+		return EFAULT;
+	return copyin((void *)(uintptr_t)ptr, dst, len) ? EFAULT : 0;
+}
+
+static int
+create_pool(zfs_cmd_t *zc)
+{
+	static struct zvol_query q;
+	if (strncmp(zc->zc_name, "zones", sizeof ("zones")))
+		return ENOTSUP;
+	q.size = zc->zc_nvlist_conf_size;
+	q.cookie = zc->zc_nvlist_src_size;
+	if (!q.size || q.size > sizeof (q.packed) || q.cookie > sizeof (q.packed) - q.size)
+		return EINVAL;
+	if (copy_request(zc->zc_nvlist_conf, q.size, q.packed) ||
+	    copy_request(zc->zc_nvlist_src, q.cookie, q.packed + q.size))
+		return EFAULT;
+	q.op = ZQ_CREATE;
+	return zvol_mutate(&q);
+}
+
 int
 boot_zfs_ioctl(unsigned cmd, uint32_t addr)
 {
@@ -88,15 +116,17 @@ boot_zfs_ioctl(unsigned cmd, uint32_t addr)
 	static zfs_cmd_t zc;
 	static int initialized;
 
-	if (cmd != ZFS_IOC_POOL_CONFIGS && cmd != ZFS_IOC_POOL_STATS &&
+	if (cmd != ZFS_IOC_POOL_CREATE && cmd != ZFS_IOC_POOL_CONFIGS && cmd != ZFS_IOC_POOL_STATS &&
 	    cmd != ZFS_IOC_DATASET_LIST_NEXT && cmd != ZFS_IOC_SNAPSHOT_LIST_NEXT &&
-	    cmd != ZFS_IOC_OBJSET_STATS && cmd != ZFS_IOC_POOL_GET_PROPS)
+	    cmd != ZFS_IOC_OBJSET_ZPLPROPS && cmd != ZFS_IOC_OBJSET_STATS && cmd != ZFS_IOC_POOL_GET_PROPS)
 		return -ENOTSUP;
 	void *user = (void *)(uintptr_t)addr;
 	if ((uint64_t)addr + sizeof (zc) > (1ULL << 32) ||
 	    copyin(user, &zc, sizeof (zc)))
 		return -EFAULT;
 
+	if (cmd == ZFS_IOC_POOL_CREATE)
+		return -create_pool(&zc);
 	if (zvol_active()) {
 		int error = inspect_pool(cmd, &zc);
 		if (copyout(&zc, user, sizeof (zc)))

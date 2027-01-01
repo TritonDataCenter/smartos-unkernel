@@ -8,12 +8,13 @@
 #include "disk.h"
 #include "../zvol/device.h"
 
-static int zvol, blank;
+static int zvol, blank, verified;
+int zvol_writer(void) { return zvol == 3; }
 
 static uint64_t capacity;
 static uint8_t buffer[65536];
 
-enum { DISK_READ, DISK_WRITE, DISK_FLUSH, DISK_QUERY, DISK_REPLY };
+enum { DISK_READ, DISK_WRITE, DISK_FLUSH, DISK_QUERY, DISK_REPLY, DISK_MUTATE, DISK_ACTIVE };
 __attribute__((import_module("host"), import_name("block")))
 extern int block_io(unsigned, uint64_t, void *, unsigned);
 
@@ -91,7 +92,41 @@ zvol_active(void)
 int
 zvol_query(struct zvol_query *q)
 {
-	return block_io(DISK_QUERY, 0, q, sizeof (*q));
+	if (verified) {
+		q->op |= ZQ_RW;
+		return block_io(DISK_ACTIVE, 0, q, sizeof (*q));
+	}
+	int rc = block_io(DISK_QUERY, 0, q, sizeof (*q));
+	if (!rc && !q->error && q->op == ZQ_STAT && !strcmp(q->name, "/zones") &&
+	    S_ISDIR(q->zp.mode) && !q->zp.nomount)
+		verified = 1;
+	return rc;
+}
+
+int
+zvol_mutate(struct zvol_query *q)
+{
+	if (zvol != 1)
+		return ENOTSUP;
+	if (q->op == ZQ_CREATE ? !blank : blank)
+		return q->op == ZQ_CREATE ? EEXIST : ENOENT;
+	if (q->op != ZQ_CREATE) {
+		if (!verified) {
+			static struct zvol_query root;
+			root.op = ZQ_STAT;
+			(void) strlcpy(root.name, "/zones", sizeof (root.name));
+			if (zvol_query(&root) || !verified)
+				return EIO;
+		}
+		return zvol_query(q) ? EIO : q->error;
+	}
+	int result = block_io(DISK_MUTATE, 0, q, sizeof (*q));
+	if (result > 0 && !q->error && !q->zp.nomount)
+		verified = 1;
+	/* Preserve the blank state on preflight rejection only. */
+	if (result != 0)
+		blank = 0;
+	return result < 0 ? EIO : q->error;
 }
 
 int
@@ -111,7 +146,7 @@ disk_ioctl(unsigned cmd, uint32_t addr)
 	switch (cmd) {
 	case ZVOL_EXCHANGE: {
 		static struct zvol_query q;
-		if (zvol != 2)
+		if (zvol != 2 && zvol != 3)
 			return -ENOTTY;
 		if (copyin(dst, &q, sizeof (q)))
 			return -EFAULT;
@@ -170,7 +205,7 @@ disk_io(int write, size_t *off, uint32_t addr, unsigned len)
 		if (write && copyin(ptr, buffer, n))
 			return done ? (int)done : -EFAULT;
 		if (write)
-			blank = 0;
+			verified = blank = 0;
 		int rc = block_io(write ? DISK_WRITE : DISK_READ, *off, buffer, n);
 		if (rc)
 			return done ? (int)done : rc;

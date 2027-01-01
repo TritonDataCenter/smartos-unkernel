@@ -1,21 +1,35 @@
-/* Read-only /etc/mnttab for the two boot volumes. No wall-clock mount
- * timestamp is recorded during bootstrap. Both rows use the epoch. */
+/* Read-only /etc/mnttab for active volumes. No wall-clock mount
+ * timestamp is recorded during bootstrap. Rows use the epoch. */
 #include <sys/param.h>
 #include <sys/systm.h>
 #include <sys/errno.h>
 #include <sys/stat.h>
 #include <sys/mntio.h>
+#include <sys/proc.h>
 #include "lofi.h"
 #include "volume.h"
+#include "zpl.h"
 
 #define ROOT_ROW "boot_archive\t/\tufs\tro\t0\n"
 #define ROOT_SIZE (sizeof (ROOT_ROW) - 1)
-static const char mounts[] = ROOT_ROW USR_DEVICE "\t/usr\tufs\tro\t0\n";
+#define USR_ROW USR_DEVICE "\t/usr\tufs\tro\t0\n"
+#define ZPL_ROW(mode) "zones\t/zones\tzfs\t" mode "\t0\n"
+static char mounts[sizeof (ROOT_ROW USR_ROW ZPL_ROW("rw"))] = ROOT_ROW;
 
 size_t
 mount_table_size(void)
 {
-	return boot_volume("/usr") == USR_FS ? sizeof (mounts) - 1 : ROOT_SIZE;
+	size_t end = ROOT_SIZE;
+	if (boot_volume("/usr") == USR_FS) {
+		bcopy(USR_ROW, mounts + end, sizeof (USR_ROW) - 1);
+		end += sizeof (USR_ROW) - 1;
+	}
+	if (zpl_mounted()) {
+		bcopy(zpl_readonly() ? ZPL_ROW("ro") : ZPL_ROW("rw"),
+		    mounts + end, sizeof (ZPL_ROW("rw")) - 1);
+		end += sizeof (ZPL_ROW("rw")) - 1;
+	}
+	return end;
 }
 
 int
@@ -32,42 +46,58 @@ mount_table_read(size_t *off, uint32_t buf, size_t n)
 	return n;
 }
 
-/* i386 mntentbuf and extmnttab. All five strings live in the caller's
+/* i386 and amd64 mntentbuf and extmnttab. All five strings live in the caller's
  * buffer. Only advance on success so libc can retry with more space. */
 int
 mount_table_ioctl(size_t *off, unsigned cmd, uint32_t arg)
 {
 	size_t end = mount_table_size();
 	if (cmd == MNTIOC_NMNTS) {
-		uint32_t count = end == ROOT_SIZE ? 1 : 2;
+		uint32_t count = 1 + (boot_volume("/usr") == USR_FS) + zpl_mounted();
 		return copyout(&count, (void *)(uintptr_t)arg, sizeof (count)) ? -EFAULT : 0;
 	}
 	if (cmd != MNTIOC_GETMNTENT && cmd != MNTIOC_GETEXTMNTENT)
 		return -ENOTTY;
 	if (*off >= end)
 		return MNTFS_EOF;
-	if (*off != 0 && *off != ROOT_SIZE)
+	if (*off && mounts[*off - 1] != '\n')
 		return -EINVAL;
-	struct { uint32_t entry, size, buf; } request;
-	if (copyin((void *)(uintptr_t)arg, &request, sizeof (request)))
-		return -EFAULT;
-	size_t n = *off ? end - ROOT_SIZE : ROOT_SIZE;
+	int wide = curproc->p_model == DATAMODEL_LP64;
+	struct { uint64_t entry, size, buf; } request;
+	if (wide) {
+		if (copyin((void *)(uintptr_t)arg, &request, sizeof (request)))
+			return -EFAULT;
+	} else {
+		struct { uint32_t entry, size, buf; } small;
+		if (copyin((void *)(uintptr_t)arg, &small, sizeof (small)))
+			return -EFAULT;
+		request.entry = small.entry;
+		request.size = small.size;
+		request.buf = small.buf;
+	}
+	size_t n = 1;
+	while (*off + n < end && mounts[*off + n - 1] != '\n')
+		n++;
 	if (request.size < n)
 		return MNTFS_TOOLONG;
-	if (request.buf > UINT32_MAX - (n - 1))
+	if (request.entry > UINT32_MAX || request.buf > UINT32_MAX - (n - 1))
 		return -EFAULT;
 	char row[sizeof (mounts)];
 	bcopy(mounts + *off, row, n);
-	uint32_t fields[7] = { request.buf, 0, 0, 0, 0, 0, *off ? USR_FS : ROOT_FS };
+	uint32_t dev = !*off ? ROOT_FS : row[0] == 'z' ? ZPL_FS : USR_FS;
+	uint32_t fields[12] = { request.buf };
+	fields[wide ? 11 : 6] = dev;
 	unsigned next = 1;
 	for (size_t i = 0; i < n; i++) {
 		if (row[i] == '\t') {
 			row[i] = 0;
-			fields[next++] = request.buf + i + 1;
+			fields[next++ * (wide ? 2 : 1)] = request.buf + i + 1;
 		}
 	}
 	row[n - 1] = 0;
-	size_t size = cmd == MNTIOC_GETEXTMNTENT ? sizeof (fields) : 5 * sizeof (uint32_t);
+	size_t size = 5 * (wide ? 8 : 4);
+	if (cmd == MNTIOC_GETEXTMNTENT)
+		size += 2 * sizeof (uint32_t);
 	if (copyout(row, (void *)(uintptr_t)request.buf, n) ||
 	    copyout(fields, (void *)(uintptr_t)request.entry, size))
 		return -EFAULT;

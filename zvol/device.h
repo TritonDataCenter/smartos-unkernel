@@ -3,7 +3,14 @@
 
 /* Native nvlists cross the read-only inspector boundary, never pointers. */
 #define ZVOL_EXCHANGE 0x5a560002
-enum { ZQ_CONFIGS = 1, ZQ_STATS, ZQ_PROPS, ZQ_OBJSET, ZQ_CHILD, ZQ_SNAPSHOT };
+#define ZQ_RW 0x80000000U
+#define ZPL_OWNER "org.triton:browser"
+enum { ZQ_CONFIGS = 1, ZQ_STATS, ZQ_PROPS, ZQ_OBJSET, ZQ_CHILD, ZQ_SNAPSHOT,
+    ZQ_CREATE, ZQ_STAT, ZQ_READ, ZQ_READDIR, ZQ_OPEN, ZQ_WRITE, ZQ_TRUNCATE, ZQ_ZPLPROPS };
+struct zvol_stat {
+	unsigned long long ino, parent, size, links, mode, uid, gid, atime, mtime, ctime;
+	unsigned long long referenced, available, usedobjs, availobjs, nomount;
+};
 struct zvol_query {
 	unsigned op, error;
 	unsigned long long cookie, size;
@@ -11,5 +18,6 @@ struct zvol_query {
 	unsigned simple, props;
 	char name[256];
 	unsigned char stats[288]; /* dmu_objset_stats_t, checked at both ends */
+	struct zvol_stat zp;
 	char packed[65536];
 };
