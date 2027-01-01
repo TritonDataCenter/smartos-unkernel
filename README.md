@@ -279,6 +279,20 @@ clones @final, and reads the release file from the clone offline.
 When a full pipe blocks the guest writer, a ready child can run before
 unrelated timer threads put the process to sleep.
 
+To exercise the browser worker and a real WebSocket on loopback, use
+Python 3.11 or later with Playwright, Chromium and websockets 16.0. Run
+after building the site. This test uses the same pinned files and only
+answers two HTTP requests for the manifest and dataset. It cannot forward
+connections. Increase PACE (seconds between 64 KiB frames) for slower
+devices. The default is 0.026. Allow several minutes for the import.
+
+    PI=/path/to/rust.ufs BASE_MANIFEST=build/base-64-lts.json \
+        BASE_ZFS=build/base-64-lts.zfs.gz python3 tests/base-import.py
+
+The test closes Chromium after import and opens a new process using
+the same disposable profile. Wisp is off for the second boot. The saved
+manifest, snapshot GUID and release file must match the reference image.
+
 ### Copy local files into a fresh shell
 
 Start a trusted image. Open Storage and choose up to eight files, then
@@ -325,7 +339,7 @@ to 512 MiB per file as the selected heap allows. Large images require a
 larger heap. Rust imgadm can install the small gzip-compressed filesystem
 fixture in tests/source-before.zfs.gz.b64. The guest receives the stream,
 renames the snapshot to @final and removes the empty holder. The full base-64-lts 24.4.1
-image has passed a paced local import and offline install in Node.
+image has passed a paced local import and offline install in Node and Chromium.
 Its v5 clone is read-only. Booting a zone remains unverified.
 
 After building the site, run

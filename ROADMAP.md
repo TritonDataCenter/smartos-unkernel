@@ -108,7 +108,10 @@ test environment in [performance notes](PERFORMANCE.md).
 - [x] Install the pinned base image offline in Chromium using Storage and
   a 512 MiB kernel heap. Reopen the disk, check the digest and snapshot
   GUID and read the release file from a clone.
-- [ ] Verify the full import in a browser with a real relay.
+- [x] Import the pinned base image in Chromium through a paced, local
+  WebSocket Wisp fixture. Reopen the disk in a separate browser process
+  with networking disabled and verify a clone.
+- [ ] Verify an end-to-end import from a remote image service through a managed relay.
 
 1. Run `vmadm create` with a joyent-brand manifest. Check the zone through
    `vmadm list`, `zoneadm list -cv` and `zlogin`. Verify separate process,

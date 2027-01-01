@@ -136,3 +136,14 @@ After `make site`, run `python3 tests/demo.py` and then
 `BROWSER=webkit python3 tests/demo.py` for the public download and repeat
 boot check. Each prints one automatic startup time. Use
 `NO_STORAGE=1 BROWSER=webkit python3 tests/demo.py` to check fallback.
+
+## Importing a base image
+
+In Chromium 145 on macOS with a 512 MiB heap and an empty 4 GiB
+browser disk, the local WebSocket test in tests/base-import.py took
+about 7.5 minutes from the initial page load to the offline clone
+check. The guest imported base-64-lts 24.4.1 (248,683,168 compressed
+bytes). The fixture paced each 64 KiB frame by 26 ms. The guest also
+verified, decompressed and received the stream into ZFS. The time
+includes a cold browser restart, with other builds running on the
+same machine. This single run does not measure internet throughput.
