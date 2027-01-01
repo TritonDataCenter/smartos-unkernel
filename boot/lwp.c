@@ -17,7 +17,7 @@ extern caddr32_t user_stack;
 extern void reset_timer(void);
 extern void reset_delivery(void);
 
-enum state { EMPTY, SLEEPING, SUSPENDED, READY, PARKED, PARKED_STOPPED, DOOR_SERVER, DOOR_UNREF_WAIT, SIGNAL_WAIT, EVENT_WAIT, PORT_WAIT, DOOR_CLIENT, JOIN_WAIT };
+enum state { EMPTY, SLEEPING, SUSPENDED, READY, PARKED, PARKED_STOPPED, DOOR_SERVER, DOOR_UNREF_WAIT, SIGNAL_WAIT, EVENT_WAIT, PORT_WAIT, DOOR_CLIENT, JOIN_WAIT, COND_WAIT, MUTEX_WAIT };
 struct context {
 	klwp_t *lwp;
 	k_sigset_t mask;
@@ -29,6 +29,7 @@ struct context {
 	int error;
 	struct event_queue *queue;
 	uint32_t event_addr;
+	uint32_t wait_addr, owner;
 	hrtime_t port_deadline;
 	enum state state;
 	unsigned flags;
@@ -219,13 +220,15 @@ expire_waiters(struct context *slots)
 			}
 			continue;
 		}
-		if (c->state != SLEEPING && (c->state != PARKED || !c->timeout))
+		if (c->state != SLEEPING && !(c->state == COND_WAIT && c->deadline) &&
+		    !(c->state == PARKED && c->timeout))
 			continue;
 		if (c->deadline > now) {
 			first = MIN(first, c->deadline);
 			continue;
 		}
-		c->error = c->state == SLEEPING ? 0 : finish_timeout(c, now);
+		c->error = c->state == COND_WAIT ? -ETIME :
+		    c->state == SLEEPING ? 0 : finish_timeout(c, now);
 		c->state = READY;
 		curproc->p_lwprcnt++;
 	}
@@ -285,6 +288,8 @@ switch_to(unsigned to, int park)
 		case 7: old->state = DOOR_CLIENT; break;
 		case 8: old->state = JOIN_WAIT; break;
 		case 9: old->state = SLEEPING; break;
+		case 10: old->state = COND_WAIT; break;
+		case 11: old->state = MUTEX_WAIT; break;
 		default: old->state = PARKED; break;
 		}
 		curproc->p_lwprcnt--;
@@ -590,3 +595,5 @@ wake_client(unsigned id, int error)
 	sched_state(c, SC_RUN);
 	curproc->p_lwprcnt++;
 }
+
+#include "lwp_sync.h"

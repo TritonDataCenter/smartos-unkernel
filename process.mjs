@@ -9,8 +9,8 @@ const addressArgs = {
     98:[1,2], 99:[1], 100:[1], 103:[0,1], 104:[1], 105:[0], 107:[2],
     113:[0], 115:[0,1,5], 116:[0,1], 117:[0,1], 126:[0,1],
     127:[2,3,4], 128:[1], 129:[1], 131:[0,1], 134:[0,1], 135:[0], 139:[1,2],
-    143:[0,1,2,3,4], 156:[0], 159:[0,2], 166:[2], 167:[1], 173:[1,2], 174:[1,2],
-    183:[0,2,3], 188:[1], 191:[1], 193:[1], 199:[0,1], 209:[0,1,2],
+    143:[0,1,2,3,4], 156:[0], 159:[0,2], 166:[2], 167:[1], 168:[0], 170:[0,1,2], 171:[0], 172:[0], 173:[1,2], 174:[1,2],
+    183:[0,2,3], 188:[1], 191:[1], 193:[1], 199:[0,1], 209:[0,1,2], 210:[0,1,2],
     235:[1], 237:[1,2], 240:[1,2], 243:[1,2], 244:[1,2], 245:[3,4], 246:[3],
     254:[0,1,2]
 };
@@ -263,13 +263,34 @@ export function processCall(vm, sys, args, top, size) {
             vm.result32(-48);
             break;
         case 206: {
-            const base = 0x50000000;
+            // Between mmapobj and the linker. The old page at 0x50000000
+            // overlapped anonymous thread stacks in large task queues.
+            const base = 0xc0000000;
             if (!vm.resident(base, 4096) && !vm.map(BigInt(base), 6)) vm.result32(-12);
-            else vm.result32(sys.schedPage(base));
+            else {
+                const address = sys.schedPage(base);
+                const offset = (address >>> 0) - base;
+                if (offset >= 0 && offset < 4096) vm.result64(BigInt(base + offset));
+                else vm.result32(address);
+            }
             break;
         }
-        case 172:
-            vm.result32(sys.broadcast(a));
+        case 168:
+            if (b) return false;
+            vm.result32(sys.lwpMutex(a, 0, 1));
+            break;
+        case 210: // lwp_mutex_timedlock, untimed variant
+        case 170: { // lwp_cond_wait, without the schedctl parking protocol
+            if (call === 210 ? b : args[3]) return false;
+            const from = Number(sys.identity(164));
+            const to = call === 210 ? sys.lwpMutex(a, c, 0) : sys.condWait(a, b, c);
+            if (to === -45 || to === -48) return false; // deadlock or unsupported mutex
+            vm.result32(Math.min(0, to));
+            if (to > 0) vm.switchLwp(from, to);
+            break;
+        }
+        case 171: case 172:
+            vm.result32(sys.broadcast(a, call === 171));
             break;
         default:
             return false;

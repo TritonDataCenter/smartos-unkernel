@@ -5,8 +5,6 @@
 #include <sys/ucontext.h>
 #include <sys/wait.h>
 #include <sys/resource.h>
-#include <sys/synch.h>
-#include <sys/synch32.h>
 #include "host.h"
 
 __attribute__((import_module("user"), import_name("reg32")))
@@ -131,25 +129,6 @@ context32(int cmd, uint32_t addr, uint32_t bottom, uint32_t top)
 	default:
 		return -ENOTSUP;
 	}
-}
-
-/* A private condition variable cannot have a different sleeping LWP in
- * this process. Keep the kernel waiter hint coherent as in lwp_sobj.c. */
-__attribute__((export_name("broadcast")))
-int
-broadcast(uint32_t addr)
-{
-	lwp_cond_t *cv = (lwp_cond_t *)(uintptr_t)addr;
-	if (addr > UINT32_MAX - sizeof (*cv) + 1)
-		return -EFAULT;
-	uintptr_t p = (uintptr_t)&cv->cond_type;
-	int lo = load8(p), hi = load8(p + 1);
-	if (lo < 0 || hi < 0 || subyte((void *)p, lo) ||
-	    subyte((void *)(p + 1), hi))
-		return -EFAULT;
-	if (lo || hi)
-		return -ENOTSUP;
-	return subyte(&cv->cond_waiters_kernel, 0) ? -EFAULT : 0;
 }
 
 /* Match the i386 sendsig32 frame. Deliver a pending child exit or

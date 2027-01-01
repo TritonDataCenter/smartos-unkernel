@@ -487,7 +487,7 @@ sigprocmask and lwp_sigmask. Both ABIs use the illumos sigaltstack
 syscall to query and register a per-thread stack. Fork inherits it and
 exec disables it. Delivery on an alternate stack remains unsupported.
 Masks are reflected in GETCONTEXT. The
-guest maps one schedctl page at 0x50000000 per VM. Per-LWP slots
+guest maps one schedctl page at 0xc0000000 per VM. Per-LWP slots
 expose cooperative dispatch state and the libc park flag. This avoids
 libc's fallback self-wakeup loop. Scheduling class controls return
 ENOTSUP. Cancellation and shared signal-block updates remain incomplete.
