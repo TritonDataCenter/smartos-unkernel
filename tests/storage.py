@@ -52,6 +52,8 @@ with TemporaryDirectory() as profile, ThreadingHTTPServer(('127.0.0.1', 0), hand
         assert 'brw-------' in devices and 'crw-------' in devices
         assert 'c0t0d0' in command(first, 'ls /dev/dsk')
         assert 'no pools available' in command(first, 'zpool status')
+        scan = command(first, 'zpool import -d /dev/dsk zones')
+        assert 'no such pool available' in scan
         layout = command(first, 'zpool create -n zones c0t0d0')
         assert "would create 'zones'" in layout and '\n\t  c0t0d0' in layout
         command(first, f'print -n SmartOS | dd of={disk} bs=512 seek=6291456 conv=notrunc')

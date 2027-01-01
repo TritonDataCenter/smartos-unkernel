@@ -9,7 +9,7 @@ const addressArgs = {
     98:[1,2], 99:[1], 100:[1], 103:[0,1], 104:[1], 105:[0], 107:[2],
     113:[0], 115:[0,1,5], 116:[0,1], 117:[0,1], 126:[0,1],
     127:[2,3,4], 128:[1], 129:[1], 131:[0,1], 134:[0,1], 135:[0], 139:[1,2],
-    143:[0,1,2,3,4], 156:[0], 166:[2], 173:[1,2], 174:[1,2],
+    143:[0,1,2,3,4], 156:[0], 159:[0,2], 166:[2], 167:[1], 173:[1,2], 174:[1,2],
     183:[0,2,3], 191:[1], 193:[1], 199:[0,1], 209:[0,1,2],
     235:[1], 237:[1,2], 240:[1,2], 243:[1,2], 244:[1,2], 245:[3,4], 246:[3],
     254:[0,1,2]
@@ -136,7 +136,11 @@ export function processCall(vm, sys, args, top, size) {
         }
         case 159: {
             const id = sys.createLwp(a, b, c);
-            if (id > 0) {
+            if (id > 0 && vm.bits() === 64) {
+                const r = new BigUint64Array(sys.memory.buffer, Number(sys.lwpRegs(id)), 28);
+                new BigUint64Array(vm.memory.buffer, Number(vm.lwpContext64()), 28).set(r);
+                vm.initLwp64(id);
+            } else if (id > 0) {
                 const r = new Uint32Array(sys.memory.buffer, Number(sys.lwpRegs(id)), 19);
                 vm.initLwp(id, r[7], r[14], r[17], r[16], r[4], r[5], r[6], r[8], r[9], r[10], r[11]);
             }

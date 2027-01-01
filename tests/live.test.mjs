@@ -2145,6 +2145,32 @@ test('ZFS control ABI and namespace generation cookies', pi, async () => {
     await run(runtime);
 });
 
+test('amd64 zpool import worker scans all four label regions on a blank disk', pi, async () => {
+    const reads = [], workers = [];
+    const trace = (event, call, args, vm) => {
+        if (event === 256 && call === 159) workers.push(vm.bits());
+    };
+    const runtime = guest(cpu, trace, ['/sbin/sh', '-c',
+        'zpool import -d /dev/dsk zones; print status=$?']);
+    runtime.mountUsr = true;
+    const size = 2 ** 32, chunk = 65536;
+    runtime.disk = {
+        size,
+        async read(off, [bytes]) {
+            reads.push([off, bytes.length]);
+            bytes.fill(0);
+        },
+        async write() { assert.fail('unexpected disk write'); },
+        async flush() {}
+    };
+    const {result} = await run(runtime, 128);
+    assert.deepEqual(result.failures, []);
+    assert.match(result.output, /no such pool available\nstatus=1/);
+    assert.ok(workers.includes(64));
+    assert.deepEqual(reads, Array.from({length: 16}, (_, i) =>
+        [i < 8 ? i * chunk : size - (16 - i) * chunk, chunk]));
+});
+
 test('stock zpool and zfs inspect the namespace and dry-run the disk without creating a pool', pi, async () => {
     const calls = [];
     const trace = (event, call, args) => {

@@ -149,6 +149,33 @@ test('LWP register sets have independent stacks and TLS on shared pages', () => 
     assert.equal(vm.ax(), 17n);
 });
 
+test('amd64 worker starts with native argument, stack and independent FS base', () => {
+    const vm = cpu();
+    const code = Number(vm.map(4096n, 5));
+    // mov %fs:0, %rax then syscall
+    new Uint8Array(vm.memory.buffer, code, 11).set([0x64, 0x48, 0x8b, 4, 0x25, 0, 0, 0, 0, 15, 5]);
+    vm.map(8192n, 6);
+    vm.store(8192, 17);
+    vm.store(8200, 31);
+    vm.start(4096n, 10000n, 64);
+    vm.private64(0, 8192n);
+    const regs = new BigUint64Array(vm.memory.buffer, Number(vm.lwpContext64()), 28);
+    regs[8] = 0x123456789n;
+    regs[17] = 4096n;
+    regs[20] = 11000n;
+    regs[26] = 8200n;
+    vm.initLwp64(2);
+    vm.switchLwp(1, 2);
+    assert.equal(vm.arg64(0), 0x123456789n);
+    assert.equal(vm.reg32(17), 11000);
+    assert.equal(vm.run(10), 256);
+    assert.equal(vm.ax(), 31n);
+    vm.switchLwp(2, 1);
+    assert.equal(vm.reg32(17), 10000);
+    assert.equal(vm.run(10), 256);
+    assert.equal(vm.ax(), 17n);
+});
+
 test('fresh x87 stack accepts the first integer conversion', () => {
     const vm = cpu();
     const addr = Number(vm.map(4096n, 5));

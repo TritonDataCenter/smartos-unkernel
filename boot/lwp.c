@@ -1,4 +1,4 @@
-/* Cooperative i386 LWPs. A process shares one running worker and VM.
+/* Cooperative x86 LWPs. A process shares one running worker and VM.
  * Save the worker fields that belong to its current user thread. */
 #include <sys/param.h>
 #include <sys/sysmacros.h>
@@ -34,7 +34,10 @@ struct context {
 	unsigned flags;
 	unsigned join_id;
 	uint32_t departed;
-	greg32_t regs[_NGREG32];
+	union {
+		greg32_t compat[_NGREG32];
+		greg_t native[_NGREG];
+	} regs;
 };
 
 static struct group {
@@ -67,17 +70,31 @@ lwp_reset(void)
 }
 
 /* libc setup_context passes the new TLS base in ESP, the stack in UESP.
+ * Native libc sets REG_FSBASE directly and passes ulwp in REG_RDI.
  * See syslwp_create in common/syscall/lwp_create.c. */
 __attribute__((export_name("createLwp")))
 int
 create_lwp(uint32_t addr, unsigned flags, uint32_t out)
 {
-	ucontext32_t uc;
+	union {
+		ucontext32_t compat;
+		ucontext_t native;
+	} uc;
+	int wide = curproc->p_model == DATAMODEL_LP64;
+	size_t size = wide ? sizeof (uc.native) : sizeof (uc.compat);
 	if (flags & ~(LWP_SUSPENDED | LWP_DETACHED | LWP_DAEMON))
 		return -EINVAL;
-	if (copyin((void *)(uintptr_t)addr, &uc, sizeof (uc)))
+	if (copyin((void *)(uintptr_t)addr, &uc, size))
 		return -EFAULT;
-	if (!(uc.uc_flags & UC_CPU) || uc.uc_mcontext.gregs[GS] != ((56 << 3) | 3))
+	if (wide) {
+		greg_t *r = uc.native.uc_mcontext.gregs;
+		if (!(uc.native.uc_flags & UC_CPU) || r[REG_FS] || r[REG_GS])
+			return -ENOTSUP;
+		if ((uint64_t)(r[REG_RIP] | r[REG_RSP] | r[REG_FSBASE] |
+		    r[REG_GSBASE]) > UINT32_MAX)
+			return -EFAULT;
+	} else if (!(uc.compat.uc_flags & UC_CPU) ||
+	    uc.compat.uc_mcontext.gregs[GS] != ((56 << 3) | 3))
 		return -ENOTSUP;
 	id_t id = curproc->p_lwpid + 1;
 	if (id > NLWP_BOOT) {
@@ -97,8 +114,13 @@ create_lwp(uint32_t addr, unsigned flags, uint32_t out)
 	c->lwp->lwp_procp = curproc;
 	c->flags = flags;
 	c->state = (flags & LWP_SUSPENDED) ? SUSPENDED : READY;
-	sigutok(&uc.uc_sigmask, &c->mask);
-	bcopy(uc.uc_mcontext.gregs, c->regs, sizeof (c->regs));
+	if (wide) {
+		sigutok(&uc.native.uc_sigmask, &c->mask);
+		bcopy(uc.native.uc_mcontext.gregs, c->regs.native, sizeof (c->regs.native));
+	} else {
+		sigutok(&uc.compat.uc_sigmask, &c->mask);
+		bcopy(uc.compat.uc_mcontext.gregs, c->regs.compat, sizeof (c->regs.compat));
+	}
 	boot_ct_lwp(id);
 	if (id > curproc->p_lwpid)
 		curproc->p_lwpid = id;
@@ -115,7 +137,7 @@ lwp_regs(unsigned id)
 	if (!id || id > curproc->p_lwpid)
 		return 0;
 	struct context *c = &groups[boot_slot].slots[id - 1];
-	return c->state == EMPTY ? 0 : (uintptr_t)c->regs;
+	return c->state == EMPTY ? 0 : (uintptr_t)&c->regs;
 }
 
 /* libc suspends other LWPs around fork1, including parked waiters. */

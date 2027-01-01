@@ -510,7 +510,9 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t hig
 		if (error)
 			return -error;
 		(void) strlcpy(name, files[d]->path, sizeof (name));
-		if (strlcat(name, "/", sizeof (name)) >= sizeof (name) ||
+		size_t len = strlen(name);
+		if ((len && name[len - 1] != '/' &&
+		    strlcat(name, "/", sizeof (name)) >= sizeof (name)) ||
 		    strlcat(name, dest, sizeof (name)) >= sizeof (name))
 			return -ENAMETOOLONG;
 		call = SYS_open;

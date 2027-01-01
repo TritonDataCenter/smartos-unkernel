@@ -265,6 +265,15 @@ lookuppn(pathname_t *in, pathname_t *out, int follow, vnode_t **dir, vnode_t **v
 {
 	if (!out || dir || vp || follow != FOLLOW)
 		return ENOTSUP;
+	struct stat64_32 st;
+	if (disk_stat(in->pn_path, &st)) {
+		size_t n = strlcpy(out->pn_buf, in->pn_path, out->pn_bufsize);
+		if (n >= out->pn_bufsize)
+			return ENAMETOOLONG;
+		out->pn_path = out->pn_buf;
+		out->pn_pathlen = n;
+		return 0;
+	}
 	return boot_lookup(in, out, NULL);
 }
 

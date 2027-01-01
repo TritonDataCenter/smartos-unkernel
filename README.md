@@ -175,7 +175,7 @@ The amd64 runtime linker is loaded on first use. Its stack, TLS, syscall
 registers, stat, directory, signal action, time and wait records use LP64.
 Mappings are confined to the low 4 GiB and the resident frame limit still
 applies. The guest kernel identifies itself as wasm64. Signal delivery
-frames, secondary LWP creation and several device ABIs still require i386.
+frames and several device ABIs still require i386.
 See [process reporting](procfs.md) and [session accounting](sessions.md)
 for the fields currently available. In the browser, run
 `prstat -Z` for repeated samples or `prstat -c -Z 1 1` for a snapshot.
@@ -443,8 +443,11 @@ adapter installs a kwemu TLS descriptor and exposes the illumos selector.
 libc can allocate aligned private pages with MAP_ALIGN, read the fixed
 64 KiB stack limit, query its initial context and register a stack pointer.
 This covers general registers, stack and the current signal mask.
-The worker supports up to 256 i386 LWP IDs per image. libc builds a
-new stack via uucopy and supplies its TLS base in ESP and stack in UESP.
+The worker supports up to 256 cooperative x86 LWP IDs per image. On
+i386 libc builds a stack via uucopy and supplies its TLS base in ESP
+and stack in UESP. On amd64 it supplies a native ucontext with FSBASE,
+RDI and RSP. Thread creation supports the libc startup convention with
+null FS and GS selectors. All LWPs still share a single CPU.
 The worker switches kwemu registers, signal masks and stack pointers at
 continue, yield and park. The LWPs share memory and descriptors.
 Secondary LWPs can exit when a peer is runnable. A wait for a specific
@@ -789,7 +792,10 @@ commands with the data disk enabled.
 
 The first three inspect the empty imported-pool namespace. The last
 command is a dry run. It checks the proposed layout without creating a
-pool or storing a dataset. Pool creation and import remain unsupported.
+pool or storing a dataset. To scan the disk for an existing pool, run
+`zpool import -d /dev/dsk zones`. Its amd64 worker thread reads the four
+label regions. A blank disk reports no such pool. Creating a pool and
+importing one with valid labels remain unsupported.
 
 The bootstrap initializes the SPA namespace lock and AVL tree. The
 `/dev/zfs` control node calls the illumos `zfs_ioc_pool_configs` handler,
