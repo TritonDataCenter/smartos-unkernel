@@ -37,12 +37,15 @@ stamp(znode_phys_t *zp, uint64_t now)
 	zp->zp_mtime[1] = zp->zp_ctime[1] = 0;
 }
 
+#include "directory.h"
+
 /* Link the new znode and update the parent's entry count in one txg. */
 static int
-create_node(objset_t *os, const char *name, mode_t mode, uint64_t now, int directory)
+create_node(objset_t *os, const char *path, mode_t mode, uint64_t now, int directory)
 {
 	uint64_t root;
-	int error = zap_lookup(os, MASTER_NODE_OBJ, ZFS_ROOT_OBJ, 8, 1, &root);
+	const char *name;
+	int error = parent_of(os, path, &root, &name);
 	if (error)
 		return error;
 	dmu_buf_t *dir;
@@ -140,27 +143,35 @@ out:
 int
 zpl_write(struct zvol_query *q)
 {
-	if (q->op != ZQ_MKDIR && q->op != ZQ_OPEN && q->op != ZQ_WRITE && q->op != ZQ_TRUNCATE)
+	int edit = q->op == ZQ_RENAME || q->op == ZQ_UNLINK || q->op == ZQ_RMDIR;
+	if (!edit && q->op != ZQ_MKDIR && q->op != ZQ_OPEN && q->op != ZQ_WRITE && q->op != ZQ_TRUNCATE)
 		return EINVAL;
 	char dataset[sizeof (q->name)];
 	const char *path;
 	if (zpl_target(q, dataset, &path) || !*path)
 		return EINVAL;
-	const char *leaf = path + 1;
-	if (!*leaf || strchr(leaf, '/') || !strcmp(leaf, ".") ||
-	    !strcmp(leaf, "..") || !strcmp(leaf, ".zfs"))
-		return EINVAL;
+	const char *target = NULL;
+	if (q->op == ZQ_RENAME) {
+		size_t len = strlen(dataset) + 1;
+		if (!q->size || q->size >= sizeof (q->name) || q->packed[q->size] ||
+		    q->size <= len || strncmp(q->packed, q->name, len) || q->packed[len] != '/')
+			return EXDEV;
+		target = q->packed + len;
+	}
 	objset_t *os;
 	int error = dmu_objset_own(dataset, DMU_OST_ZFS, B_FALSE, B_TRUE, &tag, &os);
 	if (error)
 		return error;
 	struct zvol_stat old = {0};
 	error = resolve_path(os, path, &old);
-	if (q->op == ZQ_MKDIR)
-		error = error == ENOENT ? create_node(os, leaf, q->size, q->zp.mtime, 1) :
+	if (edit) {
+		if (!error)
+			error = change_name(os, path, &old, target, q->op == ZQ_RMDIR, q->zp.mtime);
+	} else if (q->op == ZQ_MKDIR)
+		error = error == ENOENT ? create_node(os, path, q->size, q->zp.mtime, 1) :
 		    error ? error : EEXIST;
 	else if (q->op == ZQ_OPEN && error == ENOENT && (q->cookie & O_CREAT)) {
-		error = create_node(os, leaf, q->size, q->zp.mtime, 0);
+		error = create_node(os, path, q->size, q->zp.mtime, 0);
 	} else if (!error) {
 		if (!S_ISREG(old.mode))
 			error = EISDIR;
@@ -171,7 +182,7 @@ zpl_write(struct zvol_query *q)
 		else if (q->op != ZQ_OPEN || (q->cookie & O_TRUNC))
 			error = change_file(os, q, old.ino);
 	}
-	if (!error)
+	if (!error && !edit)
 		error = resolve_path(os, path, &q->zp);
 	/* A worker can be closed without a final export. Never acknowledge a
 	 * successful mutation before the transaction group reaches the disk. */

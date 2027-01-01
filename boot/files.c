@@ -604,7 +604,7 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t hig
 	char name[MAXPATHLEN], dest[MAXPATHLEN];
 	struct stat64_32 st;
 	int error;
-	unsigned dir = AT_FDCWD;
+	unsigned dir = AT_FDCWD, target_dir = AT_FDCWD;
 	int effective = call == SYS_faccessat && (d & AT_EACCESS);
 	/* Translate the *at ABI once, before path resolution. Immutable
 	 * mounts are already local (_AT_TRIGGER). The SMF backup link
@@ -622,6 +622,14 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t hig
 			call = d & AT_SYMLINK_NOFOLLOW ? SYS_lstat : SYS_stat;
 		else
 			call = d & AT_SYMLINK_NOFOLLOW ? SYS_lstat64 : SYS_stat64;
+		break;
+	case SYS_mkdirat:
+		call = SYS_mkdir;
+		break;
+	case SYS_renameat:
+		target_dir = c;
+		c = d;
+		call = SYS_rename;
 		break;
 	case SYS_unlinkat:
 		if (c & ~AT_REMOVEDIR)
@@ -657,10 +665,13 @@ ordinary:
 		error = copy_path(dir, a, name);
 		if (error)
 			return -error;
-		zpl_normalize(name);
+		if ((error = zpl_normalize(name, call)) != 0)
+			return -error;
 		if (!strcmp(name, ZPL_ROOT) && (call == SYS_mkdir || call == SYS_rmdir ||
 		    call == SYS_umount2))
 			return call == SYS_umount2 && b ? -ENOTSUP : zpl_directory(call);
+		if (zpl_path(name) && (call == SYS_rmdir || call == SYS_unlink))
+			return zpl_change(name, call, NULL);
 		if (zpl_path(name) && call == SYS_mkdir)
 			return zpl_mkdir(name, b);
 		if (zpl_path(name) && call == SYS_umount2)
@@ -921,7 +932,11 @@ ordinary:
 		if (named_door(name)) return -EBUSY;
 		return -ram_remove(name, NULL);
 	case SYS_rename:
-		error = copy_path(AT_FDCWD, b, dest);
+		error = copy_path(target_dir, b, dest);
+		if (!error)
+			error = zpl_normalize(dest, call);
+		if (!error && (zpl_path(name) || zpl_path(dest)))
+			return zpl_change(name, call, dest);
 		if (!error && (named_door(name) || named_door(dest))) return -EBUSY;
 		return error ? -error : -ram_remove(name, dest);
 	case SYS_fcntl:

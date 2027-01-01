@@ -186,6 +186,7 @@ ping ::1</pre></section>
 <h3>January 1, 2027</h3>
 <p><strong>Writable /zones.</strong> Attach either disk in Storage and restart. On a blank disk, run <code>zpool create zones c0t0d0</code>. Reattach the same disk to reopen your files. Both disks refuse creation if they contain data, even with <code>-f</code>.</p>
 <p><strong>Child filesystems.</strong> Try <code>zfs create zones/test</code> and write a file under <code>/zones/test</code>. Reattach the disk after a restart to reopen the filesystem.</p>
+<p><strong>Directories and files.</strong> Create nested directories with <code>mkdir -p /zones/test/a/b</code>. Move and remove files with <code>mv</code> and <code>rm</code>. Close files before renaming them.</p>
 <p><strong>Read-only mounts.</strong> After leaving <code>/zones</code>, use <code>zfs unmount zones</code> and <code>zfs mount -o ro zones</code> to inspect files without allowing writes.</p>
 <p><strong>Multiple terminals.</strong> Choose New tab to run up to four shells in the same guest. Processes and files are shared. Each tab keeps its own command history.</p>
 <p><strong>Background jobs.</strong> Try <code>(sleep 2; print finished) &amp; print parent</code>. You can keep typing at the prompt while the job runs.</p>

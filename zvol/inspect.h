@@ -136,7 +136,8 @@ inspect(void)
 			q.error = writable ? create_dataset(&q) : ENOTSUP;
 			continue;
 		}
-		if (q.op == ZQ_MKDIR || q.op == ZQ_OPEN || q.op == ZQ_WRITE || q.op == ZQ_TRUNCATE) {
+		if (q.op == ZQ_UNLINK || q.op == ZQ_RMDIR || q.op == ZQ_RENAME ||
+		    q.op == ZQ_MKDIR || q.op == ZQ_OPEN || q.op == ZQ_WRITE || q.op == ZQ_TRUNCATE) {
 			extern int zpl_write(struct zvol_query *);
 			q.error = writable ? zpl_write(&q) : ENOTSUP;
 			continue;

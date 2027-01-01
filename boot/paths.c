@@ -284,9 +284,11 @@ lookuppn(pathname_t *in, pathname_t *out, int follow, vnode_t **dir, vnode_t **v
 		return ENOTSUP;
 	struct stat64_32 st;
 	if (zpl_path(in->pn_path)) {
-		zpl_normalize(in->pn_path);
+		int err = zpl_normalize(in->pn_path, 0);
+		if (err)
+			return err;
 		if (zpl_path(in->pn_path)) {
-			int err = zpl_stat(in->pn_path, &st);
+			err = zpl_stat(in->pn_path, &st);
 			if (err)
 				return err;
 		}

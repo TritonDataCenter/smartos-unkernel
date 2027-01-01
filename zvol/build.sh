@@ -47,7 +47,7 @@ stub libzpool dmu_objset_ds dmu_free_range dmu_object_free dmu_object_alloc dmu_
     dmu_objset_fast_stat dmu_objset_clone dmu_dir_list_next \
     dmu_objset_type zfs_component_namecheck \
     dmu_tx_create dmu_tx_hold_write dmu_tx_assign dmu_tx_commit dmu_tx_abort \
-    dmu_write dmu_read txg_wait_synced zap_create_claim zap_update zap_lookup
+    dmu_write dmu_read txg_wait_synced zap_create_claim zap_update zap_lookup zap_remove zap_count
 stub libnvpair nvlist_lookup_int32 nvlist_unpack nvlist_remove_all nvlist_lookup_nvlist_array nvlist_next_nvpair nvpair_name \
     nvlist_size nvlist_pack nvlist_free nvlist_alloc nvlist_add_string nvlist_add_uint64 nvlist_add_nvlist \
     nvlist_add_nvlist_array nvlist_lookup_uint64 nvlist_lookup_nvlist nvlist_lookup_string

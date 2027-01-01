@@ -70,6 +70,14 @@ test('stock zpool mounts a writable root that survives a new kernel',
             const existing = await call(5, 4096, 0);
             assert.ok(existing >= 3);
             assert.equal(await call(255, 4108, 0), -16); // EBUSY
+            assert.equal(await call(10, 4096), -16); // no premature reclamation
+            const root = await call(5, 4108, 0);
+            assert.ok(root >= 3);
+            page.set(new TextEncoder().encode('one\0two\0'), 64);
+            assert.equal(await call(102, root, 4160, 0o700), 0); // mkdirat
+            assert.equal(await call(64, root, 4160, root, 4164), 0); // renameat
+            assert.equal(await call(65, root, 4164, 1), 0); // unlinkat(AT_REMOVEDIR)
+            assert.equal(await call(6, root), 0);
             assert.equal(await call(5, 4096, 0x501), -17); // O_EXCL
             assert.equal(sys.methodCred(46, 66), 0);
             assert.equal(sys.methodCred(23, 66), 0);
@@ -82,4 +90,16 @@ test('stock zpool mounts a writable root that survives a new kernel',
         };
         await start(boot, 128, (off, dst) => readSync(image, dst, 0, dst.length, off),
             {guest: runtime});
+
+        // A directory move changes the parent znode and both directory
+        // counts. Reopen all paths on a fresh import before removing them.
+        await run('zfs create zones/test && mkdir -p /zones/test/a/b /zones/test/to && ' +
+            'cd /zones/test/a/b && print data >note && mv note ../saved && ' +
+            'cd .. && rmdir b && print new >next && mv -f next saved && ' +
+            'cd .. && mv a to/moved && print root > /zones/saved');
+        const tree = await run('cd /zones/test/to/moved && cat saved && cat /zones/saved && ' +
+            'cd .. && rmdir moved 2>/dev/null; print nonempty=$?; ' +
+            'rm moved/saved && rmdir moved && cd .. && rmdir to && ls -la');
+        assert.match(tree, /^new\nroot\nnonempty=[1-9]\d*\n/);
+        assert.doesNotMatch(tree, /\s(a|to|moved|saved)\n/);
     });

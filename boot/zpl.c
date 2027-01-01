@@ -38,35 +38,61 @@ zpl_path(const char *name)
 	return zpl_within(name, ZPL_ROOT);
 }
 
-/* Only collapse dot components across known directory boundaries. */
-void
-zpl_normalize(char *name)
+/* Check directory boundaries before removing dot components. A missing
+ * name or a regular file followed by "/.." must still fail lookup. */
+int
+zpl_normalize(char *name, int call)
 {
 	while (!strncmp(name, "/./", 3))
 		ovbcopy(name + 2, name, strlen(name + 2) + 1);
 	if (!zpl_path(name))
-		return;
+		return 0;
 	char *s = name + sizeof (ZPL_ROOT) - 1;
-	while (!strncmp(s, "/./", 3))
-		ovbcopy(s + 2, s, strlen(s + 2) + 1);
-	unsigned prefix = zpl_prefix(name);
-	if (prefix) {
-		char *rest = name + prefix;
-		while (!strncmp(rest, "/./", 3))
-			ovbcopy(rest + 2, rest, strlen(rest + 2) + 1);
-		if (!strcmp(rest, "/") || !strcmp(rest, "/.")) {
-			*rest = 0;
-			return;
+	while (*s) {
+		char *part = s + 1;
+		char *end = strchr(part, '/');
+		int parent = !strcmp(part, "..") || !strncmp(part, "../", 3);
+		int dot = !strcmp(part, ".") || !strncmp(part, "./", 2);
+		if (!end && (parent || dot) && (call == SYS_rmdir ||
+		    call == SYS_unlink || call == SYS_rename))
+			return EINVAL;
+		if (parent || dot || !*part || curproc->p_cred->cr_uid) {
+			struct stat64_32 st;
+			*s = 0;
+			int err = zpl_stat(name, &st);
+			*s = '/';
+			if (err)
+				return err;
+			if (!S_ISDIR(st.st_mode))
+				return ENOTDIR;
+			if (zpl_access(name, &st, 1, 1))
+				return EACCES;
 		}
-		if (!strcmp(rest, "/..") || !strncmp(rest, "/../", 4))
-			ovbcopy(rest + 3, s, strlen(rest + 3) + 1);
+		if (!*part) {
+			*s = 0;
+			break;
+		}
+		if (dot || parent) {
+			if (parent)
+				while (s > name && *--s != '/') {}
+			if (end)
+				ovbcopy(end, s, strlen(end) + 1);
+			else
+				*s = 0;
+			if (s == name) {
+				if (!*name)
+					(void) strlcpy(name, "/", MAXPATHLEN);
+				break;
+			}
+			continue;
+		}
+		if (!end)
+			break;
+		if (call == SYS_mkdir && !end[1])
+			*end = 0;
+		s = end;
 	}
-	if (!strcmp(s, "/") || !strcmp(s, "/."))
-		*s = 0;
-	else if (present && !strcmp(s, "/.."))
-		(void) strlcpy(name, "/", MAXPATHLEN);
-	else if (present && !strncmp(s, "/../", 4))
-		ovbcopy(s + 3, name, strlen(s + 3) + 1);
+	return 0;
 }
 
 static int
@@ -83,7 +109,8 @@ request(unsigned op, const char *name, uint64_t object, uint64_t off, uint64_t s
 	q.cookie = off;
 	q.size = size;
 	q.zp = (struct zvol_stat){ .mtime = gethrestime_sec() };
-	if (op == ZQ_MKDIR || op == ZQ_OPEN || op == ZQ_WRITE || op == ZQ_TRUNCATE)
+	if (op == ZQ_UNLINK || op == ZQ_RMDIR || op == ZQ_RENAME ||
+	    op == ZQ_MKDIR || op == ZQ_OPEN || op == ZQ_WRITE || op == ZQ_TRUNCATE)
 		return zvol_mutate(&q);
 	if (zvol_query(&q))
 		return EIO;
@@ -164,17 +191,44 @@ restore_zones(void)
 	return error;
 }
 
-/* Only an immediate mountpoint may be created under the pool root. */
+/* A mountpoint or a name pinned by a descriptor/cwd cannot be removed.
+ * Until we have deferred reclamation, refuse these changes explicitly. */
+static int
+pinned(const char *name)
+{
+	return !strcmp(name, ZPL_ROOT) || zpl_prefix(name) == strlen(name) || zpl_busy(name);
+}
+
+int
+zpl_change(const char *name, int call, const char *target)
+{
+	if (target && (!zpl_path(name) || !zpl_path(target) ||
+	    zpl_device(name) != zpl_device(target)))
+		return -EXDEV;
+	if (!mounted || zpl_ro(name))
+		return -EROFS;
+	if (curproc->p_cred->cr_uid)
+		return -EACCES;
+	if (pinned(name) || (target && pinned(target)))
+		return -EBUSY;
+	unsigned op = call == SYS_unlink ? ZQ_UNLINK : call == SYS_rmdir ? ZQ_RMDIR : ZQ_RENAME;
+	size_t size = 0;
+	if (target) {
+		size = strlcpy(q.packed, target, sizeof (q.name));
+		if (size >= sizeof (q.name))
+			return -ENAMETOOLONG;
+	}
+	return -request(op, name, 0, 0, size);
+}
+
 int
 zpl_mkdir(const char *name, unsigned mode)
 {
-	if (!mounted || readonly)
+	if (!mounted || zpl_ro(name))
 		return -EROFS;
 	if (curproc->p_cred->cr_uid != 0)
 		return -EACCES;
-	if (strchr(name + sizeof (ZPL_ROOT), '/'))
-		return -ENOTSUP;
-	if (zpl_prefix(name))
+	if (zpl_prefix(name) == strlen(name))
 		return -EEXIST;
 	mode &= 0777 & ~PTOU(curproc)->u_cmask;
 	return -request(ZQ_MKDIR, name, 0, 0, mode);
@@ -384,7 +438,11 @@ zpl_entries(const char *name, ino_t ino, size_t *pos, uint32_t addr,
 	if (*pos < 2) {
 		entry = *pos ? ".." : ".";
 		if (*pos && strcmp(name, ZPL_ROOT)) {
-			int err = request(ZQ_STAT, ZPL_ROOT, 0, 0, 0);
+			char parent[ZPL_PATH_MAX];
+			if (strlcpy(parent, name, sizeof (parent)) >= sizeof (parent))
+				return -ENAMETOOLONG;
+			*strrchr(parent, '/') = 0;
+			int err = request(ZQ_STAT, parent, 0, 0, 0);
 			if (err)
 				return -err;
 			ino = q.zp.ino;
