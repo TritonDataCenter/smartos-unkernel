@@ -621,8 +621,8 @@ directory after a child or a door call. Long listings use pathconf,
 readlink and the four base ACL entries derived from ownership and
 permission bits. Named and default ACLs, extended attributes and ACL
 updates are unsupported. A volatile subdirectory cannot
-become the working directory. Small sequential pipelines can run if
-the producer finishes within a 4096-byte pipe. Background job scheduling,
+become the working directory. [Sequential pipelines](sessions.md#shell-pipelines) can buffer
+up to 1 MiB per direction while the reader waits. Background job scheduling,
 blocking pipelines and a full tty line discipline are unavailable. In the interactive shell, an unsupported syscall or CPU event in a foreground
 child reports the PID, event and PC, ends that child with status 125 and
 returns to its parent. Limits, failures in the main shell or a door server,

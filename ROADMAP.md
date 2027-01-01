@@ -42,7 +42,8 @@ test environment in [performance notes](PERFORMANCE.md).
 
 ### Processes and services
 
-- [ ] Reproduce and fix silent truncation of multi-page pipelines. Compare
+- [x] Reproduce and fix silent truncation of multi-page pipelines within the
+  [1 MiB queue limit](sessions.md#shell-pipelines). Compare
   byte counts and content with the input and test limits explicitly.
 - [ ] Schedule producers and consumers concurrently. Exercise a pipeline
   larger than its buffer, background jobs, signals and child cleanup.

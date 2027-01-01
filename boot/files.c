@@ -402,8 +402,9 @@ make_pair(uint32_t addr, unsigned flags)
 		f->access = O_RDWR | (flags & O_NONBLOCK);
 		f->st.st_mode = S_IFIFO | 0600;
 		f->st.st_dev = 5;
+		f->st.st_ino = pipe_inode(f->pipe);
 		f->st.st_nlink = 1;
-		f->st.st_blksize = 4096;
+		f->st.st_blksize = PIPE_BUF;
 		fdflags[fd] = (flags & O_CLOEXEC ? FD_CLOEXEC : 0) |
 		    (flags & O_CLOFORK ? FD_CLOFORK : 0);
 	}
@@ -1032,6 +1033,7 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t hig
 		case _PC_ACL_ENABLED: return _ACL_ACLENT_ENABLED;
 		case _PC_XATTR_ENABLED:
 		case _PC_XATTR_EXISTS: return 0;
+		case _PC_PIPE_BUF: return PIPE_BUF;
 		case _PC_NAME_MAX: return MAXNAMELEN - 1;
 		case _PC_PATH_MAX: return MAXPATHLEN;
 		default: return -EINVAL;
