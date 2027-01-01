@@ -440,8 +440,15 @@ reboots. The guest has no image dataset store. boot/ramfile.c
 supports 256 private files so SMF logs can coexist with SQLite journals
 and temporary files. libc tmpfile(3C) uses /var/tmp. One subdirectory
 there can hold staging files such as /var/tmp/.imgadm-downloads/test.
-Each file has an 8 MiB limit, with 16 KiB chunks allocated
-on demand from the kernel heap. Sparse regions read as zero. Unlinked
+Files created under /var/tmp can grow to 512 MiB. Other volatile files
+retain the 8 MiB limit. Both use 16 KiB chunks allocated on demand from
+the selected kernel heap. A sparse file reserves only the chunks written
+and one pointer table for each additional 8 MiB range touched. The default
+128 MiB heap cannot hold the 237 MiB base-64-lts download. Select 512 MiB
+or more to stage it. To check the compressed bytes without installing an
+image, set PI and STAGE_FILE to the unpacked PI and a compressed dataset,
+then run `node --experimental-wasm-jspi --test --test-name-pattern='image staging' tests/live.test.mjs`.
+The staging test uses a 512 MiB heap. Sparse regions read as zero. Unlinked
 files keep their data until the last open description closes.
 The guest can use futimens on volatile descriptors, including the
 boot-archive method's touch of /etc/svc/volatile/boot_archive_needs_update.

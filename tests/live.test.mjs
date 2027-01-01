@@ -3220,3 +3220,70 @@ test('contract members can read their service identity without getting control r
         sys.finishChild(0);
     }});
 });
+
+test('image staging grows past 8 MiB, stays sparse and frees chunks after unlink', pi, async () => {
+    const {vm} = guest(cpu);
+    const bytes = new Uint8Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
+    const put = path => bytes.set(new TextEncoder().encode(path + '\0'));
+    await run({vm, enter(sys) {
+        const file = sys.fileCall;
+        const mb = 1024 * 1024;
+        put('/var/tmp/download');
+        const fd = file(5, 4096, 0x502, 0o600);
+        assert.ok(fd >= 3);
+        const seek = n => assert.equal(sys.seek(fd, BigInt(n), 0), n);
+        bytes.set([11, 22, 33, 44], 128);
+        for (const end of [8 * mb, 248683168, 504 * mb]) {
+            seek(end - 2);
+            assert.equal(file(4, fd, 4224, 4), 4);
+            seek(end - 3);
+            bytes.fill(99, 160, 165);
+            assert.equal(file(3, fd, 4256, 5), 5);
+            assert.deepEqual([...bytes.slice(160, 165)], [0, 11, 22, 33, 44]);
+        }
+        seek(512 * mb - 1);
+        assert.equal(file(4, fd, 4224, 1), 1);
+        assert.equal(file(4, fd, 4224, 1), -27);
+        assert.equal(file(10, 4096), 0);
+        seek(248683168);
+        assert.equal(file(3, fd, 4256, 2), 2);
+        assert.deepEqual([...bytes.slice(160, 162)], [33, 44]);
+        assert.equal(file(6, fd), 0);
+        assert.equal(file(5, 4096, 0x502, 0o600), fd);
+        seek(249000000);
+        assert.equal(file(4, fd, 4224, 1), 1);
+        seek(248683168);
+        assert.equal(file(3, fd, 4256, 2), 2);
+        assert.deepEqual([...bytes.slice(160, 162)], [0, 0]);
+        assert.equal(file(6, fd), 0);
+        const trunc = file(5, 4096, 0x202);
+        assert.equal(file(3, trunc, 4256, 2), 0);
+    }});
+});
+
+test('image staging round-trips the selected compressed dataset', {skip: !process.env.PI || !process.env.STAGE_FILE}, async () => {
+    const {vm} = guest(cpu);
+    const input = readFileSync(process.env.STAGE_FILE);
+    const page = new Uint8Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
+    await run({vm, enter(sys) {
+        const file = sys.fileCall;
+        page.set(new TextEncoder().encode('/var/tmp/compressed.file\0'));
+        const fd = file(5, 4096, 0x502, 0o600);
+        assert.ok(fd >= 3);
+        for (let offset = 0; offset < input.length; offset += page.length) {
+            const chunk = input.subarray(offset, offset + page.length);
+            page.set(chunk);
+            assert.equal(file(4, fd, 4096, chunk.length), chunk.length);
+        }
+        assert.equal(sys.seek(fd, 0n, 0), 0);
+        for (let offset = 0; offset < input.length; offset += page.length) {
+            const chunk = input.subarray(offset, offset + page.length);
+            assert.equal(file(3, fd, 4096, page.length), chunk.length);
+            assert.equal(Buffer.compare(page.subarray(0, chunk.length), chunk), 0);
+        }
+        assert.equal(file(3, fd, 4096, 1), 0);
+        assert.equal(file(6, fd), 0);
+        page.set(new TextEncoder().encode('/var/tmp/compressed.file\0'));
+        assert.equal(file(10, 4096), 0);
+    }}, 512);
+});

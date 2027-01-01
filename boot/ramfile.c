@@ -17,6 +17,9 @@
 
 #define CHUNK_SIZE (16 * 1024)
 #define FILE_LIMIT (8 * 1024 * 1024)
+#define STAGING_LIMIT (512 * 1024 * 1024)
+#define CHUNKS (FILE_LIMIT / CHUNK_SIZE)
+#define GROUPS (STAGING_LIMIT / FILE_LIMIT)
 #define NODE_COUNT 256
 
 extern struct boot_fs_ops bufs_ops;
@@ -32,20 +35,50 @@ static struct ramfile {
 	gid_t gid;
 	timespec32_t atime, mtime, ctime;
 	size_t size;
-	uint8_t *chunk[FILE_LIMIT / CHUNK_SIZE];
+	size_t limit;
+	uint8_t *chunk[CHUNKS];
+	uint8_t **extra[GROUPS - 1];
 } nodes[NODE_COUNT];
+
+/* The first 8 MiB use the existing inline index. Allocate one pointer
+ * table for each additional 8 MiB range touched by a staging write. */
+static uint8_t **
+chunk_table(ramfile_t *f, unsigned group, int create)
+{
+	if (!group)
+		return f->chunk;
+	uint8_t **table = f->extra[group - 1];
+	if (!table && create) {
+		table = vmem_alloc(heap_arena, sizeof (f->chunk), VM_NOSLEEP);
+		if (table) {
+			bzero(table, sizeof (f->chunk));
+			f->extra[group - 1] = table;
+		}
+	}
+	return table;
+}
 
 static void
 resize(ramfile_t *f, size_t n)
 {
-	unsigned tail = n % CHUNK_SIZE;
-	if (tail && f->chunk[n / CHUNK_SIZE])
-		bzero(f->chunk[n / CHUNK_SIZE] + tail, CHUNK_SIZE - tail);
-	for (unsigned i = (n + CHUNK_SIZE - 1) / CHUNK_SIZE; i < FILE_LIMIT / CHUNK_SIZE; i++)
-		if (f->chunk[i]) {
-			vmem_free(heap_arena, f->chunk[i], CHUNK_SIZE);
-			f->chunk[i] = NULL;
+	for (unsigned group = n / FILE_LIMIT; group < f->limit / FILE_LIMIT; group++) {
+		uint8_t **table = chunk_table(f, group, 0);
+		if (!table)
+			continue;
+		size_t keep = group == n / FILE_LIMIT ? n % FILE_LIMIT : 0;
+		unsigned tail = keep % CHUNK_SIZE;
+		if (tail && table[keep / CHUNK_SIZE])
+			bzero(table[keep / CHUNK_SIZE] + tail, CHUNK_SIZE - tail);
+		for (unsigned i = (keep + CHUNK_SIZE - 1) / CHUNK_SIZE; i < CHUNKS; i++)
+			if (table[i]) {
+				vmem_free(heap_arena, table[i], CHUNK_SIZE);
+				table[i] = NULL;
+			}
+		if (group && !keep) {
+			vmem_free(heap_arena, table, sizeof (f->chunk));
+			f->extra[group - 1] = NULL;
 		}
+	}
 	f->size = n;
 }
 
@@ -60,7 +93,7 @@ ram_truncate(ramfile_t *f, uint32_t addr)
 		return ENOTSUP;
 	if (range.l_start < 0)
 		return EINVAL;
-	if (range.l_start > FILE_LIMIT)
+	if ((uint64_t)range.l_start > f->limit)
 		return EFBIG;
 	resize(f, range.l_start);
 	f->mtime = f->ctime = (timespec32_t){ .tv_sec = gethrestime_sec() };
@@ -340,6 +373,9 @@ ram_open(const char *name, int flags, int mode, ramfile_t **handle)
 			return ENOSPC;
 		f->atime = f->mtime = f->ctime = now();
 		f->dev = ram_device(name);
+		/* Keep the creation limit across rename and unlink. */
+		f->limit = !strncmp(name, VARTMP, sizeof (VARTMP) - 1) ?
+		    STAGING_LIMIT : FILE_LIMIT;
 		f->uid = curproc->p_cred->cr_uid;
 		f->gid = curproc->p_cred->cr_gid;
 		f->mode = S_IFREG | (mode & 0777 & ~PTOU(curproc)->u_cmask);
@@ -555,7 +591,7 @@ ram_io(ramfile_t *f, int writing, size_t *off, uint32_t ptr, size_t len)
 	static const uint8_t zero[CHUNK_SIZE];
 	if (!len || (!writing && *off >= f->size))
 		return 0;
-	if (writing && (*off >= FILE_LIMIT || len > FILE_LIMIT - *off))
+	if (writing && (*off >= f->limit || len > f->limit - *off))
 		return -EFBIG;
 	if (!writing && len > f->size - *off)
 		len = f->size - *off;
@@ -565,14 +601,17 @@ ram_io(ramfile_t *f, int writing, size_t *off, uint32_t ptr, size_t len)
 	while (done < len) {
 		unsigned idx = *off / CHUNK_SIZE, within = *off % CHUNK_SIZE;
 		size_t n = MIN(len - done, CHUNK_SIZE - within);
-		uint8_t *chunk = f->chunk[idx];
+		uint8_t **table = chunk_table(f, idx / CHUNKS, writing);
+		if (!table && writing)
+			return done ? (int)done : -ENOSPC;
+		uint8_t *chunk = table ? table[idx % CHUNKS] : NULL;
 		if (writing) {
 			if (!chunk) {
 				chunk = vmem_alloc(heap_arena, CHUNK_SIZE, VM_NOSLEEP);
 				if (!chunk)
 					return done ? (int)done : -ENOSPC;
 				bzero(chunk, CHUNK_SIZE);
-				f->chunk[idx] = chunk;
+				table[idx % CHUNKS] = chunk;
 			}
 			for (size_t i = 0; i < n; i++) {
 				int byte = load8(ptr + done);
@@ -677,8 +716,12 @@ ram_statfs(uint32_t buf, unsigned dev, int wide)
 		if (!f->name[0] && !f->refs)
 			slots++;
 		else
-			for (unsigned i = 0; i < FILE_LIMIT / CHUNK_SIZE; i++)
-				blocks += f->chunk[i] != NULL;
+			for (unsigned g = 0; g < f->limit / FILE_LIMIT; g++) {
+				uint8_t **table = chunk_table(f, g, 0);
+				if (table)
+					for (unsigned i = 0; i < CHUNKS; i++)
+						blocks += table[i] != NULL;
+			}
 	}
 #define RAM_STAT { .f_bsize = CHUNK_SIZE, .f_frsize = CHUNK_SIZE, \
 	.f_blocks = blocks, .f_bfree = free, .f_bavail = free, \

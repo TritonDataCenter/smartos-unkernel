@@ -247,6 +247,7 @@ ping ::1</pre></section>
 zvolctl write 0 hello
 zvolctl read 0 5</pre>
 <p>After a reload, reattach the disk and run just the read command. The 64 MiB volume stays in this browser. To mount a filesystem, use <code>zpool create zones c0t0d0</code> on a separate blank disk.</p>
+<p><strong>Image staging.</strong> Files created in <code>/var/tmp</code> can now grow to 512 MiB within the selected heap. For a 237 MiB image, choose at least 512 MiB in Machine settings. Temporary files disappear after restart.</p>
 <p><strong>Image manifests.</strong> With Wisp enabled, the Rust <code>imgadm</code> client can request and read an HTTP image manifest. Import locks and dataset installation are still unavailable.</p>
 <p><strong>Image source lookup.</strong> The Rust version of <code>imgadm import</code> now reaches name lookup. Offline it reports <code>ENOTFOUND</code>. Image downloads and installation are still unavailable.</p>
 <p><strong>Faster image tools.</strong> The default test image now includes Rust tools. Try <code>imgadm --version</code> and <code>imgadm sources</code>. You can still select the official December image at startup.</p>
