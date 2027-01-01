@@ -222,10 +222,10 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
         restoreParent();
         return true;
     }
-    function dispatchDoor(pid) {
+    function dispatchDoor(pid, legacy = false) {
         const server = servers.get(pid);
         if (!server) throw Error('Missing door server address space');
-        caller = {vm, app, linker, fds, mappings, server, pid, tid: sys.identity(164)};
+        caller = {vm, app, linker, fds, mappings, server, pid, legacy, tid: sys.identity(164)};
         ({vm, app, linker, fds, mappings} = server);
         runtime.vm = vm;
         const sp = Number(sys.dispatchCall(server.args[3], server.args[4]));
@@ -430,6 +430,7 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
             if (!parent.quantum) setQuantum(sys.adjustNice(0));
             if (!retry && instructions >= parent.until && yieldChild(0n)) continue;
         }
+        if (caller?.resumeReply && caller.tid === sys.identity(164)) retry = true;
         if (retry) {
             retry = false;
             event = 256;
@@ -492,6 +493,16 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
             }
             if (op === 10 && caller &&
                 (caller.tid === sys.identity(164) || args[0] || args[1] || args[2])) {
+                // Legacy libsysevent wakes a separate condition-waiting
+                // handler before returning the acknowledgement.
+                if (caller.legacy && !caller.resumeReply && caller.tid === sys.identity(164)) {
+                    const to = sys.switchLwp(0);
+                    if (to) {
+                        caller.resumeReply = true;
+                        vm.switchLwp(Number(caller.tid), to);
+                        continue;
+                    }
+                }
                 const rc = sys.replyCall(...args);
                 if (rc === 1) {
                     const from = Number(sys.identity(164));
@@ -767,6 +778,10 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
             if (to > 0) vm.switchLwp(from, to);
             else if (!failCommand()) break;
             continue;
+        } else if (event === 256 && vm.ax() === 152n && args[0] === 15 && args[1] === 5) {
+            const pid = sys.processInfo(152, ...args);
+            if (pid > 0) dispatchDoor(pid, true);
+            else vm.result32(pid);
         } else if (sys?.identity && event === 256 && processCall(vm, sys, args, TOP, STACK)) {
             continue;
         } else if (parent && event === 256 && (vm.ax() === 29n ||

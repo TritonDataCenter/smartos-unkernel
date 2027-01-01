@@ -237,8 +237,8 @@ test('event filters, malformed publications, close and revoke follow the binding
 });
 
 test('legacy registration checks all three amd64 pointers', () => {
-    for (const i of [2, 3, 4]) {
-        const regs = [15n, 6n, 4096n, 0n, 4224n, -1n];
+    for (const op of [5n, 6n]) for (const i of [2, 3, 4]) {
+        const regs = [15n, op, 4096n, 0n, 4224n, -1n];
         const vm = {ax: () => 152n, arg64: i => regs[i]};
         assert.equal(amd64Args(vm)[4], 4224);
         regs[i] += 1n << 32n;
@@ -269,7 +269,7 @@ test('legacy subscriber IDs belong to the opener and are released at exit', pi, 
             assert.equal(register(5), 0);
             assert.equal(words[2], 1);
             assert.equal(register(5), -16);
-            assert.equal(register(0, 1, 0, 72), -48);
+            assert.equal(register(0, 1, 0, 72), -9); // callback door not attached
             assert.equal(sys.fork32(0, 0), 2);
             assert.equal(register(6, 1), -2);
             assert.equal(register(4), -2);

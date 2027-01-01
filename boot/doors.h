@@ -6,7 +6,9 @@ struct boot_door {
 	uint32_t params[4];
 	char path[MAXPATHLEN];
 };
-int legacy_registration(uint32_t, uint32_t);
+int legacy_registration(uint32_t, uint32_t, uint32_t);
+int legacy_post(uint32_t, uint32_t, uint32_t);
+struct boot_door *legacy_listener(const char *);
 void legacy_events_exit(void);
 int boot_events(unsigned, uint32_t);
 int begin_event(struct boot_door *, const void *, unsigned);

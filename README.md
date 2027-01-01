@@ -225,7 +225,7 @@ until a peer wakes and retries the same exit. An untimed pipe still needs
 a producer or consumer to make progress.
 Pipe watches track read and write edges independently. Sixteen pipe
 pairs allow four vminfod watchers to each open stdin, stdout and stderr.
-The service still needs sysevent subscriptions and event delivery.
+The service still needs ZFS history events.
 IPv4 TCP streams support read and write watches and vectored writes.
 Unbounded sleeps without a runnable peer remain unsupported.
 
@@ -919,8 +919,8 @@ Its fswatcher worker blocks on input and its main thread calls
 `thr_join(0)`. The scheduler lets vminfod run while the watcher waits.
 The daemon starts three sysevent subscribers for zone status, zone
 configuration and ZFS history. The zone status subscriber can register a callback.
-The legacy configuration and ZFS feeds still need class registration
-and delivery.
+A second watcher listens for configuration changes. The ZFS history
+feed still needs registration and delivery.
 VM management remains unavailable. At forksys, the worker copies the stopped kwemu instance into a second instance. Like
 Unkernel's snapshot handling of free pages, it skips untouched RAM.
 Before resuming the child it clears private anonymous pages marked with
@@ -1075,10 +1075,22 @@ open syseventd_channel through `modctl(MODEVENTS, MODEVENTS_REGISTER_EVENT)`.
 The worker reserves one of 100 slots per open by root. On bind it returns
 a positive ID for the callback door under /var/run/sysevent_channels/syseventd_channel.
 Only the opening process can unbind or close the handle. Exit releases
-its remaining slots. Try `/usr/sbin/sysevent -rj EC_zone` or
-`/usr/sbin/sysevent -rj EC_zfs ESC_ZFS_history_event`. Both attach
-a door and reach class registration, which returns ENOTSUP. Publisher
-binding, subscription filters and delivery are still pending.
+its remaining slots.
+
+Run `/usr/sbin/sysevent -rj EC_zone` before the alternate-root
+`zonecfg` commands above. The watcher prints a JSON ready record.
+A successful create and edit produce ESC_zone_config_create and
+ESC_zone_config_sync with the zone name, timestamp and publisher PID.
+The kernel forwards validated libzonecfg posts directly to one
+subscriber for all EC_zone subclasses. Its door enqueues the event
+and wakes a separate handler thread. The worker runs that thread before
+acknowledging the post. Restart the session to clear the watcher.
+
+This path bypasses the syseventd publisher cache. General publisher
+registration, replay and ZFS history delivery remain unsupported.
+A configuration event does not indicate that a zone has started.
+Use `ZONECFG=1 PI=/path/to/boot_archive python3 tests/zones.py` to
+verify the two events and the saved configuration after restart.
 
 The separate /dev/sysevent interface lets root open the global zone's
 `com.sun:zones:status` channel and create up to 15 temporary names with

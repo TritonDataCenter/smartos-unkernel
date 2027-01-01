@@ -3,6 +3,8 @@
 #include <sys/param.h>
 #include <sys/systm.h>
 #include <sys/errno.h>
+#include <sys/proc.h>
+#include <sys/cred_impl.h>
 #include <sys/sysevent.h>
 #include <sys/sysevent_impl.h>
 #include <sys/stddef.h>
@@ -21,24 +23,17 @@ field_end(const char *data, unsigned offset, unsigned size, unsigned limit)
 	return -1;
 }
 
-int
-evchannel_publish(struct boot_door *door, const char *filter, uint32_t addr)
+static int
+post(struct boot_door *door, const char *filter, uint64_t ptr, unsigned n, uint32_t eid)
 {
-	sev_publish_args_t arg;
-	if (copyin((void *)(uintptr_t)addr, &arg, sizeof (arg)))
-		return -EFAULT;
-	unsigned flags = arg.flags & ~EVCH_QWAIT;
-	if (flags != EVCH_SLEEP && flags != EVCH_NOSLEEP)
-		return -EINVAL;
-	unsigned n = arg.ev.len;
 	if (n > MAX_EV_SIZE_LEN)
 		return -EOVERFLOW;
 	if (n < sizeof (sysevent_hdr_t) + 24)
 		return -EINVAL;
 	uint64_t buffer[(MAX_EV_SIZE_LEN + 7) / 8];
 	char *bytes = (char *)buffer;
-	if (arg.ev.name > UINT32_MAX ||
-	    copyin((void *)(uintptr_t)arg.ev.name, bytes, n))
+	if (ptr > UINT32_MAX ||
+	    copyin((void *)(uintptr_t)ptr, bytes, n))
 		return -EFAULT;
 	sysevent_impl_t *ev = (void *)bytes;
 	if (SE_VERSION(ev) != SYS_EVENT_VERSION || SE_ATTR_PTR(ev) ||
@@ -57,9 +52,37 @@ evchannel_publish(struct boot_door *door, const char *filter, uint32_t addr)
 			return -error;
 		nvlist_free(attrs);
 	}
-	if (!door || (filter[0] && strcmp(filter, SE_CLASS_NAME(ev))))
+	if (!filter) {
+		door = legacy_listener(SE_CLASS_NAME(ev));
+		if (!door)
+			return -ENOTSUP;
+	} else if (!door || (filter[0] && strcmp(filter, SE_CLASS_NAME(ev)))) {
 		return 0;
+	}
 	SE_TIME(ev) = gethrtime();
 	SE_SEQ(ev) = ++sequence;
+	if (eid && copyout(&ev->se_header.se_id, (void *)(uintptr_t)eid,
+	    sizeof (sysevent_id_t)))
+		return -EFAULT;
 	return begin_event(door, bytes, n);
+}
+
+int
+legacy_post(uint32_t ptr, uint32_t n, uint32_t eid)
+{
+	if (curproc->p_cred->cr_uid)
+		return -EPERM;
+	return post(NULL, NULL, ptr, n, eid);
+}
+
+int
+evchannel_publish(struct boot_door *door, const char *filter, uint32_t addr)
+{
+	sev_publish_args_t arg;
+	if (copyin((void *)(uintptr_t)addr, &arg, sizeof (arg)))
+		return -EFAULT;
+	unsigned flags = arg.flags & ~EVCH_QWAIT;
+	if (flags != EVCH_SLEEP && flags != EVCH_NOSLEEP)
+		return -EINVAL;
+	return post(door, filter, arg.ev.name, arg.ev.len, 0);
 }

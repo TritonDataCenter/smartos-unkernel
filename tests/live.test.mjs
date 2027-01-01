@@ -404,6 +404,8 @@ test('stock init launches configd and checkpoints the archive repository byte fo
         assert.ok(feeds.some(e => e.argv.includes(feed)), feed);
     const statusFeed = feeds.find(e => e.argv.includes('com.sun:zones:status'));
     assert.ok(result.servers.includes(statusFeed.pid), 'zone callback server parked');
+    const configFeed = feeds.find(e => e.argv.includes('EC_zone'));
+    assert.ok(result.servers.includes(configFeed.pid), 'configuration watcher parked');
     const hotplug = result.attachments.find(e => e.path === '/var/run/hotplugd_door');
     assert.ok(hotplug && result.servers.includes(hotplug.pid));
     assert.match(result.shell.output, /\nonline\s+svc:\/system\/hotplug:default/);
@@ -1176,7 +1178,7 @@ test('kernel event registration requires a live attachment owned by this process
         const events = (op, addr = 0) => sys.processInfo(152, 15, op, addr);
         assert.equal(events(2, 4096), -2);
         assert.equal(events(2, 4224), -48);
-        assert.equal(events(5), -48);
+        assert.equal(events(5), -22); // empty MODEVENTS_POST_EVENT
         const fd = ctl(0, 42, 7, 0xc1);
         data.setInt32(256, fd, true);
         const node = file(5, 4096, 0x502, 0o644);
@@ -1239,7 +1241,14 @@ test('legacy subscribers attach callback doors before requesting zone and ZFS cl
         }, ['/sbin/sh', '-c', '/usr/sbin/sysevent -rj ' + feed]);
         runtime.multi = runtime.mountUsr = true;
         const {result} = await run(runtime, 128);
-        assert.equal(result.exitCode, 2, result.output);
+        if (feed === 'EC_zone') {
+            assert.ok(result.servers.includes(2));
+            assert.equal(JSON.parse(result.output).type, 'ready');
+        } else {
+            assert.equal(result.exitCode, 2, result.output);
+            assert.match(result.output, /sysevent_subscribe_event: Operation not supported/);
+            assert.doesNotMatch(result.output, /ready/);
+        }
         assert.deepEqual(result.failures, []);
         assert.deepEqual(requests.map(r => r.op), [3, 5, 0]);
         assert.equal(requests[2].type, 0);
@@ -1247,8 +1256,6 @@ test('legacy subscribers attach callback doors before requesting zone and ZFS cl
         assert.ok(requests[2].size > 0);
         assert.ok(result.attachments.some(d =>
             d.path === '/var/run/sysevent_channels/syseventd_channel/1'));
-        assert.match(result.output, /sysevent_subscribe_event: Operation not supported/);
-        assert.doesNotMatch(result.output, /ready/);
     }
 });
 

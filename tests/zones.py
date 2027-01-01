@@ -43,7 +43,19 @@ def command(page, line, success=True):
     return data
 
 
+def zone_event(output, subclass):
+    events = [json.loads(line) for line in output.splitlines() if line.startswith('{')]
+    assert len(events) == 1, output
+    event = events[0]
+    assert event['type'] == 'event' and event['publisher'] == 'libzonecfg'
+    assert event['class'] == 'EC_zone' and event['subclass'] == subclass
+    assert event['data']['zonename'] == 'demo' and event['data']['when'] > 0
+    return event['pid']
+
+
 def configure_zone(page):
+    ready = command(page, '/usr/sbin/sysevent -rj EC_zone')
+    assert json.loads(ready.splitlines()[0])['type'] == 'ready'
     # Never overwrite a preexisting index. The rest of this test uses
     # a disposable empty pool, too.
     command(page, 'mkdir -p /zones/etc /zones/var/run && mkdir /zones/etc/zones && '
@@ -53,7 +65,9 @@ def configure_zone(page):
     uuid = re.search(r'uuid: ([a-f0-9-]{36})', output)[1]
     assert 'autoboot: false' in output
     # Stock libzonecfg links the existing XML before replacing it.
-    command(page, 'zonecfg -R /zones -z demo "set autoboot=true; verify; commit"')
+    creator = zone_event(output, 'ESC_zone_config_create')
+    edit = command(page, 'zonecfg -R /zones -z demo "set autoboot=true; verify; commit"')
+    assert zone_event(edit, 'ESC_zone_config_sync') != creator
     return uuid
 
 
