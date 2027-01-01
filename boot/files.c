@@ -411,6 +411,13 @@ make_pair(uint32_t addr, unsigned flags)
 	return 0;
 }
 
+int
+tzsync_fd(unsigned fd)
+{
+	return valid(fd) && files[fd]->st.st_dev == SESSION_DEVICE &&
+	    files[fd]->st.st_ino == TZSYNC_INO;
+}
+
 /* Reopening avoids keeping pointers into boot_ufs's shared inode cache. */
 static int
 read_ufs(unsigned fd, uint32_t buf, size_t count, size_t *position)
@@ -418,7 +425,7 @@ read_ufs(unsigned fd, uint32_t buf, size_t count, size_t *position)
 	if (files[fd]->st.st_dev == BOOT_PROCFS)
 		return procfs_read(files[fd]->st.st_ino, position, buf, count);
 	if (files[fd]->st.st_dev == SESSION_DEVICE)
-		return session_read(position, buf, count);
+		return session_read(tzsync_fd(fd), position, buf, count);
 	char bytes[8192];
 	if (!strcmp(files[fd]->path, BOOT_MNTTAB))
 		return mount_table_read(position, buf, count);

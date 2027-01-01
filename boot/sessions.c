@@ -47,31 +47,38 @@ session_start(void)
 	entries = 2;
 }
 
+/* tzreload -I creates a zero page. The archive's zoneinfo and
+ * /etc/default/init are immutable for the lifetime of this session. */
+const unsigned char tzsync_page[PAGESIZE];
+
 int
 session_stat(const char *name, struct stat64_32 *st)
 {
-	if (!entries || strcmp(name, "/var/adm/utmpx"))
+	int tz = !strcmp(name, "/var/run/tzsync");
+	if (!entries || (!tz && strcmp(name, "/var/adm/utmpx")))
 		return 0;
 	bzero(st, sizeof (*st));
 	st->st_dev = SESSION_DEVICE;
-	st->st_ino = st->st_nlink = 1;
+	st->st_ino = tz ? TZSYNC_INO : 1;
+	st->st_nlink = 1;
 	st->st_mode = S_IFREG | 0444;
-	st->st_size = entries * sizeof (records[0]);
+	st->st_size = tz ? PAGESIZE : entries * sizeof (records[0]);
 	st->st_blksize = 4096;
 	st->st_blocks = howmany(st->st_size, DEV_BSIZE);
-	st->st_mtim.tv_sec = records[entries - 1].stamp.tv_sec;
+	st->st_mtim.tv_sec = records[tz ? 0 : entries - 1].stamp.tv_sec;
 	st->st_atim = st->st_ctim = st->st_mtim;
 	return 1;
 }
 
 int
-session_read(size_t *position, uint32_t addr, size_t count)
+session_read(int tz, size_t *position, uint32_t addr, size_t count)
 {
-	size_t size = entries * sizeof (records[0]);
+	const void *data = tz ? (const void *)tzsync_page : (const void *)records;
+	size_t size = tz ? PAGESIZE : entries * sizeof (records[0]);
 	if (!count || *position >= size)
 		return 0;
 	count = MIN(count, size - *position);
-	if (copyout((char *)records + *position, (void *)(uintptr_t)addr, count))
+	if (copyout((const char *)data + *position, (void *)(uintptr_t)addr, count))
 		return -EFAULT;
 	*position += count;
 	return count;

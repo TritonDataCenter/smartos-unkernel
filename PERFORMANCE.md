@@ -63,3 +63,18 @@ prompt. It excludes browser network transfer and rendering. Use
 
     JIT=0 node --experimental-wasm-jspi tests/performance.mjs
     JIT=1 node --experimental-wasm-jspi tests/performance.mjs
+
+## Timezone cache
+
+The guest libc checks a sequence number in `/var/run/tzsync` before
+formatting dates. When the file is missing, it flushes its timezone
+cache on every check. With the December archive a warm long listing of
+`/usr/bin` retired about 46 million x86 instructions and made over 26,000
+trips into the dispatcher. The standalone session now exposes the
+initial zero page that illumos tzreload would create. The timezone files
+are immutable, so the counter stays at zero. Reads and read-only mappings
+work. Writable mappings and timezone reloads remain unsupported.
+
+The same listing now retires roughly 8.3 million instructions with
+fewer than 4,000 dispatcher trips. The test checks successful counter
+opens across the listing, independently of machine speed.

@@ -8,6 +8,7 @@
 #include <sys/errno.h>
 #include <sys/filep.h>
 #include <sys/bootvfs.h>
+#include "sessions.h"
 
 extern int open_object(unsigned, size_t *);
 extern struct boot_fs_ops bufs_ops;
@@ -170,6 +171,14 @@ map_file(uint32_t hint, uint32_t len, int prot, int flags, int fd, uint32_t off)
 	flags &= ~_MAP_NEW;
 	if (prot != PROT_READ || (flags != MAP_PRIVATE && flags != MAP_SHARED))
 		return -ENOTSUP;
+	if (tzsync_fd(fd)) {
+		if (off || len > PAGESIZE)
+			return -EINVAL;
+		int base = reserve(0, len, prot, MAP_PRIVATE | MAP_ANON, -1, 0);
+		if (base > 0)
+			segment(base, len, tzsync_page, PAGESIZE, prot);
+		return base;
+	}
 	size_t size;
 	int file = open_object(fd, &size);
 	if (file < 0)

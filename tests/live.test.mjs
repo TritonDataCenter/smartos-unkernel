@@ -2302,3 +2302,39 @@ test('stock zpool and zfs inspect the namespace and dry-run the disk without cre
     assert.ok(calls.includes(0x5a05));
     assert.equal(writes, 0);
 });
+
+test('tzsync is a read-only zero page and supports the libc counter mapping', pi, async () => {
+    const runtime = guest(cpu);
+    const {vm} = runtime;
+    const page = new Uint8Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
+    page.set(new TextEncoder().encode('/var/run/tzsync\0'));
+    runtime.enter = sys => {
+        assert.equal(sys.initArenas(), 1);
+        assert.equal(sys.fileCall(5, 4096, 2), -13);
+        const fd = sys.fileCall(5, 4096, 0);
+        assert.ok(fd >= 3);
+        assert.equal(sys.fileCall(3, fd, 4096, 4096), 4096);
+        assert.ok(page.every(v => v === 0));
+        assert.equal(sys.fileCall(3, fd, 4096, 1), 0);
+        assert.equal(sys.mapFile(0, 4, 3, 1, fd, 0), -48);
+        assert.equal(sys.mapFile(0, 4097, 1, 1, fd, 0), -22);
+        assert.equal(sys.mapFile(0, 4, 1, 1, fd, 4096), -22);
+        const base = sys.mapFile(0, 4, 1, 1, fd, 0);
+        assert.ok(base > 0);
+        assert.equal(sys.fileCall(6, fd), 0);
+        assert.equal(vm.load8(base), 0);
+        assert.equal(vm.store(base, 42), -1);
+    };
+    await run(runtime);
+});
+
+test('long listings reuse libc timezone data across every directory entry', pi, async () => {
+    const runtime = guest(cpu, undefined, ['/sbin/sh', '-c', 'ls -la /usr/bin >/dev/null']);
+    runtime.mountUsr = true;
+    const {result} = await run(runtime, 128);
+    assert.equal(result.exitCode, 0);
+    assert.deepEqual(result.failures, []);
+    const attempts = result.opens.filter(o => o.path === '/var/run/tzsync');
+    assert.ok(attempts.length > 0 && attempts.length <= 2);
+    assert.ok(attempts.every(o => o.result >= 0));
+});
