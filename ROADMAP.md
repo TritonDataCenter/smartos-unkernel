@@ -102,12 +102,15 @@ test environment in [performance notes](PERFORMANCE.md).
 - [x] Import two compressed fixtures, including a 1.21 MB file, through a local Wisp test server with
   `imgadm import`. The test server has no external connections.
 
-1. Import a pinned base image using `imgadm import`. Verify its digest and
-   confirm `imgadm list` and the ZFS dataset agree after restart.
-2. Run `vmadm create` with a joyent-brand manifest. Check the zone through
+- [x] Import pinned base-64-lts 24.4.1 with Rust `imgadm import` and a
+  paced local Wisp source in Node. Check the persisted manifest digest,
+  snapshot GUID and cloned release file after a cold restart.
+- [ ] Verify the full import in a browser with a real relay.
+
+1. Run `vmadm create` with a joyent-brand manifest. Check the zone through
    `vmadm list`, `zoneadm list -cv` and `zlogin`. Verify separate process,
    filesystem and network views before claiming isolation.
-3. Stop, start and reboot the zone. Reopen the browser and verify files
+2. Stop, start and reboot the zone. Reopen the browser and verify files
    written inside it. Remove the test zone without affecting its base image.
 
 See [native-zone prerequisites](README.md#native-zone-prerequisites) for

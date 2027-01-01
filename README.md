@@ -262,13 +262,36 @@ clones @final and checks the file length and checksum. The test also checks
 the image UUID, version and compressed digest via imgadm list and get.
 It never connects to an external image service or relay.
 
+To exercise the full import, build the site and supply the locally cached
+base-64-lts 24.4.1 manifest and gzip file alongside the Rust PI.
+
+    make site
+    PI=/path/to/rust.ufs BASE_MANIFEST=build/base-64-lts.json \
+        BASE_ZFS=build/base-64-lts.zfs.gz node --experimental-wasm-jspi \
+        --test --test-name-pattern='cached base' tests/imgadm.test.mjs
+
+This opt-in test gives the kernel a 512 MiB heap and a disposable 4 GiB
+disk. The local relay feeds at most four 64 KiB frames at a time, pausing
+until the guest consumes them. This measures the guest import path with
+a paced source. A remote relay can still overrun Wisp's 1 MiB input ring.
+After import the test checks the saved manifest in a fresh kernel,
+clones @final, and reads the release file from the clone offline.
+When a full pipe blocks the guest writer, a ready child can run before
+unrelated timer threads put the process to sleep.
+
+For an offline install, use the same files and change the test name
+pattern to 'staged base'. This test writes the manifest and gzip to
+guest /var/tmp, then runs `imgadm install`. Both paths check that the
+promoted @final retains the original snapshot GUID after restart.
+
 TCP keepalive and TCP_NODELAY are unavailable through Wisp and the
 Rust client logs both warnings. Staging under /var/tmp can use up
 to 512 MiB per file as the selected heap allows. Large images require a
 larger heap. Rust imgadm can install the small gzip-compressed filesystem
 fixture in tests/source-before.zfs.gz.b64. The guest receives the stream,
-renames the snapshot to @final and removes the empty holder. A full
-base image and a booted zone remain unverified.
+renames the snapshot to @final and removes the empty holder. The full base-64-lts 24.4.1
+image has passed a paced local import and offline install in Node.
+Its v5 clone is read-only. Booting a zone remains unverified.
 
 After building the site, run
 `IMGADM_INSTALL=1 PI=/path/to/rust.ufs python3 tests/zones.py`

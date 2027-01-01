@@ -277,6 +277,10 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
         return result ?? sys.processInfo(37, target, sig);
     }
     async function blockPipe(args, write) {
+        // A child can drain a full pipe while unrelated timer LWPs keep
+        // each other asleep. Retry the pending write after the child runs.
+        if (write && (runtime?.mountUsr || readLine) && nextChild()?.delay === 0n)
+            return blockProcess();
         const from = Number(sys.identity(164));
         const to = sys.waitPipe(args[0], write, args[1], args[2]);
         if (to) {
