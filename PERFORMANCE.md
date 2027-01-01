@@ -152,7 +152,8 @@ verifies the compressed prefix before expansion. On a cache miss the worker
 requests a 1 MiB range and verifies it with the pinned @noble/hashes SHA-256
 implementation before serving a byte. Synchronous requests run only in
 the guest worker. It retains up to eight recent ranges in addition to the
-startup blocks and the normal 32 MiB archive cache. Large sequential reads
+startup blocks and the normal 32 MiB archive cache. The build uses the same .mjs suffix for all browser modules so static
+hosts can serve them with one JavaScript media type. Large sequential reads
 can transfer more than a full download. Reload to choose the full image
 if your connection fails or your browser blocks range requests.
 

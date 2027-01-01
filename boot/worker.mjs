@@ -12,7 +12,7 @@ const compile = name => WebAssembly.compileStreaming(fetch('../' + name + suffix
 async function disk(file) {
     if (file.warm instanceof Uint8Array) {
         const [{rangeReader}, {sha256}] = await Promise.all([
-            import('./quick.mjs'), import('./hashes/sha2.js')
+            import('./quick.mjs'), import('./hashes/sha2.mjs')
         ]);
         return cachedDisk(rangeReader(file.warm, sha256));
     }

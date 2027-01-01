@@ -10,6 +10,9 @@ def check(page):
     ranges, errors = [], []
     page.on('pageerror', lambda err: errors.append(str(err)))
     def record(response):
+        if '/boot/hashes/' in response.url:
+            if not response.url.endswith('.mjs') or 'javascript' not in response.headers.get('content-type', ''):
+                errors.append('Invalid module media type ' + response.url)
         if 'manta.mnx.io' in response.url:
             ranges.append((response.status, int(response.headers.get('content-length', '0'))))
     page.on('response', record)
@@ -19,6 +22,7 @@ def check(page):
     page.locator('#quick').click()
     expect(cmd).to_be_focused(timeout=45000)
     print('Prompt in', round(page.evaluate('performance.now()') - start), 'ms', ranges)
+    assert not errors, errors
     assert ranges == [(206, 5847814)], ranges
 
     def run(line, result):
