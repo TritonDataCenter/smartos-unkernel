@@ -86,6 +86,8 @@ test environment in [performance notes](PERFORMANCE.md).
   [alarm](TIMERS.md) and observe it pause again with a controlled clock.
 - [x] Bind the global zone status channel with the stock sysevent tool.
   Verify channel names, binding counts and cleanup after the last close.
+- [x] Bind the legacy zone and ZFS watchers to process-owned subscriber
+  IDs. Verify both attach callback doors before requesting event classes.
 - [ ] Deliver zone status callbacks and the legacy zone and ZFS events
   used by vminfod. Its service status alone cannot prove readiness.
 - [ ] Complete startup, restart a service and verify a local vminfod endpoint.

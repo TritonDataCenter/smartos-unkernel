@@ -139,3 +139,62 @@ test('stock zone subscriber binds and creates a callback door without false read
     assert.match(result.output, /sysevent_evc_subscribe: Operation not supported/);
     assert.doesNotMatch(result.output, /ready/);
 });
+
+test('legacy registration checks all three amd64 pointers', () => {
+    for (const i of [2, 3, 4]) {
+        const regs = [15n, 6n, 4096n, 0n, 4224n, -1n];
+        const vm = {ax: () => 152n, arg64: i => regs[i]};
+        assert.equal(amd64Args(vm)[4], 4224);
+        regs[i] += 1n << 32n;
+        assert.equal(amd64Args(vm), undefined);
+    }
+});
+
+test('legacy subscriber IDs belong to the opener and are released at exit', pi, async () => {
+    for (const bits of [32, 64]) {
+        const {vm} = guest(cpu);
+        const page = new Uint8Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
+        const words = new Uint32Array(page.buffer, page.byteOffset, 5);
+        const name = new TextEncoder().encode('syseventd_channel\0');
+        page.set(name, 128);
+        await run({vm, enter(sys) {
+            sys.commitExec(bits);
+            const register = (op, id = 0, type = 0, size = 0) => {
+                words.set([size, name.length, id, op, type]);
+                return sys.processInfo(152, 15, 6, 4224, 0, 4096);
+            };
+            assert.equal(sys.processInfo(152, 15, 6, 4224, 0, 8192), -14);
+            assert.equal(register(5), -2);
+            page[128] = 0;
+            assert.equal(register(3), -48);
+            page.set(name, 128);
+            assert.equal(register(3), 0);
+            assert.equal(register(5, 0, 1), -48);
+            assert.equal(register(5), 0);
+            assert.equal(words[2], 1);
+            assert.equal(register(5), -16);
+            assert.equal(register(0, 1, 0, 72), -48);
+            assert.equal(sys.fork32(0, 0), 2);
+            assert.equal(register(6, 1), -2);
+            assert.equal(register(4), -2);
+            assert.equal(register(3), 0);
+            assert.equal(register(5), 0);
+            assert.equal(words[2], 2);
+            sys.finishChild(0);
+            assert.equal(register(3), 0);
+            assert.equal(register(5), 0);
+            assert.equal(words[2], 2);
+            assert.equal(register(6, 0), -22);
+            assert.equal(register(6, 101), -22);
+            assert.equal(register(6, 1), 0);
+            assert.equal(register(4), 0);
+            assert.equal(register(6, 2), 0);
+            assert.equal(register(4), 0);
+            assert.equal(register(4), -2);
+            for (let i = 0; i < 100; i++) assert.equal(register(3), 0);
+            assert.equal(register(3), -16);
+            assert.equal(sys.methodCred(23, 66), 0);
+            assert.equal(register(5), -1);
+        }});
+    }
+});

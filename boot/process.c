@@ -207,6 +207,8 @@ process_info(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t 
 	case SYS_labelsys:
 		return a == TSOL_SYSLABELING ? 0 : -ENOTSUP;
 	case SYS_modctl: {
+		if (a == MODEVENTS && b == MODEVENTS_REGISTER_EVENT)
+			return legacy_registration(c, e);
 		if (a == MODEVENTS)
 			return boot_events(b, c);
 		if (a != MODGETMAJBIND)

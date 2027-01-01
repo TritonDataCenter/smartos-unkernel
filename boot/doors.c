@@ -25,6 +25,7 @@ boot_door_close(struct boot_door *d)
 void
 boot_doors_exit(void)
 {
+	legacy_events_exit();
 	datalink_exit();
 	for (struct boot_door *d = doors; d < doors + DOOR_COUNT; d++) {
 		if (!d->refs || d->owner != curproc->p_pid)

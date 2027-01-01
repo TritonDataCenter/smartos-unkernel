@@ -1070,9 +1070,14 @@ same-user parent with an installed handler. Check service startup with
 Root can create nested service directories on the mounted /var/run.
 Lookup checks every parent and rejects dot components. The usual path
 length and tmpfs node limits apply. Both legacy zone and ZFS subscribers
-create /var/run/sysevent_channels/syseventd_channel and reach
-`modctl(MODEVENTS, MODEVENTS_REGISTER_EVENT)`. Registration remains
-unsupported. The stock library reports this as “Bad address”.
+open syseventd_channel through `modctl(MODEVENTS, MODEVENTS_REGISTER_EVENT)`.
+The worker reserves one of 100 slots per open by root. On bind it returns
+a positive ID for the callback door under /var/run/sysevent_channels/syseventd_channel.
+Only the opening process can unbind or close the handle. Exit releases
+its remaining slots. Try `/usr/sbin/sysevent -rj EC_zone` or
+`/usr/sbin/sysevent -rj EC_zfs ESC_ZFS_history_event`. Both attach
+a door and reach class registration, which returns ENOTSUP. Publisher
+binding, subscription filters and delivery are still pending.
 
 The separate /dev/sysevent interface lets root open the global zone's
 `com.sun:zones:status` channel and create up to 15 temporary names with

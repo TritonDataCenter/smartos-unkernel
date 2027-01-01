@@ -1226,18 +1226,27 @@ test('mounted /var/run supports service subtrees and checks every parent', pi, a
     }});
 });
 
-test('legacy sysevent subscribers reach kernel channel registration', pi, async () => {
+test('legacy subscribers attach callback doors before requesting zone and ZFS classes', pi, async () => {
     for (const feed of ['EC_zone', 'EC_zfs ESC_ZFS_history_event']) {
-        let registration = false;
-        const runtime = guest(cpu, (_, call, args) => {
-            if (call === 152 && args[0] === 15 && args[1] === 6) registration = true;
-        }, ['/sbin/sh', '-c', '/usr/sbin/sysevent -rj ' + feed +
-            '; test -d /var/run/sysevent_channels/syseventd_channel']);
+        const requests = [];
+        const runtime = guest(cpu, (_, call, args, vm) => {
+            if (call !== 152 || args[0] !== 15 || args[1] !== 6) return;
+            const raw = Uint8Array.from({length:20}, (_, i) => vm.load8(args[4] + i));
+            const [size, , id, op, type] = new Uint32Array(raw.buffer);
+            requests.push({op, id, type, size});
+        }, ['/sbin/sh', '-c', '/usr/sbin/sysevent -rj ' + feed]);
         runtime.multi = runtime.mountUsr = true;
         const {result} = await run(runtime, 128);
-        assert.equal(result.exitCode, 0, result.output);
+        assert.equal(result.exitCode, 2, result.output);
         assert.deepEqual(result.failures, []);
-        assert.ok(registration, result.output);
+        assert.deepEqual(requests.map(r => r.op), [3, 5, 0]);
+        assert.equal(requests[2].type, 0);
+        assert.equal(requests[2].id, 1);
+        assert.ok(requests[2].size > 0);
+        assert.ok(result.attachments.some(d =>
+            d.path === '/var/run/sysevent_channels/syseventd_channel/1'));
+        assert.match(result.output, /sysevent_subscribe_event: Operation not supported/);
+        assert.doesNotMatch(result.output, /ready/);
     }
 });
 

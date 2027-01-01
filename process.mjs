@@ -23,12 +23,14 @@ const doorAddresses = {
     0:[0,1], 2:[1], 3:[1], 9:[0], 10:[0,1,2,3,4], 11:[2], 12:[2]
 };
 
+const eventAddresses = {2:[2], 6:[2,3,4]};
+
 export function amd64Args(vm) {
     const args = Array.from({length: 6}, (_, i) => vm.arg64(i));
     const call = Number(vm.ax());
     const positions = call === 54 && (args[1] & 0xffffff00n) === 0x53455600n ? [2] :
-        call === 152 && BigInt.asUintN(32, args[0]) === 15n &&
-        BigInt.asUintN(32, args[1]) === 2n ? [2] :
+        call === 152 && BigInt.asUintN(32, args[0]) === 15n ?
+            eventAddresses[Number(BigInt.asUintN(32, args[1]))] :
         call === 201 ? doorAddresses[Number(BigInt.asUintN(32, args[5]))] :
         call === 207 ? psetAddresses[Number(BigInt.asUintN(32, args[0]))] :
         call === 227 && BigInt.asUintN(32, args[0]) === 6n ? [1] : addressArgs[call];

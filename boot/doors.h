@@ -6,6 +6,8 @@ struct boot_door {
 	uint32_t params[4];
 	char path[MAXPATHLEN];
 };
+int legacy_registration(uint32_t, uint32_t);
+void legacy_events_exit(void);
 int boot_events(unsigned, uint32_t);
 int enter_server(pid_t);
 void leave_server(void);
