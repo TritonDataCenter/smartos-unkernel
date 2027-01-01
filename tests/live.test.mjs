@@ -1675,6 +1675,35 @@ test('specific LWP joins handle both exit orders and consume an ID once', pi, as
     }});
 });
 
+test('a child draining a full stream makes the last runnable LWP exit retryable', pi, async () => {
+    const {vm} = guest(cpu);
+    const buf = new Uint32Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 1024);
+    await run({vm, enter(sys) {
+        const f = sys.fileCall, sock = sys.socketCall;
+        assert.equal(sys.context32(0, 4096, 0xdfff0000, 0xe0000000), 0);
+        buf[9] = 56 * 8 + 3;
+        assert.equal(sys.createLwp(4096, 0, 0), 2);
+        const a = sock(230, 1, 2, 0), b = sock(230, 1, 2, 0);
+        buf.set([a, b, 4, 42, 73], 144);
+        assert.equal(sock(231, 4672), 0);
+        assert.equal(sock(246, a, 0xffff, 0x1001, 4680, 4), 0);
+        assert.equal(sock(240, a, 4684, 4, 0x200), 4);
+        assert.equal(sock(240, a, 4688, 4, 0x200), -11);
+        assert.equal(sys.waitPipe(a, 1, 4688, 4), 2);
+        assert.equal(sys.exitLwp(), -11);
+        assert.equal(Number(sys.identity(164)), 2);
+        // Read on the child side, then retry the same exit.
+        assert.equal(f(3, b, 4692, 4), 4);
+        assert.equal(sys.exitLwp(), 1);
+        assert.equal(sys.parkError(), 5);
+        assert.equal(f(3, b, 4696, 4), 4);
+        assert.deepEqual([...buf.slice(149, 151)], [42, 73]);
+        assert.equal(f(3, b, 4696, 4), -11);
+        assert.equal(sys.waitLwp(2, 0), 0);
+        assert.equal(sys.waitLwp(2, 0), -3);
+    }});
+});
+
 test('detached LWP exit releases its slot, clock and scheduler state', pi, async () => {
     const {vm} = guest(cpu);
     const data = new DataView(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);

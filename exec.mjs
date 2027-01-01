@@ -685,6 +685,15 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
             const result = sys.wait32(...args);
             if (result === -11 && await blockProcess()) continue;
             vm.result32(result);
+        } else if (sys?.exitLwp && event === 256 && vm.ax() === 160n) {
+            const from = Number(sys.identity(164));
+            const to = sys.exitLwp();
+            // The last runnable LWP can finish while a peer is blocked
+            // writing to a child. Let the child drain it, then retry exit.
+            if (to === -11 && !caller && nextChild() && await blockProcess()) continue;
+            if (to > 0) vm.switchLwp(from, to);
+            else if (!failCommand()) break;
+            continue;
         } else if (sys?.identity && event === 256 && processCall(vm, sys, args, TOP, STACK)) {
             continue;
         } else if (parent && event === 256 && (vm.ax() === 29n ||

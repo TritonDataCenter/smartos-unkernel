@@ -611,7 +611,10 @@ A blocking pipe read or write can yield to a runnable peer before the
 worker schedules another process. This lets imgadm feed zfs receive while
 its other threads drain stdout and stderr. Closing the waiting descriptor
 cancels the transfer so a reused descriptor cannot receive stale I/O.
-Secondary LWPs can exit when a peer is runnable. A wait for a specific
+Secondary LWPs can exit when a peer is runnable. If the last runnable
+secondary LWP tries to exit while a peer is waiting for a child to drain a
+pipe, the scheduler lets the child run and retries the exit. The waiting
+thread gets the result of its original write once. A wait for a specific
 joinable secondary LWP works before or after exit. The first waiter
 consumes the departed ID, and subsequent waits return ESRCH. Exit releases
 the active contract template and marks the schedctl slot free. The
