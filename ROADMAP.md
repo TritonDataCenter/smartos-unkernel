@@ -69,6 +69,7 @@ test environment in [performance notes](PERFORMANCE.md).
   Check `svcs -xv` and set, read and remove a service property.
 - [x] Run the guest IP management daemon with reduced credentials and
   answer loopback queries through the service door.
+- [x] Reach the SMF single-user milestone on the reference image.
 - [ ] Complete startup, restart a service and verify a local vminfod endpoint.
 
 ### Networking

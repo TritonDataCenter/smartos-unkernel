@@ -23,7 +23,9 @@ const doorAddresses = {
 export function amd64Args(vm) {
     const args = Array.from({length: 6}, (_, i) => vm.arg64(i));
     const call = Number(vm.ax());
-    const positions = call === 201 ? doorAddresses[Number(BigInt.asUintN(32, args[5]))] :
+    const positions = call === 152 && BigInt.asUintN(32, args[0]) === 15n &&
+        BigInt.asUintN(32, args[1]) === 2n ? [2] :
+        call === 201 ? doorAddresses[Number(BigInt.asUintN(32, args[5]))] :
         call === 227 && BigInt.asUintN(32, args[0]) === 6n ? [1] : addressArgs[call];
     if (positions?.some(i => args[i] < 0n || args[i] > 0xffffffffn)) return;
     return args.map(value => Number(BigInt.asUintN(32, value)));
@@ -232,9 +234,12 @@ export function processCall(vm, sys, args, top, size) {
         case 181: // rusagesys, prstat falls back to psinfo
             vm.result32(-48);
             break;
-        case 107:
-            vm.result32(sys.wait32(...args));
+        case 107: {
+            const frame = vm.bits() === 32 && sys.deliverUser?.(top - size, top);
+            if (frame) vm.signal32(Number(frame & 0xffffffffn), Number(frame >> 32n));
+            else vm.result32(sys.wait32(...args));
             break;
+        }
         case 117:
             vm.result32(vm.unmap32(a, b));
             break;

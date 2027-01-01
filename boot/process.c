@@ -8,6 +8,7 @@
 #include <sys/ulimit.h>
 #include <c2/audit.h>
 #include "host.h"
+#include "doors.h"
 #include "volume.h"
 #include <sys/stat.h>
 #include "disk.h"
@@ -157,6 +158,8 @@ process_info(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t 
 	case SYS_labelsys:
 		return a == TSOL_SYSLABELING ? 0 : -ENOTSUP;
 	case SYS_modctl: {
+		if (a == MODEVENTS)
+			return boot_events(b, c);
 		if (a != MODGETMAJBIND)
 			return -ENOTSUP;
 		char name[256];
@@ -180,6 +183,8 @@ process_info(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t 
 	case SYS_pgrpsys:
 		return group_call(a, b, c);
 	case SYS_kill:
+		if (b == SIGUSR1 && a == curproc->p_ppid && a > 1)
+			return signal_launcher();
 		return b ? -ENOTSUP : group_call(-1, a, 0);
 	case SYS_getcwd:
 		if (b <= strlen(boot_cwd))

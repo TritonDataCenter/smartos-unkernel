@@ -290,6 +290,8 @@ test('stock init launches configd and checkpoints the archive repository byte fo
         'svcs -H -o state,fmri svc:/system/kbmd:default',
         'svcs -H -o state,fmri svc:/system/filesystem/minimal:default',
         'svcs -H -o state,fmri svc:/system/manifest-import:default',
+        'svcs -H -o state,fmri svc:/system/sysevent:default',
+        'svcs -H -o state,fmri svc:/milestone/single-user:default',
         'svccfg -s system/filesystem/root:default setprop general/guestcheck = astring: foreground',
         'svcprop -c -p general/guestcheck system/filesystem/root:default',
         'svccfg -s system/filesystem/root:default delprop general/guestcheck',
@@ -371,6 +373,10 @@ test('stock init launches configd and checkpoints the archive repository byte fo
     assert.match(result.shell.output, /\nonline\s+svc:\/system\/kbmd:default/);
     assert.match(result.shell.output, /\nonline\s+svc:\/system\/filesystem\/minimal:default/);
     assert.match(result.shell.output, /\nonline\s+svc:\/system\/manifest-import:default/);
+    const eventDoor = result.attachments.find(e => e.path === '/var/run/sysevent_door');
+    assert.ok(eventDoor && result.servers.includes(eventDoor.pid));
+    assert.match(result.shell.output, /\nonline\s+svc:\/system\/sysevent:default/);
+    assert.match(result.shell.output, /\nonline\s+svc:\/milestone\/single-user:default/);
     assert.match(result.shell.output, /127\.0\.0\.1\/8/);
     assert.match(result.shell.output, /::1\/128/);
     const explain = result.shell.execs.find(e => e.name === '/usr/bin/svcs' && e.argv.includes('-xv'));
@@ -1025,6 +1031,53 @@ test('libc can size credentials from the generated privilege tables', pi, async 
         assert.equal(data.getBigUint64(0, true), 0xffffffffffffffffn);
         assert.equal(data.getUint32(8, true), 4);
     }});
+});
+
+test('kernel event registration requires a live attachment owned by this process', pi, async () => {
+    const {vm} = guest(cpu);
+    const page = new Uint8Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
+    const data = new DataView(page.buffer, page.byteOffset, page.length);
+    page.set(new TextEncoder().encode('/var/run/sysevent_door\0'));
+    page.set(new TextEncoder().encode('namefs\0'), 128);
+    await run({vm, enter(sys) {
+        const file = sys.fileCall, ctl = sys.doorControl;
+        page.set(new TextEncoder().encode('swap\0'), 384);
+        page.set(new TextEncoder().encode('/var/run\0'), 416);
+        page.set(new TextEncoder().encode('tmpfs\0'), 448);
+        assert.equal(sys.mountUfs(4480, 4512, 384, 4544, 0, 0, 5000), 0);
+        const events = (op, addr = 0) => sys.processInfo(152, 15, op, addr);
+        assert.equal(events(2, 4096), -2);
+        assert.equal(events(2, 4224), -48);
+        assert.equal(events(5), -48);
+        const fd = ctl(0, 42, 7, 0xc1);
+        data.setInt32(256, fd, true);
+        const node = file(5, 4096, 0x502, 0o644);
+        assert.equal(file(6, node), 0);
+        assert.equal(sys.attachDoor(0, 4096, 0x804, 4224, 4352, 4), 0);
+        assert.equal(events(0), -6);
+        assert.equal(events(2, 4096), 0);
+        assert.equal(events(0), 0);
+        assert.equal(sys.fork32(0, 0), 2);
+        assert.equal(events(2, 4096), -1);
+        assert.equal(events(0), -1);
+        assert.equal(sys.processInfo(37, 1, 16), -48);
+        sys.finishChild(0);
+        assert.equal(ctl(1, fd), 0);
+        assert.equal(events(0), -2);
+    }});
+});
+
+test('stock syseventd notifies its launcher and retains its kernel door', pi, async () => {
+    const runtime = guest(cpu, undefined, ['/sbin/sh', '-c',
+        'export SMF_FMRI=svc:/system/filesystem/minimal:default; ' +
+        '/lib/svc/method/fs-minimal && export SMF_FMRI=svc:/system/sysevent:default && ' +
+        '/lib/svc/method/svc-syseventd start']);
+    runtime.mountUsr = true;
+    const {result} = await run(runtime, 128);
+    assert.equal(result.exitCode, 0, result.output);
+    assert.deepEqual(result.failures, []);
+    const door = result.attachments.find(e => e.path === '/var/run/sysevent_door');
+    assert.ok(door && result.servers.includes(door.pid));
 });
 
 test('door controls and namefs attachments share descriptor identity', pi, async () => {

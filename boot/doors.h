@@ -1,11 +1,12 @@
 #pragma once
 struct boot_door {
-	unsigned refs, id;
+	unsigned refs, id, event_upcall;
 	pid_t owner;
 	uint32_t pc, cookie, flags;
 	uint32_t params[4];
 	char path[MAXPATHLEN];
 };
+int boot_events(unsigned, uint32_t);
 int enter_server(pid_t);
 void leave_server(void);
 unsigned door_waiters(void);

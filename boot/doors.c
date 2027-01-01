@@ -1,10 +1,12 @@
 /* Local door descriptors and namefs attachments for bootstrap servers. */
 #include <sys/param.h>
+#include <sys/cred_impl.h>
 #include <sys/systm.h>
 #include <sys/door.h>
 #include <sys/fcntl.h>
 #include <sys/errno.h>
 #include <sys/mount.h>
+#include <sys/modctl.h>
 #include "doors.h"
 #include "datalink.h"
 #include "ramfile.h"
@@ -43,6 +45,34 @@ named_door(const char *path)
 		if (d->path[0] && !strcmp(path, d->path))
 			return d;
 	return NULL;
+}
+
+/* Bind registration to the live attachment, never to a reusable fd. */
+int
+boot_events(unsigned op, uint32_t path)
+{
+	static const char name[] = "/var/run/sysevent_door";
+	if (op != MODEVENTS_SET_DOOR_UPCALL_FILENAME && op != MODEVENTS_FLUSH)
+		return -ENOTSUP;
+	if (curproc->p_cred->cr_uid != 0)
+		return -EPERM;
+	if (op == MODEVENTS_SET_DOOR_UPCALL_FILENAME) {
+		char buf[MAXPATHLEN];
+		int err = copyinstr((void *)(uintptr_t)path, buf, sizeof (buf), NULL);
+		if (err)
+			return -err;
+		if (strcmp(name, buf))
+			return -ENOTSUP;
+	}
+	struct boot_door *d = named_door(name);
+	if (!d || (d->flags & DOOR_REVOKED))
+		return -ENOENT;
+	if (d->owner != curproc->p_pid)
+		return -EPERM;
+	if (op == MODEVENTS_SET_DOOR_UPCALL_FILENAME)
+		d->event_upcall = 1;
+	/* There are no kernel producers or pending events to replay yet. */
+	return d->event_upcall ? 0 : -ENXIO;
 }
 
 void
@@ -151,6 +181,7 @@ detach_door(const char *name, unsigned flags)
 	if (d->owner != curproc->p_pid)
 		return -EPERM;
 	d->path[0] = 0;
+	d->event_upcall = 0;
 	boot_door_close(d);
 	return 0;
 }

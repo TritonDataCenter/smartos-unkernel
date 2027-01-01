@@ -1,11 +1,13 @@
 /* The single initial LWP has a fixed user stack. */
 #include <sys/param.h>
+#include <sys/cred_impl.h>
 #include <sys/systm.h>
 #include <sys/errno.h>
 #include <sys/ucontext.h>
 #include <sys/wait.h>
 #include <sys/resource.h>
 #include "host.h"
+#include "procfs.h"
 
 __attribute__((import_module("user"), import_name("reg32")))
 extern uint32_t reg32(unsigned);
@@ -153,8 +155,40 @@ context32(int cmd, uint32_t addr, uint32_t bottom, uint32_t top)
 	}
 }
 
-/* Match the i386 sendsig32 frame. Deliver a pending child exit or
- * timer interrupt at a blocking call. The old PC resumes with EINTR. */
+/* A daemon can notify its suspended 32-bit launcher. SIGUSR1 coalesces,
+ * so preserve the first sender until the launcher handles the signal. */
+static struct {
+	pid_t pid;
+	uid_t uid;
+} sender[BOOT_CHILDREN + 1];
+
+int
+signal_launcher(void)
+{
+	proc_t *target = curproc->p_parent;
+	if (!target || target->p_child != curproc ||
+	    target->p_model != DATAMODEL_ILP32 ||
+	    (uintptr_t)PTOU(target)->u_signal[SIGUSR1 - 1] <= 1)
+		return -ENOTSUP;
+	if (curproc->p_zone != target->p_zone ||
+	    curproc->p_cred->cr_uid != target->p_cred->cr_uid ||
+	    curproc->p_cred->cr_ruid != target->p_cred->cr_ruid)
+		return -EPERM;
+	for (unsigned i = 1; i <= BOOT_CHILDREN; ++i) {
+		if (boot_proc(i, NULL) != target)
+			continue;
+		if (!sigismember(&target->p_sig, SIGUSR1)) {
+			sender[i].pid = curproc->p_pid;
+			sender[i].uid = curproc->p_cred->cr_ruid;
+			sigaddset(&target->p_sig, SIGUSR1);
+		}
+		return 0;
+	}
+	return -ESRCH;
+}
+
+/* Match the i386 sendsig32 frame. Deliver a pending signal at a
+ * blocking call. The old PC resumes with EINTR. */
 struct child_frame {
 	uint32_t retaddr, signo, sip, ucp;
 	ucontext32_t uc;
@@ -208,6 +242,12 @@ deliver_signal(int signo, uint32_t mask, uint32_t bottom, uint32_t top)
 	snapshot(uc, bottom, top);
 	uc->uc_mcontext.gregs[EAX] = EINTR;
 	uc->uc_mcontext.gregs[EFL] |= 1;
+	if (signo == SIGUSR1) {
+		frame.info.si_signo = signo;
+		frame.info.si_code = SI_USER;
+		frame.info.si_pid = sender[boot_slot].pid;
+		frame.info.si_uid = sender[boot_slot].uid;
+	}
 	if (signo == SIGALRM) {
 		frame.info.si_signo = signo;
 		frame.info.si_code = SI_TIMER;
@@ -215,7 +255,7 @@ deliver_signal(int signo, uint32_t mask, uint32_t bottom, uint32_t top)
 	if (copyout(&frame, dst, sizeof (frame)) ||
 	    (signo == SIGCLD && wait32(P_ALL, 0, frame.sip, WEXITED | WNOWAIT)))
 		return 0;
-	if (signo == SIGCLD)
+	if (signo == SIGCLD || signo == SIGUSR1)
 		sigdelset(&p->p_sig, signo);
 	sigorset(&temporary, &PTOU(p)->u_sigmask[signo - 1]);
 	if (!sigismember(&PTOU(p)->u_signodefer, signo))
@@ -223,6 +263,15 @@ deliver_signal(int signo, uint32_t mask, uint32_t bottom, uint32_t top)
 	curthread->t_hold = temporary;
 	delivering[boot_slot] = 1;
 	return ((uint64_t)sp << 32) | handler;
+}
+
+__attribute__((export_name("deliverUser")))
+uint64_t
+deliver_user(uint32_t bottom, uint32_t top)
+{
+	if (!sigismember(&curproc->p_sig, SIGUSR1))
+		return 0;
+	return deliver_signal(SIGUSR1, 0, bottom, top);
 }
 
 __attribute__((export_name("deliverChild")))

@@ -833,6 +833,21 @@ to opening svc_nonpersist.db without creating db_errors.
 The bootstrap implements process-owned whole-file locks with the native
 i386, native amd64 and i386 large-file flock layouts. This allows
 syseventd to lock /var/run/syseventd.lock and attach its door.
+MODEVENTS accepts registration by the root process that owns the
+live /var/run/sysevent_door attachment. Revocation or detach ends
+registration. The flush has no pending records because the kernel
+has no event producers. The i386 launcher handles the daemon's SIGUSR1
+when it enters waitid. Delivery is limited to a child notifying its
+same-user parent with an installed handler. Check service startup with
+`svcs -H -o state,fmri svc:/system/sysevent:default`. Kernel event
+production, replay and /dev/sysevent channels remain unavailable.
+
+On the reference PI, Run init reaches the online single-user milestone.
+Use `svcs -xv svc:/milestone/single-user:default` in the inspection shell.
+This status comes from the SMF repository. Some services still enter
+maintenance. The trace subsequently stops at cron's mknod(2) call to
+create /etc/cron.d/FIFO. A multi-user login is still unavailable.
+
 The inspection shell can check the completed manifest import with
 `svcs -H -o state,fmri svc:/system/manifest-import:default`. Conflicting requests return EAGAIN, including blocking
 requests. Range locks are unsupported. SQLite can create temporary files

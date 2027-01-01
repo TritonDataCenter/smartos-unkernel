@@ -6,6 +6,7 @@
 #define BOOT_CHILDREN 12
 
 extern unsigned boot_slot;
+extern int signal_launcher(void);
 extern void lwp_start(void);
 extern void lwp_reset(void);
 
