@@ -830,8 +830,11 @@ missing index entry for instance_tbl row 5. The CPU test covers the
 first conversion, and the live PI test checks that configd advances
 to opening svc_nonpersist.db without creating db_errors.
 
-The bootstrap implements process-owned whole-file locks with the i386
-flock64 layout. Conflicting requests return EAGAIN, including blocking
+The bootstrap implements process-owned whole-file locks with the native
+i386, native amd64 and i386 large-file flock layouts. This allows
+syseventd to lock /var/run/syseventd.lock and attach its door.
+The inspection shell can check the completed manifest import with
+`svcs -H -o state,fmri svc:/system/manifest-import:default`. Conflicting requests return EAGAIN, including blocking
 requests. Range locks are unsupported. SQLite can create temporary files
 with O_NOFOLLOW in the volatile directory and append diagnostics.
 File calls collapse repeated slashes, including the double slash in

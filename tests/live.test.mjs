@@ -289,6 +289,7 @@ test('stock init launches configd and checkpoints the archive repository byte fo
         'svcs -H -o state,fmri svc:/network/early-admin:default',
         'svcs -H -o state,fmri svc:/system/kbmd:default',
         'svcs -H -o state,fmri svc:/system/filesystem/minimal:default',
+        'svcs -H -o state,fmri svc:/system/manifest-import:default',
         'svccfg -s system/filesystem/root:default setprop general/guestcheck = astring: foreground',
         'svcprop -c -p general/guestcheck system/filesystem/root:default',
         'svccfg -s system/filesystem/root:default delprop general/guestcheck',
@@ -369,6 +370,7 @@ test('stock init launches configd and checkpoints the archive repository byte fo
     assert.ok(kbmd && result.servers.includes(kbmd.pid));
     assert.match(result.shell.output, /\nonline\s+svc:\/system\/kbmd:default/);
     assert.match(result.shell.output, /\nonline\s+svc:\/system\/filesystem\/minimal:default/);
+    assert.match(result.shell.output, /\nonline\s+svc:\/system\/manifest-import:default/);
     assert.match(result.shell.output, /127\.0\.0\.1\/8/);
     assert.match(result.shell.output, /::1\/128/);
     const explain = result.shell.execs.find(e => e.name === '/usr/bin/svcs' && e.argv.includes('-xv'));
@@ -880,6 +882,48 @@ test('daemon pipe transfers a byte across fork and reports EOF on final close', 
         assert.equal(file(4, a, 4096, 1), -32);
         assert.equal(sys.seek(a, 0n, 0), -29);
     }});
+});
+
+test('native file locks share ownership with i386 large-file calls', pi, async () => {
+    for (const bits of [32, 64]) {
+        const {vm} = guest(cpu);
+        const page = new Uint8Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
+        const data = new DataView(page.buffer, page.byteOffset, page.length);
+        page.set(new TextEncoder().encode('/tmp/lock\0'));
+        await run({vm, enter(sys) {
+            const file = sys.fileCall;
+            sys.commitExec(bits);
+            const fd = file(5, 4096, 0x502, 0o600);
+            const lock = (op, addr = 4352) => file(62, fd, op, addr);
+            data.setUint16(256, 2, true);
+            assert.equal(lock(6, 8192), -14);
+            // Native PID bytes are not part of the locked range.
+            const pid = bits === 64 ? 28 : 16;
+            data.setUint32(256 + pid, 91, true);
+            assert.equal(lock(6), 0);
+            assert.equal(sys.fork32(0, 0), 2);
+            assert.equal(lock(7), -11);
+            assert.equal(lock(14), 0);
+            assert.equal(data.getUint32(256 + pid, true), 1);
+            sys.finishChild(0);
+            data.setUint16(256, 3, true);
+            assert.equal(lock(6), 0);
+            data.setUint16(256, 2, true);
+            assert.equal(lock(14), 0);
+            assert.equal(data.getUint16(256, true), 3);
+            page.fill(0, 256);
+            data.setUint16(256, 2, true);
+            data.setUint32(264, 1, true);
+            assert.equal(lock(6), -48);
+            if (bits === 32) {
+                data.setUint32(264, 0, true);
+                assert.equal(lock(34), 0);
+                assert.equal(sys.fork32(0, 0), 3);
+                assert.equal(lock(6), -11);
+                sys.finishChild(0);
+            }
+        }});
+    }
 });
 
 test('whole-file locks are process-owned and close releases the lock', pi, async () => {

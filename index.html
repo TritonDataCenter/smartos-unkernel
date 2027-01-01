@@ -194,6 +194,7 @@ ping ::1</pre></section>
 <p><strong>Multiple terminals.</strong> Choose New tab to run up to four shells in the same guest. Processes and files are shared. Each tab keeps its own command history.</p>
 <p><strong>Background jobs.</strong> Try <code>(sleep 2; print finished) &amp; print parent</code>. You can keep typing at the prompt while the job runs.</p>
 <p><strong>Volume details.</strong> On the ZFS disk, use <code>zfs list -r -t all zones/browser</code> to see a volume and its snapshots. Use the full dataset name on older volume disks.</p>
+<p><strong>Manifest import.</strong> The boot trace now reaches the stock service manifest importer. Inspect its status with <code>svcs manifest-import</code>. Native programs can also use whole-file locks.</p>
 <p><strong>Resource controls.</strong> Run <code>rctladm</code> to inspect the global zone’s CPU share policy. Its configuration file stays in memory for the session.</p>
 <p><strong>Temporary filesystems.</strong> Run init now mounts writable <code>/tmp</code> and <code>/var/run</code>. Use <code>df -k /tmp /var/run</code> to inspect their shared RAM budget.</p>
 <p><strong>64-bit services.</strong> The stock guest key management daemon now starts under SMF. Check its state with <code>svcs kbmd</code> after Run init.</p>

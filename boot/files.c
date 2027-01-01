@@ -972,6 +972,9 @@ ordinary:
 			if ((files[a]->access & O_ACCMODE) == O_RDONLY)
 				return -EBADF;
 			return -ram_truncate(files[a]->ram, c);
+		case F_SETLK:
+		case F_GETLK:
+		case F_SETLKW:
 		case F_SETLK64:
 		case F_GETLK64:
 		case F_SETLKW64:
