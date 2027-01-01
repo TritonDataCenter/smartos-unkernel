@@ -11,6 +11,7 @@
 #include <sys/pgrpsys.h>
 #include <sys/wait.h>
 #include <sys/poll.h>
+#include "devpoll.h"
 #include "pipe.h"
 #include "ports.h"
 #include <vm/as.h>
@@ -30,7 +31,7 @@ extern char canonical[MAXPATHLEN];
 extern caddr32_t user_stack;
 extern uint32_t object_base;
 
-enum { PARK_DOOR = 1, PARK_FIFO, PARK_ALARM };
+enum { PARK_DOOR = 1, PARK_FIFO, PARK_ALARM, PARK_POLL, PARK_SUPERVISOR };
 
 static struct child_slot {
 	struct pid id, group;
@@ -42,6 +43,7 @@ static struct child_slot {
 	int parked, notify_parent, yielded, niceness, shell, detached;
 	unsigned completion;
 	struct pipe_end *fifo;
+	struct devpoll *listener;
 	k_sigset_t saved_mask;
 	short poll_events;
 } slots[BOOT_CHILDREN + 1];
@@ -59,7 +61,7 @@ unsigned boot_slot;
 unsigned boot_child_limit = BOOT_SHELL_CHILDREN;
 
 /* Resident service processes use up the interactive fork budget.
- * Reserve four more slots for the init worker's service descendants. */
+ * Reserve eight more slots for the init worker's service descendants. */
 __attribute__((export_name("initServices")))
 void
 init_services(void)
@@ -262,7 +264,9 @@ fork32(int op, unsigned flags)
 	if (index > boot_child_limit || last_pid >= 32767 ||
 	    (parent->p_child && parent->p_child->p_stat != SZOMB &&
 	    !yielded(parent->p_child) &&
-	    process_slot(parent->p_child)->parked != PARK_DOOR))
+	    process_slot(parent->p_child)->parked != PARK_DOOR &&
+	    process_slot(parent->p_child)->parked != PARK_POLL &&
+	    process_slot(parent->p_child)->parked != PARK_SUPERVISOR))
 		return -EAGAIN;
 	struct child_slot *slot = &slots[index];
 	bzero(slot, sizeof (*slot));
@@ -436,6 +440,74 @@ resume_waiter(pid_t pid, int kind)
 	return slot;
 }
 
+/* Preserve an idle listener while its launcher returns. Poll readiness
+ * without copying results into another process's address space. */
+__attribute__((export_name("parkListener")))
+int
+park_listener(unsigned fd)
+{
+	struct child_slot *slot = &slots[boot_slot];
+	struct devpoll *p = fd_devpoll(fd);
+	if (!boot_slot || slot->parked || !suspended[slot->parent].lwp ||
+	    !p || !devpoll_listener(p))
+		return -EINVAL;
+	slot->listener = p;
+	slot->parked = PARK_POLL;
+	save_current();
+	resume_process(slot->parent);
+	return 0;
+}
+
+__attribute__((export_name("listenerReady")))
+int
+listener_ready(pid_t pid)
+{
+	unsigned i = wait_slot(pid, PARK_POLL);
+	return i && devpoll_ready(slots[i].listener);
+}
+
+__attribute__((export_name("resumeListener")))
+void
+resume_listener(pid_t pid)
+{
+	(void) resume_waiter(pid, PARK_POLL);
+}
+
+/* ctrun waits for its one service child. Keep that wait intact until
+ * the service exits, even after the SMF method itself has returned. */
+__attribute__((export_name("parkSupervisor")))
+int
+park_supervisor(int type, int pid, uint32_t addr, int flags)
+{
+	struct child_slot *slot = &slots[boot_slot];
+	proc_t *p = curproc->p_child;
+	if (!boot_slot || slot->parked || !suspended[slot->parent].lwp ||
+	    !p || p->p_sibling || process_slot(p)->parked != PARK_POLL ||
+	    (flags & WNOHANG) || !(flags & WEXITED) || (flags & ~WOPTMASK) ||
+	    !(type == P_ALL || (type == P_PID && pid == p->p_pid)))
+		return -EINVAL;
+	slot->parked = PARK_SUPERVISOR;
+	save_current();
+	resume_process(slot->parent);
+	return 0;
+}
+
+__attribute__((export_name("supervisorReady")))
+int
+supervisor_ready(pid_t pid)
+{
+	unsigned i = wait_slot(pid, PARK_SUPERVISOR);
+	proc_t *child = slots[i].process.p_child;
+	return i && (!child || child->p_stat == SZOMB);
+}
+
+__attribute__((export_name("resumeSupervisor")))
+void
+resume_supervisor(pid_t pid)
+{
+	(void) resume_waiter(pid, PARK_SUPERVISOR);
+}
+
 __attribute__((export_name("resumeAlarm")))
 void
 resume_alarm(pid_t pid)
@@ -480,7 +552,7 @@ finish(int code, int reason)
 		}
 		proc_t *daemon = p->p_child;
 		struct child_slot *child = process_slot(daemon);
-		child->detached = child->parked == PARK_FIFO || child->parked == PARK_ALARM;
+		child->detached = child->parked && child->parked != PARK_DOOR;
 		daemon->p_parent = suspended[0].proc;
 		daemon->p_ppid = 1;
 		p->p_child = daemon->p_sibling;

@@ -240,11 +240,22 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
     function runWaiter() {
         const now = sys.monotonic();
         for (const [pid, job] of waiters) {
-            if ((job.deadline == null || now < job.deadline) && (job.alarm || !sys.fifoReady(pid))) continue;
+            if (job.listener) {
+                if (!sys.listenerReady(pid)) continue;
+            } else if (job.supervisor) {
+                if (!sys.supervisorReady(pid)) continue;
+            } else if (parent || ((job.deadline == null || now < job.deadline) &&
+                (job.alarm || !sys.fifoReady(pid)))) continue;
             waiters.delete(pid);
-            parent = {previous: parent, vm, app, linker, fds, pid, mappings, retry, references, daemon: true};
+            parent = {previous: parent, vm, app, linker, fds, pid, mappings, retry, references, listener: job.listener, daemon: true};
             runtime.vm = vm = job.vm;
             ({app, linker, fds, mappings, references} = job);
+            if (job.listener || job.supervisor) {
+                if (job.listener) sys.resumeListener(pid);
+                else sys.resumeSupervisor(pid);
+                retry = true;
+                return;
+            }
             if (job.alarm) {
                 sys.resumeAlarm(pid);
                 const frame = sys.deliverAlarm(TOP - STACK, TOP);
@@ -391,7 +402,7 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
         return true;
     }
     const dispatchLimit = initTrace ? 4_194_304 : 2_097_152;
-    const instructionLimit = initTrace ? 10_500_000_000n : 10_000_000_000n;
+    const instructionLimit = initTrace ? 12_000_000_000n : 10_000_000_000n;
     // Bound stalled programs as before. A large receive needs multiple
     // windows for the producer and the isolated libzpool writer.
     let pulse = transferPulse(runtime, sys);
@@ -425,7 +436,7 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
         }
         // Slice direct shell children. Nested programs using event ports
         // need their LWP dispatcher to run before the parent blocks.
-        if (!caller && !parent && waiters.size) runWaiter();
+        if (!caller && !parent?.daemon && waiters.size) runWaiter();
         if (!caller && parent && !parent.daemon && !parent.previous && (runtime.mountUsr || readLine)) {
             if (!parent.quantum) setQuantum(sys.adjustNice(0));
             if (!retry && instructions >= parent.until && yieldChild(0n)) continue;
@@ -751,6 +762,10 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
             if (yieldChild(0n)) signalJob(-group, args[1]);
         } else if (!caller && event === 256 && vm.ax() === 37n && args[1] && suspended.size) {
             vm.result32(signalJob(args[0] | 0, args[1]));
+        } else if (initTrace && parent && !caller && event === 256 && vm.ax() === 107n &&
+            !sys.parkSupervisor(...args)) {
+            waiters.set(parent.pid, {vm, app, linker, fds, mappings, references, supervisor: true});
+            restoreParent();
         } else if (suspended.size && !caller && event === 256 && vm.ax() === 107n) {
             const result = sys.wait32(...args);
             if (result === -11 && await blockProcess()) continue;
@@ -907,8 +922,13 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
                 // Before sleeping in /dev/poll give a pipe worker a chance
                 // to consume commands and write its reply.
                 if (!caller && nextChild()?.delay === 0n && await blockProcess()) continue;
-                const inspect = initTrace && !runtime?.network && !caller;
+                const inspect = (initTrace || parent?.listener) && !runtime?.network && !caller;
                 const to = await promising(sys.waitDevpoll)(args[0], args[2], inspect);
+                if (inspect && to === -11 && parent && !sys.parkListener(args[0])) {
+                    waiters.set(parent.pid, {vm, app, linker, fds, mappings, references, listener: true});
+                    restoreParent();
+                    continue;
+                }
                 if (inspect && to === -62) {
                     pollStop = execs.findLast(e => e.pid === parent?.pid)?.name ?? argv[0];
                     break;

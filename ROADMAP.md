@@ -96,7 +96,9 @@ test environment in [performance notes](PERFORMANCE.md).
   watcher. Verify all four vminfod watchers register during startup.
 - [ ] Produce native zone status changes and cover other ZFS history events
   used by vminfod. Its service status alone cannot prove readiness.
-- [ ] Complete startup, restart a service and verify a local vminfod endpoint.
+- [x] Verify a local vminfod endpoint in the offline init inspector.
+  Require a pong, the vmadm inventory and another pong in one guest.
+- [ ] Complete startup and restart a service.
 
 ### Networking
 

@@ -221,6 +221,12 @@ devpoll_source(unsigned fd, unsigned events, struct description **out)
 	return 0;
 }
 
+int
+watched_listener(struct description *f)
+{
+	return f->tcp.peer.sin_family && local_tcp_listener(f->tcp.local);
+}
+
 unsigned
 devpoll_events(struct description *f, unsigned mask, uint64_t *generation, int *remote)
 {

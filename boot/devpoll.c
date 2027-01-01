@@ -182,6 +182,40 @@ devpoll_arm(struct devpoll_wait *wait, unsigned fd, uint32_t addr)
 }
 
 int
+devpoll_listener(struct devpoll *p)
+{
+	for (unsigned i = 0; i < WATCHES; i++)
+		if (p->watch[i].file && (p->watch[i].events & POLLIN) &&
+		    watched_listener(p->watch[i].file))
+			return 1;
+	return 0;
+}
+
+static unsigned
+watch_events(struct watch *w, uint64_t *generation, int *remote)
+{
+	unsigned events = devpoll_events(w->file, w->events, generation, remote) &
+	    (w->events | POLLHUP | POLLERR);
+	if (events & POLLRDHUP)
+		events = (events & ~POLLRDHUP) | EPOLLRDHUP;
+	w->prior &= events;
+	if ((w->events & POLLET) && w->seen == *generation && !(events & ~w->prior))
+		return 0;
+	return events;
+}
+
+int
+devpoll_ready(struct devpoll *p)
+{
+	uint64_t gen;
+	int remote = 0;
+	for (unsigned i = 0; i < WATCHES; i++)
+		if (p->watch[i].file && watch_events(&p->watch[i], &gen, &remote))
+			return 1;
+	return 0;
+}
+
+int
 devpoll_pending(struct devpoll_wait *wait)
 {
 	struct devpoll *p = wait->poll;
@@ -197,13 +231,8 @@ devpoll_pending(struct devpoll_wait *wait)
 		struct watch *w = &p->watch[(p->first + i) % WATCHES];
 		if (!w->file)
 			continue;
-		unsigned events = devpoll_events(w->file, w->events, &generations[n], &wait->remote) &
-		    (w->events | POLLHUP | POLLERR);
-		if (events & POLLRDHUP)
-			events = (events & ~POLLRDHUP) | EPOLLRDHUP;
-		w->prior &= events;
-		if (!events || ((w->events & POLLET) && w->seen == generations[n] &&
-		    !(events & ~w->prior)))
+		unsigned events = watch_events(w, &generations[n], &wait->remote);
+		if (!events)
 			continue;
 		list[n].events = events;
 		list[n].data.u64 = w->token;

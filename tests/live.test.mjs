@@ -298,7 +298,10 @@ test('stock init launches configd and checkpoints the archive repository byte fo
         'svcs -H -o state,fmri svc:/system/hotplug:default',
         'cat /var/cron/log',
         'svcs -H -o state,fmri svc:/system/smartdc/vminfod:default',
-        'tail -20 /etc/svc/volatile/system-smartdc-vminfod:default.log',
+        'tail -80 /etc/svc/volatile/system-smartdc-vminfod:default.log',
+        '/usr/vm/sbin/vminfo ping',
+        'vmadm list',
+        '/usr/vm/sbin/vminfo ping',
         'svccfg -s system/filesystem/root:default setprop general/guestcheck = astring: foreground',
         'svcprop -c -p general/guestcheck system/filesystem/root:default',
         'svccfg -s system/filesystem/root:default delprop general/guestcheck',
@@ -410,6 +413,11 @@ test('stock init launches configd and checkpoints the archive repository byte fo
     assert.ok(result.servers.includes(historyFeed.pid), 'ZFS history watcher parked');
     assert.match(result.shell.output, /global watchers ready/);
     assert.match(result.shell.output, /starting vm watchers/);
+    const service = result.execs.find(e => e.name === '/usr/vm/sbin/vminfod');
+    assert.ok(result.waiters.includes(service.pid), 'listener remains alive after method exit');
+    assert.match(result.shell.output, /boot sequence complete/);
+    assert.match(result.shell.output, /\/usr\/vm\/sbin\/vminfo ping\npong\nsmartos# vmadm list\nUUID\s+TYPE\s+RAM\s+STATE\s+ALIAS\s*\nsmartos# \/usr\/vm\/sbin\/vminfo ping\npong\n/);
+    assert.doesNotMatch(result.shell.output, /ctrun: wait failed|connect ECONNREFUSED/);
     const hotplug = result.attachments.find(e => e.path === '/var/run/hotplugd_door');
     assert.ok(hotplug && result.servers.includes(hotplug.pid));
     assert.match(result.shell.output, /\nonline\s+svc:\/system\/hotplug:default/);
@@ -705,15 +713,15 @@ test('F_DUPFD shares the file offset but keeps independent descriptor flags', pi
     }});
 });
 
-test('only the init worker has four additional service child slots', pi, async () => {
+test('only the init worker has eight additional service child slots', pi, async () => {
     const {vm} = guest(cpu);
     await run({vm, enter(sys) {
         assert.equal(sys.config(3), 13);
         sys.initServices();
-        assert.equal(sys.config(3), 17);
-        for (let pid = 2; pid <= 17; pid++) assert.equal(sys.fork32(0, 0), pid);
+        assert.equal(sys.config(3), 21);
+        for (let pid = 2; pid <= 21; pid++) assert.equal(sys.fork32(0, 0), pid);
         assert.equal(sys.fork32(0, 0), -11);
-        for (let pid = 17; pid >= 2; pid--) sys.finishChild(-1);
+        for (let pid = 21; pid >= 2; pid--) sys.finishChild(-1);
         assert.equal(sys.identity(20), 1n);
     }});
 });
@@ -2839,6 +2847,43 @@ test('read-only i386 kstat chain reports heap pages, zone and CPU state', pi, as
         assert.equal(get(1056), bootTime);
         put(12, 5);
         assert.equal(read(), -6);
+    }});
+});
+
+test('amd64 libkstat reads native headers without truncating data pointers', pi, async () => {
+    const {vm} = guest(cpu);
+    const buf = new Uint8Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
+    const data = new DataView(buf.buffer, buf.byteOffset, buf.length);
+    const text = off => new TextDecoder().decode(buf.subarray(off, buf.indexOf(0, off)));
+    await run({vm, enter(sys) {
+        sys.commitExec(64);
+        buf.set(new TextEncoder().encode('/dev/kstat\0'));
+        const fd = sys.fileCall(5, 4096, 0);
+        assert.ok(fd >= 3);
+        const read = () => sys.fileCall(54, fd, 0x4b02, 4096);
+        buf.fill(0);
+        data.setBigUint64(8, 0x100000001n, true);
+        assert.equal(read(), -12);
+        assert.equal(data.getBigUint64(8, true), 0x100000001n);
+        assert.equal(data.getUint32(128, true), 5);
+        assert.equal(data.getBigUint64(136, true), 5n * 184n);
+        data.setBigUint64(120, 0x100001400n, true);
+        assert.equal(read(), -14);
+        data.setBigUint64(120, 5120n, true);
+        assert.equal(read(), 1);
+        assert.equal(text(1024 + 184 + 56), 'system_pages');
+        assert.equal(text(1024 + 368 + 88), 'zone_misc');
+        data.setUint32(16, 2, true);
+        assert.equal(read(), 1);
+        assert.equal(text(1024), 'zonename');
+        assert.equal(data.getBigUint64(1056, true), 5168n);
+        assert.equal(text(1072), 'global');
+        data.setUint32(16, 3, true);
+        assert.equal(read(), -12);
+        assert.equal(read(), 1);
+        assert.equal(text(1072), 'state_begin');
+        assert.equal(buf[1103], 3);
+        assert.ok(data.getBigInt64(1104, true) > 0n);
     }});
 });
 

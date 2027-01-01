@@ -591,6 +591,8 @@ wait_devpoll(unsigned fd, uint32_t addr, int inspect)
 		hrtime_t first = expire_waiters(slots);
 		hrtime_t now = gethrtime();
 		first = MIN(first, poll_deadline(&self->poll, now));
+		if (inspect && first > now && devpoll_listener(self->poll.poll))
+			return -EAGAIN;
 		if (first == INT64_MAX)
 			return -ENOTSUP;
 		/* A service retry loop can otherwise occupy the entire offline

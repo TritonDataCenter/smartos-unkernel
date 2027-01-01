@@ -1,4 +1,5 @@
 #pragma once
+struct description;
 struct devpoll;
 struct stat64_32;
 struct devpoll_wait {
@@ -8,10 +9,12 @@ struct devpoll_wait {
 	int remote;
 	hrtime_t deadline;
 };
+int devpoll_listener(struct devpoll *);
+int devpoll_ready(struct devpoll *);
+int watched_listener(struct description *);
 int devpoll_pending(struct devpoll_wait *);
 int devpoll_arm(struct devpoll_wait *, unsigned, uint32_t);
 struct devpoll *fd_devpoll(unsigned);
-struct description;
 int devpoll_source(unsigned, unsigned, struct description **);
 unsigned devpoll_events(struct description *, unsigned, uint64_t *, int *);
 struct devpoll *devpoll_open(void);

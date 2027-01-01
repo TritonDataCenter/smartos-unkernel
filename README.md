@@ -366,9 +366,11 @@ locks follow the open description through dup and fork until unlock or
 the last close. They conflict with POSIX locks on the same file. A
 contended blocking request currently returns EAGAIN.
 
-The live kernel exposes only the global zone. The Rust image’s
-`vmadm list` reports `connect ECONNREFUSED` until vminfod is listening
-on 127.0.0.1 port 9090. Creating a running VM still requires the image
+The live kernel exposes only the global zone. With the Rust image, use
+Run init with networking off, wait for inspection and open the shell.
+`/usr/vm/sbin/vminfo ping` should print `pong` and `vmadm list` should
+print its column headings. The standalone shell skips service startup
+and still reports `connect ECONNREFUSED`. Creating a running VM still requires the image
 dataset and a working zone lifecycle.
 
 #### Persist a zone configuration
@@ -908,7 +910,7 @@ actions return ENOTSUP.
 
 The bootstrap fork adapter supports one foreground child per parent and twelve
 child slots per worker, including waiting servers. The /sbin/init worker
-can use four additional slots for nested service programs. These share
+can use eight additional slots for nested service programs. These share
 the same open-file pool. When several children have exited, waitid(P_ALL)
 selects the oldest completed one first. Otherwise a loop that starts
 new helpers can keep a dead background launcher visible to `kill -0`
@@ -922,10 +924,16 @@ configuration and ZFS history. All three register callback doors.
 The Rust daemon logs `global watchers ready` once it has received
 readiness from them and fswatcher. A pending /dev/poll wait lets
 its pipe worker answer requests and block again on stdin. File
-associations still return ENOTSUP. The daemon can now request
-the zone inventory, but the init worker can run out of child slots
-when it tries to launch zoneadm.
-VM management remains unavailable. At forksys, the worker copies the stopped kwemu instance into a second instance. Like
+associations still return ENOTSUP. The daemon runs zoneadm to load its
+initial inventory. It reads native 184-byte /dev/kstat headers and
+opens its HTTP listener on 127.0.0.1 port 9090. During offline startup,
+an idle process with a local listener in /dev/poll can wait alongside
+its supervisor. The scheduler checks for new events before returning
+to the client. It restores the listener's own address space before
+retrying the poll. This supports request-driven activity, without
+background timers while the guest is idle.
+
+At forksys, the worker copies the stopped kwemu instance into a second instance. Like
 Unkernel's snapshot handling of free pages, it skips untouched RAM.
 Before resuming the child it clears private anonymous pages marked with
 MC_INHERIT_ZERO. The parent retains its contents. The mark survives a
@@ -1183,7 +1191,7 @@ Writes go directly to memory. fdsync does not provide persistence.
 The browser caches up to 512 immutable archive chunks of 64 KiB for
 random I/O. The trace distinguishes unhandled calls from the execution
 limits of 2,097,152 dispatches and ten billion instructions between inputs.
-The /sbin/init trace allows 4,194,304 dispatches and 10.5 billion
+The /sbin/init trace allows 4,194,304 dispatches and 12 billion
 instructions. The offline trace stops for inspection before one program
 would spend more than ten seconds asleep in /dev/poll without runnable
 peers. This is a cumulative limit per exec, separate from the browser
@@ -1191,15 +1199,17 @@ watchdog. The trace reports the waiting executable. The guest receives
 no fabricated response and the inspection shell uses ordinary command limits.
 
 The Rust test image gets past the sendmail-client queue runner and reaches
-/usr/vm/sbin/metadata. The metadata agent backs off and retries the
-vminfod watcher connection. Compare these two checks in the inspection shell.
+/usr/vm/sbin/metadata. The metadata agent connects to the vminfod
+event stream before the trace stops. Check readiness in the inspection shell.
 
     svcs -H -o state,fmri svc:/system/smartdc/vminfod:default
     /usr/vm/sbin/vminfo ping
 
-The first can report online while the second returns ECONNREFUSED. Service
-readiness requires a response from vminfod on loopback. The metadata service
-cannot serve zones until the connection succeeds.
+    vmadm list
+
+The first reports SMF state. The ping and inventory requests also check
+the loopback HTTP service. Long-running metadata delivery and zone
+creation remain unsupported.
 
 A command can earn up to 128 extra windows, each
 requiring at least 4 MiB of new ZFS receive data. Of those windows, up to
@@ -1237,8 +1247,7 @@ shell skips service startup. Try these commands one at a time.
 The readback prints `foreground`. The stock `svc.configd` handles the
 transactions through its repository door. `svcs -xv` lists services that
 still need attention. The inspector runs alongside the resident repository
-daemon after startup has stopped. Service restarts and vminfod still
-require further boot progress.
+daemon after startup has stopped. Service restarts still require further boot progress.
 
 On the root remount request from `fs-root`, the worker copies
 `/etc/svc/repository.db` into a private RAM file. Open descriptions keep
@@ -1397,7 +1406,7 @@ bytes, so regenerate the pins in rust-image.mjs when repacking.
 `SMARTOS_BROWSER_IMAGE=1 PI=/path/to/unpacked/boot_archive make test-jit` checks the cache. The Playwright
 test in tests/demo.py checks cold startup from the public image.
 
-The read-only /dev/kstat adapter supports i386 chain discovery and
+The read-only /dev/kstat adapter supports i386 and amd64 chain discovery and
 snapshots for the session's utmpx boot time (`unix:0:system_misc:boot_time`),
 the boot heap (`unix:0:system_pages:physmem`), guest zone
 (`zones:0:global:zonename`) and boot CPU (`cpu_info:0:cpu_info0`).

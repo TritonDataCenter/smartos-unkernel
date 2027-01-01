@@ -1,4 +1,4 @@
-/* Read-only i386 kstat chain for the standalone global zone. */
+/* Read-only x86 kstat chain for the standalone global zone. */
 #include <sys/param.h>
 #include <sys/sysmacros.h>
 #include <sys/systm.h>
@@ -27,6 +27,22 @@ kstats_stat(const char *name, struct stat64_32 *st)
 	return 1;
 }
 
+_Static_assert(sizeof (kstat_t) == 184, "amd64 kstat header");
+
+/* Build both layouts from one set of records. No host pointer belongs
+ * in the chain. libkstat maintains its own next and data pointers. */
+static kstat_t
+native_header(const kstat32_t *ks)
+{
+	kstat_t h = { .ks_kid = ks->ks_kid, .ks_instance = ks->ks_instance,
+	    .ks_type = ks->ks_type, .ks_flags = ks->ks_flags,
+	    .ks_ndata = ks->ks_ndata, .ks_data_size = ks->ks_data_size };
+	bcopy(ks->ks_module, h.ks_module, sizeof (h.ks_module));
+	bcopy(ks->ks_name, h.ks_name, sizeof (h.ks_name));
+	bcopy(ks->ks_class, h.ks_class, sizeof (h.ks_class));
+	return h;
+}
+
 /* libkstat discovers the chain by reading kid zero with an empty
  * buffer. The size and flags on ENOMEM tell it how much to allocate. */
 int
@@ -36,9 +52,10 @@ kstats_ioctl(unsigned op, uint32_t addr)
 		return 1;
 	if (op != (KSTAT_IOC_READ))
 		return op == (KSTAT_IOC_WRITE) ? -EACCES : -ENOTTY;
-	kstat32_t request;
+	int wide = curproc->p_model == DATAMODEL_LP64;
+	union { kstat32_t small; kstat_t native; } request;
 	void *dest = (void *)(uintptr_t)addr;
-	if (copyin(dest, &request, sizeof (request)))
+	if (copyin(dest, &request, wide ? sizeof (request.native) : sizeof (request.small)))
 		return -EFAULT;
 	const zone_t *zone = curproc->p_zone;
 	unsigned len = strlen(zone->zone_name) + 1;
@@ -61,7 +78,12 @@ kstats_ioctl(unsigned op, uint32_t addr)
 	const cpu_t *cp = cpu[0];
 	(void) strlcpy(info[0].value.c, cpu_get_state_str(cp->cpu_flags),
 	    sizeof (info[0].value.c));
-	info[1].value.i32 = cp->cpu_state_begin;
+	if (wide) {
+		info[1].data_type = KSTAT_DATA_INT64;
+		info[1].value.i64 = cp->cpu_state_begin;
+	} else {
+		info[1].value.i32 = cp->cpu_state_begin;
+	}
 	(void) strlcpy(info[2].value.c, cp->cpu_type_info.pi_processor_type,
 	    sizeof (info[2].value.c));
 	(void) strlcpy(info[3].value.c, cp->cpu_type_info.pi_fputypes,
@@ -82,7 +104,7 @@ kstats_ioctl(unsigned op, uint32_t addr)
 		    .ks_type = KSTAT_TYPE_NAMED, .ks_ndata = 1, .ks_data_size = sizeof (boot) }
 	};
 	unsigned count = ARRAY_SIZE(headers);
-	unsigned kid = request.ks_kid;
+	unsigned kid = wide ? request.native.ks_kid : request.small.ks_kid;
 	if (kid >= count)
 		return -ENXIO;
 	for (unsigned i = 0; i < count; i++)
@@ -90,20 +112,40 @@ kstats_ioctl(unsigned op, uint32_t addr)
 	headers[0].ks_ndata = count;
 	headers[0].ks_data_size = sizeof (headers);
 	(void) strlcpy(headers[2].ks_name, zone->zone_name, sizeof (headers[2].ks_name));
-	kstat32_t result = headers[kid];
-	result.ks_next = request.ks_next;
-	result.ks_data = request.ks_data;
-	result.ks_snaptime = gethrtime();
-	if (copyout(&result, dest, sizeof (result)))
-		return -EFAULT;
-	if (request.ks_data_size < result.ks_data_size)
+	kstat_t native[ARRAY_SIZE(headers)];
+	uintptr_t address;
+	size_t capacity;
+	if (wide) {
+		headers[0].ks_data_size = sizeof (native);
+		bzero(native, sizeof (native));
+		for (unsigned i = 0; i < count; i++)
+			native[i] = native_header(&headers[i]);
+		kstat_t result = native[kid];
+		result.ks_next = request.native.ks_next;
+		result.ks_data = request.native.ks_data;
+		result.ks_snaptime = gethrtime();
+		if (copyout(&result, dest, sizeof (result)))
+			return -EFAULT;
+		address = (uintptr_t)result.ks_data;
+		capacity = request.native.ks_data_size;
+	} else {
+		kstat32_t result = headers[kid];
+		result.ks_next = request.small.ks_next;
+		result.ks_data = request.small.ks_data;
+		result.ks_snaptime = gethrtime();
+		if (copyout(&result, dest, sizeof (result)))
+			return -EFAULT;
+		address = result.ks_data;
+		capacity = request.small.ks_data_size;
+	}
+	size_t size = headers[kid].ks_data_size;
+	if (capacity < size)
 		return -ENOMEM;
-	if ((uint64_t)result.ks_data + result.ks_data_size > (1ULL << 32))
+	if (address > (1ULL << 32) - size)
 		return -EFAULT;
 	bcopy(zone->zone_name, misc.name, len);
-	KSTAT_NAMED_STR_PTR(&misc.field) = (char *)(uintptr_t)(result.ks_data + sizeof (misc.field));
+	KSTAT_NAMED_STR_PTR(&misc.field) = (char *)(address + sizeof (misc.field));
 	KSTAT_NAMED_STR_BUFLEN(&misc.field) = len;
-	const void *data[] = {headers, &pages, &misc, info, &boot};
-	return copyout(data[kid], (void *)(uintptr_t)result.ks_data,
-	    result.ks_data_size) ? -EFAULT : 1;
+	const void *data[] = { wide ? (void *)native : (void *)headers, &pages, &misc, info, &boot };
+	return copyout(data[kid], (void *)address, size) ? -EFAULT : 1;
 }

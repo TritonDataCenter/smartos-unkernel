@@ -4,7 +4,7 @@
 #define BOOT_RANDOM 7
 #define BOOT_NFDS 256
 #define BOOT_SHELL_CHILDREN 12
-#define BOOT_CHILDREN (BOOT_SHELL_CHILDREN + 4)
+#define BOOT_CHILDREN (BOOT_SHELL_CHILDREN + 8)
 extern unsigned boot_child_limit;
 
 extern unsigned boot_slot;
