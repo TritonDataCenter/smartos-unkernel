@@ -73,6 +73,38 @@ snapshot(ucontext32_t *uc, uint32_t bottom, uint32_t top)
 		uc->uc_mcontext.gregs[i] = reg32(i);
 }
 
+/* Native libc gets the initial stack bounds from getcontext before
+ * registering its per-thread stack_t. Only advertise fields we supply. */
+__attribute__((export_name("context64")))
+int
+context64(int cmd, uint32_t addr, uint32_t bottom, uint32_t top)
+{
+	void *dst = (void *)(uintptr_t)addr;
+	switch (cmd) {
+	case GETCONTEXT: {
+		ucontext_t uc = { 0 };
+		uc.uc_flags = UC_SIGMASK | UC_STACK;
+		sigktou(&curthread->t_hold, &uc.uc_sigmask);
+		uc.uc_stack.ss_sp = (void *)(uintptr_t)bottom;
+		uc.uc_stack.ss_size = top - bottom;
+		return -copyout(&uc, dst, sizeof (uc));
+	}
+	case GETUSTACK: {
+		uint64_t ptr = user_stack;
+		return -copyout(&ptr, dst, sizeof (ptr));
+	}
+	case SETUSTACK: {
+		stack_t stk;
+		if (copyin(dst, &stk, sizeof (stk)))
+			return -EFAULT;
+		user_stack = addr;
+		return 0;
+	}
+	default:
+		return -ENOTSUP;
+	}
+}
+
 __attribute__((export_name("context32")))
 int
 context32(int cmd, uint32_t addr, uint32_t bottom, uint32_t top)

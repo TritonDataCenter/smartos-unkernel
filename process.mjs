@@ -208,7 +208,7 @@ export function processCall(vm, sys, args, top, size) {
                 break;
             }
             if (![0, 2, 3].includes(a)) return false;
-            vm.result32(sys.context32(a, b, top - size, top));
+            vm.result32((vm.bits() === 64 ? sys.context64 : sys.context32)(a, b, top - size, top));
             break;
         case 105:
             vm.result32(sys.loadAverage(a, b));
@@ -236,6 +236,10 @@ export function processCall(vm, sys, args, top, size) {
             vm.result32(sys.wideLimit(a, b, size));
             break;
         case 129:
+            if (vm.bits() === 64) {
+                vm.result32(sys.wideLimit(a, b, size));
+                break;
+            }
             if (a === 5) {
                 vm.result32(sys.fileLimit(b));
                 break;

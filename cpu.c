@@ -376,14 +376,16 @@ unmap32(uint32_t addr, uint32_t len)
 EXPORT(protect32) int
 protect32(uint32_t addr, uint32_t len, unsigned prot)
 {
-	if ((addr & (PAGE - 1)) || !len || prot > 7 || !(prot & 1))
+	if ((addr & (PAGE - 1)) || !len || prot > 7 || (prot && !(prot & 1)))
 		return -22;
 	if (!resident(addr, len))
 		return -12;
 	uint64_t end = (uint64_t)addr + len;
 	for (uint64_t va = addr; va < end; va += PAGE) {
 		uint64_t *pte = walk(va, 0);
-		*pte = (*pte & ~14ULL) | (prot << 1);
+		/* An Sv48 entry without R/W/X must not look like a page table.
+		 * Keep its frame for a later mprotect or munmap. */
+		*pte = (*pte & ~15ULL) | (prot ? 1 | (prot << 1) : 0);
 	}
 	if (cpu->phys_base)
 		kw_flush_tlb_all(cpu);

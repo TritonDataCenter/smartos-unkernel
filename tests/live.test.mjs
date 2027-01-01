@@ -132,6 +132,30 @@ test('initial user stack limit and stack registration share the guest address sp
     }});
 });
 
+test('native libc gets LP64 stack bounds, registration and rlimits', pi, async () => {
+    const {vm} = guest(cpu);
+    const data = new DataView(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
+    await run({vm, enter(sys) {
+        function call(number, op, addr) {
+            let result;
+            const probe = {ax: () => BigInt(number), bits: () => 64, result32: r => result = r};
+            assert.ok(processCall(probe, sys, [op, addr], 0xe0000000, 65536));
+            return result;
+        }
+        assert.equal(call(100, 0, 4096), 0);
+        assert.equal(data.getBigUint64(32, true), 0xdfff0000n);
+        assert.equal(data.getBigUint64(40, true), 65536n);
+        assert.equal(call(100, 3, 8192 - 12), -14);
+        assert.equal(call(100, 3, 4128), 0);
+        data.setBigUint64(0, -1n, true);
+        assert.equal(call(100, 2, 4096), 0);
+        assert.equal(data.getBigUint64(0, true), 4128n);
+        assert.equal(call(129, 3, 4096), 0);
+        assert.equal(data.getBigUint64(0, true), 65536n);
+        assert.equal(data.getBigUint64(8, true), 65536n);
+    }});
+});
+
 test('stock init launches configd and checkpoints the archive repository byte for byte', pi, async () => {
     const calls = [], times = [], lwps = [], ports = [], unmaps = [];
     const runtime = guest(cpu, (_, call, args) => {

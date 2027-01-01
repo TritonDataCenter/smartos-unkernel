@@ -354,7 +354,8 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
             }
             const file = sys.mapFile && args[4] !== 0xffffffff;
             if (!file && args[3] & 0x10) {
-                vm.result32(commitAnonymous(vm, mappings, args));
+                // A valid stack mapping above 2 GiB is not a negative errno.
+                vm.result64(BigInt(commitAnonymous(vm, mappings, args)));
                 continue;
             }
             const base = file ? sys.mapFile(...args) : sys.reserve(...args);

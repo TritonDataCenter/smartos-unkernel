@@ -180,6 +180,11 @@ alongside i386 ones. Try the PI's own tools in the console.
 
 The amd64 runtime linker is loaded on first use. Its stack, TLS, syscall
 registers, stat, directory, signal action, time and wait records use LP64.
+Native getcontext reports the signal mask and stack bounds. The stack
+registration pointer and getrlimit values are also 64-bit. Restoring a
+native register context remains unsupported. A runtime can replace the
+bottom page of its initial stack with a private anonymous mapping and
+use mprotect(PROT_NONE) to guard it. Restoring access preserves its data.
 Mappings are confined to the low 4 GiB and the resident frame limit still
 applies. The guest kernel identifies itself as wasm64. Signal delivery
 frames and several device ABIs still require i386.

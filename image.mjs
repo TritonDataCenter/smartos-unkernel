@@ -14,7 +14,10 @@ export function page(vm, va, flags) {
 export function commitAnonymous(vm, mappings, [addr, length, prot, flags, fd, offset]) {
     if ((flags & ~0x80000040) !== 0x112 || fd !== 0xffffffff || offset ||
         !length || addr % PAGE || prot > 7 || (prot && !(prot & 1))) return -22;
-    if (!mappings.some(m => m.prot === 0 && addr >= m.base &&
+    // Native runtimes replace the lowest page of their own initial
+    // stack with an anonymous mapping, then protect it as a guard.
+    const guard = addr === TOP - STACK && length === PAGE;
+    if (!guard && !mappings.some(m => m.prot === 0 && addr >= m.base &&
         addr + length <= m.base + Math.ceil(m.length / PAGE) * PAGE)) return -12;
     const rc = vm.unmap32(addr, length);
     if (rc) return rc;

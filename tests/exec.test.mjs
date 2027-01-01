@@ -2,7 +2,7 @@ import {openAsBlob, readFileSync} from 'node:fs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {openArchive} from '../archive.mjs';
-import {commitAnonymous, readVector} from '../image.mjs';
+import {commitAnonymous, readVector, TOP, STACK, PAGE} from '../image.mjs';
 import {amd64Args} from '../process.mjs';
 import {spawnArgs} from '../spawn.mjs';
 import {load, probe, describe} from '../exec.mjs';
@@ -23,6 +23,27 @@ test('V8 commits only aligned anonymous ranges within a PROT_NONE reservation', 
     assert.equal(vm.store(8192, 42), -1);
     assert.equal(commit(8192, 4096, 0), 8192);
     assert.equal(vm.load8(8192), -1);
+});
+
+test('stack guard replacement is limited to the bottom page and PROT_NONE is reversible', () => {
+    const vm = new WebAssembly.Instance(new WebAssembly.Module(readFileSync('build/cpu.wasm'))).exports;
+    const base = TOP - STACK;
+    const replace = (addr, len) => commitAnonymous(vm, [], [addr, len, 3, 0x112, 0xffffffff, 0]);
+    assert.ok(vm.map(BigInt(base), 6));
+    assert.equal(vm.store(base, 1), 0);
+    assert.equal(replace(base, PAGE * 2), -12);
+    assert.equal(replace(base + PAGE, PAGE), -12);
+    assert.equal(replace(base, PAGE), base);
+    assert.equal(vm.load8(base), 0);
+    assert.equal(vm.store(base, 42), 0);
+    assert.equal(vm.protect32(base, PAGE, 0), 0);
+    assert.equal(vm.load8(base), -1);
+    assert.equal(vm.store(base, 0), -1);
+    assert.equal(vm.protect32(base, PAGE, 3), 0);
+    assert.equal(vm.load8(base), 42);
+    assert.equal(vm.protect32(base, PAGE, 0), 0);
+    assert.equal(vm.unmap32(base, PAGE), 0);
+    assert.equal(vm.resident(base, PAGE), 0);
 });
 
 test('reject truncated archives and wrong filesystem', async () => {
