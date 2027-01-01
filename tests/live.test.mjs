@@ -743,10 +743,10 @@ test('daemon setup can redirect descriptors and inspect the archive filesystem',
         const file = sys.fileCall;
         assert.equal(sys.fileLimit(4352), 0);
         assert.equal(data.getUint32(256, true), 256);
-        assert.equal(sys.setFileLimit(4352), 0);
+        assert.equal(sys.setLimit(5, 4352), 0);
         data.setUint32(260, 262144, true);
-        assert.equal(sys.setFileLimit(4352), -1);
-        assert.equal(sys.setFileLimit(8192), -14);
+        assert.equal(sys.setLimit(5, 4352), -1);
+        assert.equal(sys.setLimit(5, 8192), -14);
         put('/');
         assert.equal(file(12, 4096), 0);
         put('/sbin/init');
@@ -2355,6 +2355,56 @@ test('mounted hostname, isalist and Bash use the kernel identity', pi, async () 
     const {result} = await run(runtime);
     assert.equal(result.exitCode, 0);
     assert.equal(result.output, 'unkernel\namd64 i386\nhello\n');
+});
+
+test('service directories support fchown and relative opens after fchdir', pi, async () => {
+    const {vm} = guest(cpu);
+    const bytes = new Uint8Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
+    bytes.set(new TextEncoder().encode('/etc/svc/volatile/test-dir\0'));
+    bytes.set(new TextEncoder().encode('service.log\0'), 128);
+    bytes.set(new TextEncoder().encode('/etc/svc/volatile/test-dir/service.log\0'), 256);
+    await run({vm, enter(sys) {
+        const f = sys.fileCall;
+        assert.equal(f(80, 4096, 0o755), 0);
+        const fd = f(5, 4096, 0);
+        assert.ok(fd >= 3);
+        assert.equal(f(94, 99, 15, 65), -9);
+        assert.equal(f(94, fd, 15, 65), 0);
+        assert.equal(f(94, fd, 16, -1), 0);
+        assert.equal(f(94, fd, 17, -2), -22);
+        assert.equal(f(217, fd, 4608), 0);
+        assert.equal(view.getUint32(512 + 32, true), 16);
+        assert.equal(view.getUint32(512 + 36, true), 65);
+        assert.equal(f(120, fd), 0);
+        assert.ok(f(5, 4224, 0x502, 0o600) >= 3);
+        assert.ok(f(5, 4352, 0) >= 3);
+        assert.equal(f(12, 4096), 0);
+        assert.equal(f(12, 4352), -20);
+        assert.equal(sys.methodCred(141, 15), 0);
+        assert.equal(f(94, fd, 15, 65), -1);
+    }});
+});
+
+test('fixed resource limits use the whole LP64 value and reject core dumps', pi, async () => {
+    const {vm} = guest(cpu);
+    const view = new DataView(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
+    await run({vm, enter(sys) {
+        assert.equal(sys.wideLimit(4, 4096, 65536), 0);
+        assert.equal(view.getBigUint64(0, true), 0n);
+        assert.equal(view.getBigUint64(8, true), 0n);
+        assert.equal(sys.setLimit(4, 4096, 65536, 1), 0);
+        view.setBigUint64(8, 1n << 32n, true);
+        assert.equal(sys.setLimit(4, 4096, 65536, 1), -1);
+        assert.equal(sys.setLimit(4, 4096, 65536, 0), 0);
+        assert.equal(sys.wideLimit(5, 4096, 65536), 0);
+        assert.equal(sys.setLimit(5, 4096, 65536, 1), 0);
+        view.setBigUint64(0, 257n, true);
+        assert.equal(sys.setLimit(5, 4096, 65536, 1), -22);
+        view.setBigUint64(0, 255n, true);
+        assert.equal(sys.setLimit(5, 4096, 65536, 1), -48);
+        assert.equal(sys.setLimit(5, 8184, 65536, 1), -14);
+    }});
 });
 
 test('directory descriptors, narrow UFS stats, sync and wide limits', pi, async () => {

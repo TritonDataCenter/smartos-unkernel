@@ -8,6 +8,7 @@ const char *ram_link_target(const char *);
 int ram_truncate(ramfile_t *, uint32_t);
 int ram_statfs(uint32_t, int);
 int ram_touch(ramfile_t *, uint32_t);
+int ram_chown(ramfile_t *, uint32_t, uint32_t);
 int ram_chmod(ramfile_t *, uint32_t);
 int ram_setattr(const char *, int, uint32_t, uint32_t);
 int ram_path(const char *);

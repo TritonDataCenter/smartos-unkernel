@@ -736,6 +736,8 @@ ordinary:
 	}
 	case SYS_umount2:
 		return detach_door(name, b);
+	case SYS_fchown:
+		return valid(a) ? -ram_chown(files[a]->ram, b, c) : -EBADF;
 	case SYS_fchmod:
 		return valid(a) ? -ram_chmod(files[a]->ram, b) : -EBADF;
 	case SYS_chown:
@@ -749,9 +751,14 @@ ordinary:
 			return -EBADF;
 		if (!S_ISDIR(files[a]->st.st_mode))
 			return -ENOTDIR;
-		if (!IS_BOOT_FS(files[a]->st.st_dev) && files[a]->st.st_dev != DISK_DIR &&
-		    !IS_ZPL(files[a]->st.st_dev) && files[a]->st.st_dev != ZPL_DIR)
+		if (files[a]->ram) {
+			if (ram_stat(files[a]->path, NULL, &st) ||
+			    st.st_ino != files[a]->st.st_ino)
+				return -ENOENT;
+		} else if (!IS_BOOT_FS(files[a]->st.st_dev) && files[a]->st.st_dev != DISK_DIR &&
+		    !IS_ZPL(files[a]->st.st_dev) && files[a]->st.st_dev != ZPL_DIR) {
 			return -ENOTSUP;
+		}
 		bcopy(files[a]->path, boot_cwd, strlen(files[a]->path) + 1);
 		return 0;
 	case SYS_statvfs:
@@ -768,8 +775,12 @@ ordinary:
 			return ram_statfs(b, call == SYS_statvfs64);
 		return boot_statfs(b, st.st_dev, call == SYS_statvfs64);
 	case SYS_chdir:
-		if (!disk_stat(name, &st) && (error = lookup(name, &st, 1)) != 0)
+		if (ram_path(name)) {
+			if ((error = ram_stat(name, NULL, &st)) != 0)
+				return -error;
+		} else if (!disk_stat(name, &st) && (error = lookup(name, &st, 1)) != 0) {
 			return -error;
+		}
 		if (!S_ISDIR(st.st_mode))
 			return -ENOTDIR;
 		bcopy(name, boot_cwd, strlen(name) + 1);

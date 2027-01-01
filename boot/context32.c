@@ -29,34 +29,56 @@ file_limit(uint32_t addr)
 	return stack_limit(addr, BOOT_NFDS);
 }
 
+static int64_t
+fixed_limit(int which, uint32_t stack)
+{
+	switch (which) {
+	case RLIMIT_STACK: return stack;
+	case RLIMIT_NOFILE: return BOOT_NFDS;
+	case RLIMIT_CORE: return 0;
+	default: return -ENOTSUP;
+	}
+}
+
 __attribute__((export_name("wideLimit")))
 int
 wide_limit(int which, uint32_t addr, uint32_t stack)
 {
-	uint64_t limit;
-	switch (which) {
-	case RLIMIT_STACK: limit = stack; break;
-	case RLIMIT_NOFILE: limit = BOOT_NFDS; break;
-	case RLIMIT_CORE: limit = 0; break;
-	default: return -ENOTSUP;
-	}
+	int64_t limit = fixed_limit(which, stack);
+	if (limit < 0)
+		return limit;
 	uint64_t pair[2] = { limit, limit };
 	return -copyout(pair, (void *)(uintptr_t)addr, sizeof (pair));
 }
 
-/* The bootstrap worker has a fixed-size descriptor table. */
-__attribute__((export_name("setFileLimit")))
+/* Both soft and hard limits are fixed. Refuse attempts to raise the
+ * descriptor ceiling or enable core dumps, including LP64 infinity. */
+__attribute__((export_name("setLimit")))
 int
-set_file_limit(uint32_t addr)
+set_limit(int which, uint32_t addr, uint32_t stack, int wide)
 {
-	struct rlimit32 rl;
-	if (copyin((void *)(uintptr_t)addr, &rl, sizeof (rl)))
-		return -EFAULT;
-	if (rl.rlim_cur > rl.rlim_max)
+	int64_t limit = fixed_limit(which, stack);
+	if (limit < 0)
+		return limit;
+	uint64_t cur, max;
+	if (wide) {
+		uint64_t pair[2];
+		if (copyin((void *)(uintptr_t)addr, pair, sizeof (pair)))
+			return -EFAULT;
+		cur = pair[0];
+		max = pair[1];
+	} else {
+		struct rlimit32 rl;
+		if (copyin((void *)(uintptr_t)addr, &rl, sizeof (rl)))
+			return -EFAULT;
+		cur = rl.rlim_cur;
+		max = rl.rlim_max;
+	}
+	if (cur > max)
 		return -EINVAL;
-	if (rl.rlim_max > BOOT_NFDS)
+	if (max > limit)
 		return -EPERM;
-	return rl.rlim_cur == BOOT_NFDS ? 0 : -ENOTSUP;
+	return cur == limit ? 0 : -ENOTSUP;
 }
 
 static void

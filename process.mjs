@@ -11,7 +11,7 @@ const addressArgs = {
     127:[2,3,4], 128:[1], 129:[1], 131:[0,1], 134:[0,1], 135:[0], 139:[1,2],
     143:[0,1,2,3,4], 156:[0], 159:[0,2], 166:[2], 167:[1], 168:[0], 170:[0,1,2], 171:[0], 172:[0], 173:[1,2], 174:[1,2],
     183:[0,2,3], 188:[1], 191:[1], 193:[1], 199:[0,1], 209:[0,1,2], 210:[0,1,2],
-    232:[1], 234:[1,2], 235:[1], 237:[1,2], 240:[1,2], 243:[1,2], 244:[1,2], 245:[3,4], 246:[3],
+    220:[1], 221:[1], 232:[1], 234:[1,2], 235:[1], 237:[1,2], 240:[1,2], 243:[1,2], 244:[1,2], 245:[3,4], 246:[3],
     254:[0,1,2]
 };
 
@@ -232,8 +232,8 @@ export function processCall(vm, sys, args, top, size) {
             vm.result32(random(vm, a, b, c));
             break;
         case 128:
-            if (a !== 5) return false;
-            vm.result32(sys.setFileLimit(b));
+        case 220:
+            vm.result32(sys.setLimit(a, b, size, call === 220 || vm.bits() === 64));
             break;
         case 221:
             vm.result32(sys.wideLimit(a, b, size));
@@ -247,8 +247,8 @@ export function processCall(vm, sys, args, top, size) {
                 vm.result32(sys.fileLimit(b));
                 break;
             }
-            if (a !== 3) return false;
-            vm.result32(sys.stackLimit(b, size));
+            if (a !== 3 && a !== 4) return false;
+            vm.result32(sys.stackLimit(b, a === 4 ? 0 : size));
             break;
         case 166:
             if (a !== 0) return false;

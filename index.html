@@ -194,6 +194,7 @@ ping ::1</pre></section>
 <p><strong>Multiple terminals.</strong> Choose New tab to run up to four shells in the same guest. Processes and files are shared. Each tab keeps its own command history.</p>
 <p><strong>Background jobs.</strong> Try <code>(sleep 2; print finished) &amp; print parent</code>. You can keep typing at the prompt while the job runs.</p>
 <p><strong>Volume details.</strong> On the ZFS disk, use <code>zfs list -r -t all zones/browser</code> to see a volume and its snapshots. Use the full dataset name on older volume disks.</p>
+<p><strong>Service directories.</strong> Boot methods can enter temporary directories by descriptor and change ownership of RAM files. Both CPU modes enforce the fixed descriptor and core limits.</p>
 <p><strong>Service identity.</strong> Process contracts now tell <code>svcadm</code> which service requested a change. The init path reaches the early network administration milestone.</p>
 <p><strong>IP management.</strong> In the init inspection shell, run <code>ipadm show-addr</code> to see IPv4 and IPv6 loopback. The guest IP management service now reports online.</p>
 <p><strong>Writable SMF repository.</strong> Choose Run init, then Inspect boot in Korn shell. Try <code>svcs -xv</code> and <code>svccfg</code>. Service configuration changes last until restart.</p>

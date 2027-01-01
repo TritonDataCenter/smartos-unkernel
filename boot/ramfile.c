@@ -315,12 +315,23 @@ ram_setattr(const char *name, int call, uint32_t a, uint32_t b)
 		return ram_touch(f, a);
 	if (call == SYS_chmod)
 		return ram_chmod(f, a);
+	return ram_chown(f, a, b);
+}
+
+int
+ram_chown(ramfile_t *f, uint32_t a, uint32_t b)
+{
+	if (!f)
+		return EROFS;
+	if (curproc->p_cred->cr_uid)
+		return EPERM;
 	if ((a != UINT32_MAX && a > MAXUID) || (b != UINT32_MAX && b > MAXUID))
 		return EINVAL;
 	if (a != UINT32_MAX)
 		f->uid = a;
 	if (b != UINT32_MAX)
 		f->gid = b;
+	f->ctime = now();
 	return 0;
 }
 

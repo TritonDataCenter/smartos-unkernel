@@ -770,7 +770,11 @@ The daemonizing fork starts PID 5, which redirects descriptors using
 /dev/null, then starts /lib/svc/bin/svc.configd as PID 6. A parked server keeps its
 VM, LWP state, descriptor references and guest mappings. The bootstrap descriptor
 limit is 256. statvfs and fstatvfs support both i386 layouts. fchdir uses the saved
-physical UFS path. fstatat accepts absolute paths and AT_FDCWD, with
+physical UFS path or verifies a volatile directory still names its open
+inode. Root service methods can use fchown on RAM files and directories.
+The descriptor and stack limits are fixed for i386 and amd64, and core
+dumps stay disabled. These calls let kbmd create its volatile directory
+and attach its door before waiting for a signal. fstatat accepts absolute paths and AT_FDCWD, with
 optional AT_SYMLINK_NOFOLLOW. The _AT_TRIGGER flag used by find has no
 side effects on local UFS volumes. Try `find /etc -name release`.
 The read-only /etc/mnttab view supplies text and i386 mount entries for
