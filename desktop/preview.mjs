@@ -1,3 +1,4 @@
+import {parse} from './response.mjs';
 import {guestURL, Visits} from './guest-url.mjs';
 import {show} from './window.mjs';
 
@@ -109,32 +110,6 @@ $('queueGet').onclick = () => {
     $('screen').scrollTop = $('screen').scrollHeight;
 };
 
-function parse(response) {
-    const data = new TextDecoder('utf-8', {fatal:true}).decode(response);
-    const end = data.indexOf('\r\n\r\n');
-    if (end < 0) throw Error('Expected an HTTP response with CRLF headers.');
-    const [status, ...lines] = data.slice(0, end).split('\r\n');
-    if (!/^HTTP\/1\.[01] [1-5]\d\d(?: [ -~]*)?$/.test(status))
-        throw Error('Expected an HTTP/1.x response.');
-    const body = data.slice(end + 4);
-    let type;
-    for (const line of lines) {
-        const i = line.indexOf(':');
-        if (i <= 0) throw Error('Invalid HTTP headers.');
-        const name = line.slice(0, i).trim().toLowerCase();
-        const value = line.slice(i + 1).trim();
-        if (name === 'transfer-encoding' || name === 'content-encoding')
-            throw Error('Send an uncompressed response without transfer encoding.');
-        if (name === 'content-type') type = value.split(';')[0].trim().toLowerCase();
-        if (name === 'content-length' &&
-            (!/^\d+$/.test(value) || Number(value) !== new TextEncoder().encode(body).length))
-            throw Error('Incomplete HTTP response.');
-    }
-    if (type && type !== 'text/html' && type !== 'text/plain')
-        throw Error('Only HTML and plain text can be previewed.');
-    return {status, body, html: type === 'text/html'};
-}
-
 // Parse in an inert template. Rebuild only static structure and text, stripping
 // all attributes, links, active content, refresh directives and resource URLs.
 const allowed = new Set(('article section header main footer div p h1 h2 h3 h4 h5 h6 ' +
@@ -213,7 +188,7 @@ export const preview = {
             if (size === -145) throw Error('The guest did not finish its response in five seconds.');
             if (size === -16) throw Error('A preview is already running.');
             if (size < 0 && size !== -79) throw Error('The guest could not open this connection.');
-            if (size < 0) throw Error('Response exceeds 16 KiB.');
+            if (size < 0) throw Error('Response exceeds 1 MiB.');
             if (!size) throw Error('The server sent no response.');
             const result = parse(response);
             frame.srcdoc = page(result);

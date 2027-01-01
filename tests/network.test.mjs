@@ -352,6 +352,10 @@ test('private HTTP preview selects one listener, bounds replies and releases its
             for (let j = 0; j < 4; j++)
                 assert.equal(file(4, server, 4096, 4096), 4096);
             assert.equal(sys.previewSize(), 16384);
+            for (let j = 4; j < 256; j++)
+                assert.equal(file(4, server, 4096, 4096), 4096);
+            assert.equal(sys.previewSize(), 1048576);
+            assert.equal(new Uint8Array(sys.memory.buffer, Number(sys.previewBytes()) + 1044480, 1)[0], 71);
             assert.equal(new Uint8Array(sys.memory.buffer, Number(sys.previewBytes()), 1)[0], 71);
             assert.equal(file(4, server, 4096, 1), -32);
             assert.equal(sys.previewSize(), -79);

@@ -67,6 +67,10 @@ def exercise(page):
     send(r"""printf 'HTTP/1.0 200 OK\r\nContent-Length: 12\r\n\r\nshort' | nc -4 -l 127.0.0.1 8123""")
     expect(status).to_contain_text('Incomplete HTTP response')
     console.click()
+    send(r"""printf 'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n"""
+         r"""4\r\n{"n"\r\n3\r\n:1}\r\n0\r\n\r\n' | nc -4 -l 127.0.0.1 8123""")
+    expect(frame.locator('pre')).to_have_text('{"n":1}')
+    console.click()
     page.locator('#network').click()
     queue.click()
     page.locator('#cancelGet').click()

@@ -119,12 +119,13 @@ worker's guest loopback socket receives these requests. The host browser
 does not open a socket to its own localhost. Request paths including
 the query can use up to 2048 encoded bytes. Fragments are unsupported.
 
-The sandboxed frame has an opaque origin and displays UTF-8 plain text
-or a subset of static HTML. The preview preserves basic headings, lists,
+The sandboxed frame has an opaque origin and displays UTF-8 plain text,
+JSON as text or a subset of static HTML. The preview preserves basic headings, lists,
 tables and text formatting. It strips attributes, scripts, forms, links
-and external resources. The response must fit the 16 KiB loopback receive
-buffer including CRLF headers. Compression and transfer encoding are
-unsupported.
+and external resources. The browser has one 1 MiB response buffer including
+up to 16 KiB of headers. It accepts plain or chunked HTTP bodies, including
+chunks that split a UTF-8 character. Compression, trailers and chunk
+extensions are unsupported. Ordinary guest sockets keep their 16 KiB queues.
 
 After `make site`, run `PI=/path/to/boot_archive python3 tests/preview.py`
 with Playwright. Repeat with `BROWSER=webkit`.

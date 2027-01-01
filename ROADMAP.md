@@ -106,7 +106,8 @@ AdminUI and see the result of that action.
 - [x] Navigate a guest HTTP service by path and query in the
   [guest browser](NETWORK.md#guest-browser). Test links and history in
   Chromium and WebKit with external requests disabled.
-- [ ] Support larger responses, static assets and API requests.
+- [x] Read JSON and chunked responses up to 1 MiB.
+- [ ] Load static assets and support application API requests.
 - [ ] Run a scripted app on an origin isolated from the main site and
   its disk. Verify guest sessions cannot read the parent page or access
   other visitors' sessions.

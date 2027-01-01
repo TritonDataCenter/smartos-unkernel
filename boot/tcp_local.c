@@ -44,6 +44,9 @@ dequeue(struct local_tcp *listener, unsigned i)
 static struct tcp_stream preview;
 static uint16_t preview_port;
 static int too_large;
+/* Only the one browser client needs a larger buffer. Ordinary guest TCP
+ * endpoints keep their own bounded queues and normal backpressure. */
+static unsigned char response[1024 * 1024];
 
 __attribute__((export_name("previewStart")))
 void
@@ -80,7 +83,7 @@ __attribute__((export_name("previewBytes")))
 uintptr_t
 preview_bytes(void)
 {
-	return preview.local ? (uintptr_t)preview.local->data : 0;
+	return preview.local ? (uintptr_t)response : 0;
 }
 
 /* Host-supplied origin-form target for direct GETs only. */
@@ -283,15 +286,17 @@ local_tcp_io(struct local_tcp *l, int send, void *ptr, unsigned len, int peek)
 	if (send) {
 		if (l->wr_closed || !peer || peer->rd_closed)
 			return -EPIPE;
-		if (peer == preview.local && len > sizeof (peer->data) - peer->used) {
+		int browser = peer == preview.local;
+		unsigned capacity = browser ? sizeof (response) : sizeof (peer->data);
+		if (browser && len > capacity - peer->used) {
 			too_large = 1;
 			peer->rd_closed = 1;
 			return -EPIPE;
 		}
-		len = MIN(len, sizeof (peer->data) - peer->used);
+		len = MIN(len, capacity - peer->used);
 		if (!len)
 			return -EAGAIN;
-		if (copyin(ptr, peer->data + peer->used, len))
+		if (copyin(ptr, (browser ? response : peer->data) + peer->used, len))
 			return -EFAULT;
 		peer->used += len;
 	} else {
