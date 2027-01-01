@@ -553,6 +553,18 @@ read_ufs(unsigned fd, uint32_t buf, size_t count, size_t *position)
 	return done ? (int)done : -error;
 }
 
+/* The PI's empty temporary directories expose the session's RAM files.
+ * libc tmpfile(3C) uses /var/tmp even when TMPDIR points elsewhere. */
+static const char *
+temp_directory(const char *path)
+{
+	if (!strcmp(path, "/tmp") || !strcmp(path, "/tmp/"))
+		return "/tmp";
+	if (!strcmp(path, "/var/tmp") || !strcmp(path, "/var/tmp/"))
+		return "/var/tmp";
+	return NULL;
+}
+
 /* svc.startd joins a directory ending in / with /<service>.log.
  * Normalize separators before dispatch to the volatile tree. */
 static int
@@ -987,7 +999,7 @@ ordinary:
 			return -error;
 		if (S_ISDIR(st.st_mode) && (!strcmp(name, "/etc/svc/volatile") ||
 		    !strcmp(name, "/etc/svc/volatile/") ||
-		    !strcmp(name, "/tmp") || !strcmp(name, "/tmp/")))
+		    temp_directory(name)))
 			return 0;
 		if (IS_ZPL(st.st_dev) || st.st_dev == ZPL_DIR)
 			return -zpl_access(name, &st, b, effective);
@@ -1105,7 +1117,7 @@ ordinary:
 			return ram_statfs(b, files[a]->st.st_dev, call == SYS_fstatvfs64);
 		return IS_BOOT_FS(files[a]->st.st_dev) ? boot_statfs(b, files[a]->st.st_dev, call == SYS_fstatvfs64) : -ENOTSUP;
 	case SYS_getdents:
-	case SYS_getdents64:
+	case SYS_getdents64: {
 		if (!valid(a))
 			return -EBADF;
 		if (!S_ISDIR(files[a]->st.st_mode))
@@ -1116,13 +1128,14 @@ ordinary:
 		if (files[a]->st.st_dev == BOOT_PROCFS)
 			return procfs_entries(files[a]->st.st_ino, &files[a]->offset, b, c,
 			    call == SYS_getdents64 || curproc->p_model == DATAMODEL_LP64);
-		if (files[a]->ram || !strcmp(files[a]->path, "/tmp") ||
-		    !strcmp(files[a]->path, "/tmp/"))
-			return ram_entries(files[a]->ram ? files[a]->path : "/tmp",
+		const char *dirpath = files[a]->ram ? files[a]->path : temp_directory(files[a]->path);
+		if (dirpath)
+			return ram_entries(dirpath,
 			    files[a]->st.st_ino, &files[a]->offset, b, c,
 			    call == SYS_getdents64 || curproc->p_model == DATAMODEL_LP64);
 		return boot_entries(files[a]->st.st_ino, &files[a]->offset, b, c,
 		    call == SYS_getdents64 || curproc->p_model == DATAMODEL_LP64, files[a]->st.st_dev);
+	}
 	case SYS_ioctl:
 		if (!valid(a))
 			return -EBADF;

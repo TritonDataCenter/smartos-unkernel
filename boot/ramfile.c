@@ -131,6 +131,18 @@ ram_symlink(const char *target, const char *path)
 }
 
 #define TEMP "/tmp/"
+#define VARTMP "/var/tmp/"
+
+static const char *
+temp_prefix(const char *path)
+{
+	if (!strncmp(path, TEMP, sizeof (TEMP) - 1))
+		return TEMP;
+	if (!strncmp(path, VARTMP, sizeof (VARTMP) - 1))
+		return VARTMP;
+	return NULL;
+}
+
 #define RUNDIR "/var/run/"
 static int have_tmp, have_run;
 
@@ -203,7 +215,7 @@ ram_config_write(const char *path, int flags)
 int
 ram_path(const char *path)
 {
-	const char *leaf;
+	const char *leaf, *tmp = temp_prefix(path);
 	if (!strcmp(path, RCTL_CONFIG) || !strcmp(path, CRON_FIFO))
 		return find_node(path) != NULL;
 	if (repository_path(path) || ram_mounted(path))
@@ -212,8 +224,8 @@ ram_path(const char *path)
 		leaf = path + sizeof (RUNDIR) - 1;
 	else if (!strncmp(path, VOLATILE, sizeof (VOLATILE) - 1))
 		leaf = path + sizeof (VOLATILE) - 1;
-	else if (!strncmp(path, TEMP, sizeof (TEMP) - 1))
-		leaf = path + sizeof (TEMP) - 1;
+	else if (tmp)
+		leaf = path + strlen(tmp);
 	else if (!strcmp(path, IMGADM) || !strncmp(path, IMGADM "/", sizeof (IMGADM)))
 		leaf = path + sizeof ("/var/") - 1;
 	else
@@ -355,8 +367,7 @@ ram_mkfifo(const char *path, int mode)
 	if (!strcmp(path, CRON_FIFO)) {
 		if (curproc->p_cred->cr_uid)
 			return EACCES;
-	} else if (!ram_path(path) || (strncmp(path, TEMP, sizeof (TEMP) - 1) &&
-	    !runtime_file(path))) {
+	} else if (!ram_path(path) || (!temp_prefix(path) && !runtime_file(path))) {
 		return EROFS;
 	}
 	ramfile_t *f;
@@ -398,8 +409,9 @@ ram_setattr(const char *name, int call, uint32_t a, uint32_t b)
 	if (call == SYS_mkdir) {
 		if (ram_mounted(name))
 			return EEXIST;
-		const char *base = runtime_file(name) ? RUNDIR :
-		    !strncmp(name, TEMP, sizeof (TEMP) - 1) ? TEMP : VOLATILE;
+		const char *base = temp_prefix(name);
+		if (!base)
+			base = runtime_file(name) ? RUNDIR : VOLATILE;
 		if (strcmp(name, IMGADM) && (strncmp(name, base, strlen(base)) ||
 		    strchr(name + strlen(base), '/')))
 			return ENOTSUP;

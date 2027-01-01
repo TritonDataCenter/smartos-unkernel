@@ -2,6 +2,7 @@
 Use a disposable browser profile and never operate on a populated disk.
 """
 import os
+import re
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -36,6 +37,25 @@ def command(page, line, success=True):
     result = data.split('result=')[-1].splitlines()[0]
     assert result.isdigit() and ((int(result) == 0) == success), data[-500:]
     return data
+
+
+def configure_zone(page):
+    # Never overwrite a preexisting index. The rest of this test uses
+    # a disposable empty pool, too.
+    command(page, 'mkdir -p /zones/etc /zones/var/run && mkdir /zones/etc/zones && '
+            'cp /etc/zones/index /etc/zones/SUNW*.xml /zones/etc/zones/')
+    output = command(page, 'zonecfg -R /zones -z demo "create -b; set zonepath=/zones/demo; '
+                     'set brand=joyent; verify; commit; info"')
+    return re.search(r'uuid: ([a-f0-9-]{36})', output)[1]
+
+
+def check_zone(page, uuid):
+    info = command(page, 'zonecfg -R /zones -z demo info')
+    assert 'zonepath: /zones/demo' in info and 'brand: joyent' in info and uuid in info
+    rows = command(page, 'zoneadm -R /zones list -cv')
+    assert re.search(r'-\s+demo\s+configured\s+/zones/demo\s+joyent', rows)
+    live = command(page, 'zoneadm list -cv')
+    assert re.search(r'0\s+global\s+running', live) and 'demo' not in live
 
 
 def check_child(page):
@@ -98,6 +118,9 @@ with TemporaryDirectory() as profile, ThreadingHTTPServer(('127.0.0.1', 0), hand
         expect(page.locator('#diskStatus')).to_contain_text('· 0 bytes stored')
         assert 'c0t0d0' in command(page, 'ls -l /dev/dsk')
         command(page, 'zpool create zones c0t0d0')
+        zone = configure_zone(page) if os.environ.get('ZONECFG') else None
+        if zone:
+            check_zone(page, zone)
         check_pool(page)
         command(page, 'print first > /zones/note')
         command(page, 'print second >> /zones/note')
@@ -146,6 +169,8 @@ with TemporaryDirectory() as profile, ThreadingHTTPServer(('127.0.0.1', 0), hand
         context.close()
         context = engine.launch_persistent_context(profile)
         page = boot(context, url)
+        if zone:
+            check_zone(page, zone)
         check_pool(page)
         assert 'short\nresult=0' in command(page, 'cat /zones/note')
         assert 'binary' in command(page, 'ls -la /zones')

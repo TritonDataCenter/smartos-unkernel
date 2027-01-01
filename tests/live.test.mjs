@@ -458,6 +458,26 @@ test('temporary cache directories list files and reject unsafe removal', pi, asy
     assert.equal(result.exitCode, 0);
 });
 
+test('libc temporary files and one staging directory under /var/tmp', pi, async () => {
+    const shell = guest(cpu, undefined, ['/sbin/sh', '-c',
+        'mkdir /var/tmp/.imgadm-downloads && echo image >/var/tmp/.imgadm-downloads/test && ' +
+        'echo other >/tmp/test && echo staging >/var/tmp/test && ' +
+        'ls /var/tmp/ && cat /var/tmp/test /tmp/test /var/tmp/.imgadm-downloads/test && ' +
+        'rm /var/tmp/.imgadm-downloads/test && rmdir /var/tmp/.imgadm-downloads']);
+    shell.mountUsr = true;
+    const {result} = await run(shell, 128);
+    assert.equal(result.exitCode, 0, result.output);
+    assert.equal(result.output, 'test\nstaging\nother\nimage\n');
+    const {vm} = guest(cpu);
+    const page = new Uint8Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
+    await run({vm, enter({fileCall: file}) {
+        page.set(new TextEncoder().encode('/var/tmp/test\0'));
+        assert.equal(file(5, 4096, 0), -2); // volatile after restart
+        page.set(new TextEncoder().encode('/var/tmp/../outside\0'));
+        assert.equal(file(5, 4096, 0x502, 0o600), -30);
+    }});
+});
+
 test('volatile handles survive replacement, respect limits and stay off UFS', pi, async () => {
     const {vm} = guest(cpu);
     const bytes = new Uint8Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);

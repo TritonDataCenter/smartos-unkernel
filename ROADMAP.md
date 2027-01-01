@@ -86,6 +86,10 @@ test environment in [performance notes](PERFORMANCE.md).
 
 ## P1 · Prove the native-zone workflow
 
+- [x] [Persist a joyent-brand configuration](README.md#persist-a-zone-configuration)
+  with stock zonecfg in an alternate root. Verify its UUID and configured
+  state across a browser restart. Runtime isolation remains pending.
+
 1. Import a pinned base image using `imgadm import`. Verify its digest and
    confirm `imgadm list` and the ZFS dataset agree after restart.
 2. Run `vmadm create` with a joyent-brand manifest. Check the zone through

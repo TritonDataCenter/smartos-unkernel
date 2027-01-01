@@ -226,13 +226,38 @@ unsupported.
 To reproduce the offline lookup on a fresh disposable pool, run
 `RUST_IMGADM=1 ZPL=1 PI=/path/to/rust.ufs node --experimental-wasm-jspi --test tests/zpl.test.mjs`.
 The lookup does not fetch an image. Imports still need TCP readiness,
-writable staging under /var/tmp/.imgadm-downloads, import locks in
+staging for large downloads, import locks in
 /var/run, metadata in /var/imgadm/images and ZFS stream reception.
 
-VM commands require
-vminfod on 127.0.0.1 port 9090, TCP and a working zone lifecycle. This
-kernel exposes only the global zone. None of these probes can currently
-import a dataset or create a zone in the browser.
+The live kernel exposes only the global zone. The Rust image’s
+`vmadm list` reports `connect ECONNREFUSED` until vminfod is listening
+on 127.0.0.1 port 9090. Creating a running VM still requires the image
+dataset and a working zone lifecycle.
+
+#### Persist a zone configuration
+
+On a newly created, mounted `zones` pool, use the stock tools’ alternate
+root to store XML and the zone index on ZFS. The first command creates
+a fresh configuration directory and copies the guest’s own templates.
+It stops if that directory already exists. Run it once per disk.
+
+    mkdir -p /zones/etc /zones/var/run && mkdir /zones/etc/zones && cp /etc/zones/index /etc/zones/SUNW*.xml /zones/etc/zones/
+    zonecfg -R /zones -z demo "create -b; set zonepath=/zones/demo; set brand=joyent; verify; commit; info"
+    zoneadm -R /zones list -cv
+
+After restarting with the same disk, check the UUID and configured state.
+
+    zonecfg -R /zones -z demo info
+    zoneadm -R /zones list -cv
+
+The entry is configured only. No zone is installed or booted, and the
+ordinary `zoneadm list -cv` still shows only the running global zone.
+Updates to existing configurations require hard links for the backup
+file. Those links are currently unsupported. Keep the alternate root
+separate from any live guest’s writable configuration store.
+
+Run `ZONECFG=1 PI=/path/to/rust.ufs python3 tests/zones.py` after
+`make site` to verify configuration and recovery with the Rust PI.
 
 No process has been started by main.
 The PI test compares every byte to the independent JS archive reader.
@@ -402,13 +427,15 @@ the request completes, reaches EOF or encounters an error. Bash can
 source the full /lib/sdc/config.sh and /lib/sdc/usb-key.sh scripts in
 one read each.
 Opening /dev/stdin or /dev/fd/N for reading duplicates a readable
-descriptor, including pipes from Bash process substitution. Writable files
-are limited to /tmp, /etc/svc/volatile, /var/run after its mount and one
+descriptor, including pipes from Bash process substitution. Volatile files
+are limited to /tmp, /var/tmp, /etc/svc/volatile, /var/run after its mount and one
 level of subdirectories in each, direct children of /var/imgadm and the
 [SMF repository](#writable-smf-repository) during init. These files do not persist across
 reboots. The guest has no image dataset store. boot/ramfile.c
 supports 256 private files so SMF logs can coexist with SQLite journals
-and temporary files. Each file has an 8 MiB limit, with 16 KiB chunks allocated
+and temporary files. libc tmpfile(3C) uses /var/tmp. One subdirectory
+there can hold staging files such as /var/tmp/.imgadm-downloads/test.
+Each file has an 8 MiB limit, with 16 KiB chunks allocated
 on demand from the kernel heap. Sparse regions read as zero. Unlinked
 files keep their data until the last open description closes.
 The guest can use futimens on volatile descriptors, including the

@@ -145,6 +145,12 @@ zfs list
 echo hello &gt; /zones/note
 cat /zones/note</pre>
 <p>To create another filesystem, run <code>zfs create zones/test</code>. Use <code>df -k /zones/test</code> to check its mount. Back up important data.</p>
+<h3>Configure a zone</h3>
+<p>Once the pool is mounted, create an alternate configuration root on a fresh disk. Run the first line only once. The zone stays configured and does not run.</p>
+<pre>mkdir -p /zones/etc /zones/var/run &amp;&amp; mkdir /zones/etc/zones &amp;&amp; cp /etc/zones/index /etc/zones/SUNW*.xml /zones/etc/zones/
+zonecfg -R /zones -z demo "create -b; set zonepath=/zones/demo; set brand=joyent; verify; commit; info"
+zoneadm -R /zones list -cv</pre>
+<p>After a restart, reattach the same disk and run <code>zonecfg -R /zones -z demo info</code> to check the UUID.</p>
 <h3>Disk backups</h3>
 <p id="usage"></p><progress id="capacity" hidden aria-label="Site storage used"></progress>
 <p>To export, detach the disk and reboot, then select it above without rebooting again. Import a trusted backup to a separate recovery disk.</p>
@@ -196,6 +202,7 @@ ping ::1</pre></section>
 </section>
 <section id="changes" hidden><h2>What’s new</h2>
 <h3>January 1, 2027</h3>
+<p><strong>Persistent zone configuration.</strong> With a mounted pool, use <code>zonecfg -R /zones</code> to keep a joyent configuration across restarts. See Storage for the commands. Installation and boot are still pending.</p>
 <p><strong>Guest API responses.</strong> The Browser tab can now display JSON and chunked responses up to 1 MiB.</p>
 <p><strong>Guest browser.</strong> Open the globe next to Terminal to visit a guest HTTP server. Enter a local address or follow a page link. Back, Forward and Refresh each request a fresh page.</p>
 <p><strong>Writable /zones.</strong> Attach either disk in Storage and restart. On a blank disk, run <code>zpool create zones c0t0d0</code>. Reattach the same disk to reopen your files. Both disks refuse creation if they contain data, even with <code>-f</code>.</p>
