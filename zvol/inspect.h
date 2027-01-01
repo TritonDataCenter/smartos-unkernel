@@ -133,6 +133,25 @@ inspect(void)
 	import_pool(fd, !writable);
 	do {
 		q.op &= ~ZQ_RW;
+		if (q.op == ZQ_DROP_HOLDER) {
+			extern int drop_empty_holder(const char *);
+			q.error = ENOTSUP;
+			if (!writable)
+				continue;
+			if (q.size) {
+				nvlist_t *input;
+				if (q.size > sizeof (q.packed) || nvlist_unpack(q.packed, q.size, &input, 0)) {
+					q.error = EINVAL;
+					continue;
+				}
+				int options = count_pairs(input);
+				nvlist_free(input);
+				if (options)
+					continue;
+			}
+			q.error = drop_empty_holder(q.name);
+			continue;
+		}
 		if (q.op == ZQ_SNAP_CREATE) {
 			q.error = writable ? create_snapshots(&q) : ENOTSUP;
 			continue;

@@ -250,6 +250,7 @@ ping ::1</pre></section>
 zvolctl write 0 hello
 zvolctl read 0 5</pre>
 <p>After a reload, reattach the disk and run just the read command. The 64 MiB volume stays in this browser. To mount a filesystem, use <code>zpool create zones c0t0d0</code> on a separate blank disk.</p>
+<p><strong>Import cleanup.</strong> After a failed image import, <code>imgadm</code> can delete its empty temporary ZFS dataset so a retry can reuse the name. A dataset with files is preserved.</p>
 <p><strong>ZFS staging datasets.</strong> Create a child with <code>zfs create -o canmount=noauto -o quota=1G zones/stage</code>. It stays unmounted across restarts until you run <code>zfs mount zones/stage</code>.</p>
 <p><strong>Import metadata.</strong> Rust <code>imgadm</code> now saves a temporary image manifest and asks ZFS for a staging dataset. It removes the manifest when dataset creation fails.</p>
 <p><strong>Import locks.</strong> The standalone console mounts <code>/var/run</code>. Rust <code>imgadm</code> can lock, download and verify test files in memory.</p>

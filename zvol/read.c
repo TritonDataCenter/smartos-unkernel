@@ -10,7 +10,9 @@
 #include <sys/zfs_znode.h>
 #include <sys/zfs_sa.h>
 #include <sys/zfs_ioctl.h>
+#include <sys/dsl_destroy.h>
 #include "device.h"
+#include "staging.h"
 
 static int
 stat_inode(objset_t *os, uint64_t id, struct zvol_stat *st)
@@ -92,6 +94,47 @@ resolve_path(objset_t *os, const char *path, struct zvol_stat *st)
 			id = ZFS_DIRENT_OBJ(entry);
 	}
 	return error;
+}
+
+/* The dedicated worker serializes mutations. Require a real empty ZPL
+ * root on our pool and the properties used by imgadm. The DMU refuses
+ * to destroy a head with children or snapshots. Never recurse here. */
+int
+drop_empty_holder(const char *name)
+{
+	uint64_t canmount, quota;
+	char owner[16];
+	if (!image_holder(name) ||
+	    dsl_prop_get("zones", ZPL_OWNER, 1, sizeof (owner), owner, NULL) ||
+	    strcmp(owner, "1") ||
+	    dsl_prop_get(name, "canmount", sizeof (canmount), 1, &canmount, NULL) ||
+	    canmount != ZFS_CANMOUNT_NOAUTO ||
+	    dsl_prop_get(name, "quota", sizeof (quota), 1, &quota, NULL) || !quota)
+		return ENOTSUP;
+	struct zvol_stat root;
+	objset_t *os;
+	int error = dmu_objset_hold(name, &root, &os);
+	if (error)
+		return error;
+	dmu_objset_stats_t stats = {0};
+	dmu_objset_fast_stat(os, &stats);
+	if (stats.dds_inconsistent || stats.dds_is_snapshot || stats.dds_origin[0])
+		error = ENOTSUP;
+	else
+		error = resolve_path(os, "", &root);
+	if (!error && (!S_ISDIR(root.mode) || root.size != 2))
+		error = EBUSY;
+	if (!error) {
+		/* Require an empty ZAP as well as the znode's entry count. */
+		zap_cursor_t cursor;
+		zap_attribute_t attr;
+		zap_cursor_init_serialized(&cursor, os, root.ino, 0);
+		if (zap_cursor_retrieve(&cursor, &attr) != ENOENT)
+			error = EBUSY;
+		zap_cursor_fini(&cursor);
+	}
+	dmu_objset_rele(os, &root);
+	return error ? error : dsl_destroy_head(name);
 }
 
 /* Check the underlying directory, even if a child is currently mounted.

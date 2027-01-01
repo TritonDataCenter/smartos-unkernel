@@ -7,6 +7,8 @@
 #include <sys/cred_impl.h>
 #include "zfs.h"
 #include "disk.h"
+#include "zpl.h"
+#include "../zvol/staging.h"
 #include "../zvol/device.h"
 
 int
@@ -147,6 +149,32 @@ change_dataset(unsigned cmd, zfs_cmd_t *zc)
 	return error;
 }
 
+/* imgadm uses zfs destroy -r on failure. libzfs submits one ioctl
+ * per dataset. Only the empty temporary holder itself is supported. */
+static int
+drop_holder(zfs_cmd_t *zc)
+{
+	static struct zvol_query q;
+	if (curproc->p_cred->cr_uid)
+		return EPERM;
+	if (!image_holder(zc->zc_name) || zc->zc_defer_destroy || !zpl_mounted())
+		return ENOTSUP;
+	if (zpl_readonly())
+		return EROFS;
+	char path[ZPL_PATH_MAX] = "/";
+	strlcat(path, zc->zc_name, sizeof (path));
+	if (zpl_prefix(path) || zpl_busy(path))
+		return EBUSY;
+	q.op = ZQ_DROP_HOLDER;
+	q.size = zc->zc_nvlist_src_size;
+	if (q.size > sizeof (q.packed))
+		return EINVAL;
+	if (copy_request(zc->zc_nvlist_src, q.size, q.packed))
+		return EFAULT;
+	strlcpy(q.name, zc->zc_name, sizeof (q.name));
+	return zvol_mutate(&q);
+}
+
 int
 boot_zfs_ioctl(unsigned cmd, uint32_t addr)
 {
@@ -155,7 +183,7 @@ boot_zfs_ioctl(unsigned cmd, uint32_t addr)
 	static zfs_cmd_t zc;
 	static int initialized;
 
-	if (cmd != ZFS_IOC_CLONE && cmd != ZFS_IOC_SNAPSHOT &&
+	if (cmd != ZFS_IOC_DESTROY && cmd != ZFS_IOC_CLONE && cmd != ZFS_IOC_SNAPSHOT &&
 	    cmd != ZFS_IOC_CREATE && cmd != ZFS_IOC_POOL_CREATE &&
 	    cmd != ZFS_IOC_POOL_CONFIGS && cmd != ZFS_IOC_POOL_STATS &&
 	    cmd != ZFS_IOC_DATASET_LIST_NEXT && cmd != ZFS_IOC_SNAPSHOT_LIST_NEXT &&
@@ -166,6 +194,8 @@ boot_zfs_ioctl(unsigned cmd, uint32_t addr)
 	    copyin(user, &zc, sizeof (zc)))
 		return -EFAULT;
 
+	if (cmd == ZFS_IOC_DESTROY)
+		return -drop_holder(&zc);
 	if (cmd == ZFS_IOC_CLONE || cmd == ZFS_IOC_CREATE || cmd == ZFS_IOC_SNAPSHOT) {
 		zc.zc_nvlist_dst_filled = B_FALSE;
 		int error = change_dataset(cmd, &zc);

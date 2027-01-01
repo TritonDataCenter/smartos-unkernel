@@ -100,6 +100,18 @@ test('stock zpool mounts a writable root that survives a new kernel',
             assert.ok(online.includes('Downloaded image ' + uuid + ' (1.0 B)'), online);
             assert.match(online, /import-status=1\nmetadata-clean\n/);
             assert.doesNotMatch(online, /panicked|command stopped|error acquiring lock|error saving image manifest/);
+            assert.doesNotMatch(online, /error destroying partial dataset/);
+
+            // A cold import must allow reusing the exact holder name.
+            // Once nonempty it must survive another destroy request.
+            const holder = 'zones/' + uuid + '-partial';
+            const cleanup = await run('zfs list -H -o name zones && ' +
+                'zfs create -o canmount=noauto -o quota=64m ' + holder + ' && ' +
+                'zfs mount ' + holder + ' && print keep >/' + holder + '/file && ' +
+                'zfs unmount ' + holder + ' && ' +
+                'zfs destroy -r ' + holder + ' 2>/dev/null; print nonempty=$?; ' +
+                'zfs mount ' + holder + ' && cat /' + holder + '/file');
+            assert.match(cleanup, /^zones\nnonempty=[1-9]\d*\nkeep\n$/);
         }
         // Force libumem to check frees immediately. The stock libzpool
         // releases empty receive-resume tokens with strfree, so a normal
@@ -168,8 +180,23 @@ test('stock zpool mounts a writable root that survives a new kernel',
             assert.equal(await call(65, root, 4165, 0), 0); // file still open
             assert.equal(await call(6, root), 0);
             assert.equal(await call(5, 4096, 0x501), -17); // O_EXCL
+            // No generic delete, nested targets or snapshots.
+            runtime.vm.map(8192n, 6);
+            runtime.vm.map(12288n, 6);
+            page.set(new TextEncoder().encode('/dev/zfs\0'), 256);
+            const control = await call(5, 4352, 2);
+            assert.ok(control >= 3);
+            const holder = 'zones/2f1dc911-6401-4fa4-8e9d-67ea2e39c271-partial';
+            for (const name of ['zones', 'zones/test', holder + 'X', holder + '/image',
+                holder + '@snap', holder.replace('2f', '2F'), holder.replace('-', '_')]) {
+                page.set(new TextEncoder().encode(name + '\0'), 512);
+                assert.equal(await call(54, control, 0x5a18, 4608), -48, name);
+            }
+            page.set(new TextEncoder().encode(holder + '\0'), 512);
             assert.equal(sys.methodCred(46, 66), 0);
             assert.equal(sys.methodCred(23, 66), 0);
+            assert.equal(await call(54, control, 0x5a18, 4608), -1); // EPERM
+            assert.equal(await call(6, control), 0);
             assert.equal(await call(9, 4096, 4171), -13);
             assert.equal(await call(33, 4096, 4), -13);
             assert.equal(await call(5, 4096, 0), -13);

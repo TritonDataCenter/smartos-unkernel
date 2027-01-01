@@ -8,7 +8,7 @@
 enum { ZQ_CONFIGS = 1, ZQ_STATS, ZQ_PROPS, ZQ_OBJSET, ZQ_CHILD, ZQ_SNAPSHOT,
     ZQ_CREATE, ZQ_STAT, ZQ_READ, ZQ_READDIR, ZQ_OPEN, ZQ_WRITE, ZQ_TRUNCATE, ZQ_ZPLPROPS,
     ZQ_DATASET_CREATE = 30, ZQ_MKDIR, ZQ_UNLINK, ZQ_RMDIR, ZQ_RENAME, ZQ_LINK,
-    ZQ_SNAP_CREATE = 40, ZQ_CLONE };
+    ZQ_SNAP_CREATE = 40, ZQ_CLONE, ZQ_DROP_HOLDER = 53 };
 /* Only the mounted filesystem root owns this reserved directory. */
 static inline int
 zpl_control(const char *path)
