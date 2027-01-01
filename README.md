@@ -52,6 +52,9 @@ default to 128 MiB. For asynchronous imports, Asyncify saves wasm frames
 in three separate 64 KiB pages for boot, the worker thread and a guest
 system call. The browser fetches only the pair it uses.
 
+With `PI` set to the unpacked archive, `make test` builds both memory
+models before exercising the whole-disk offsets and ioctls. No separate
+site build is needed for these disk tests.
 Run `make test-compat` for local boot tests without JSPI. For a browser
 test with a real download, install Playwright WebKit and run
 `BROWSER=webkit python3 tests/demo.py` after `make site`.

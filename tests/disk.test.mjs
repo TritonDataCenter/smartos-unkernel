@@ -44,6 +44,8 @@ for (const suffix of ['', '32']) {
             async flush() { operations.push('flush'); }
         };
         runtime.enter = async (sys, files, events, promising) => {
+            assert.equal(typeof sys.asyncify_get_state === 'function', suffix === '32',
+                'only the Wasm32 disk test should use the Asyncify build');
             const call = promising(sys.fileCall);
             bytes.set(new TextEncoder().encode('/dev/dsk/c0t0d0\0'));
             const fd = sys.fileCall(225, 4096, 2, 0);

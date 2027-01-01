@@ -18,6 +18,11 @@ build/cpu32.wasm build/cpu-jit32.wasm: build/%32.wasm: build/%.wasm $(WASM_OPT) 
 
 site: build/boot32.wasm build/cpu32.wasm
 
+# The whole-disk tests exercise the guest on both host memory models.
+ifneq ($(strip $(PI)),)
+test: build/boot32.wasm build/cpu32.wasm
+endif
+
 .PHONY: test-compat
 test-compat: build/boot32.wasm build/cpu32.wasm
 	node --test tests/compat.mjs
