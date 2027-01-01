@@ -804,8 +804,10 @@ transaction groups and vdev I/O are still required for writable pools.
 The PI's lofiadm can map /usr.lgz via /dev/lofictl and LOFI_MAP_FILE.
 The worker exposes one read-only block device at /devices/pseudo/lofi@1:disk.
 It reads the big-endian lofi index and decompresses 128 KiB segments
-on demand with illumos zmod and its bundled zlib. The cache retains one
-segment. The block reader follows indirect blocks in the outer boot UFS.
+on demand with illumos zmod and its bundled zlib. The [cache](PERFORMANCE.md)
+retains 16 decoded segments (2 MiB). The block reader follows indirect
+blocks in the outer boot UFS. The volume size comes from the index and
+can differ between platform releases.
 It accepts the gzip format in this PI, up to 8192 index entries. Alternate
 files, encryption, partition labels and unmapping are unsupported.
 

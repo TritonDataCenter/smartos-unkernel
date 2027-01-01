@@ -1287,7 +1287,10 @@ test('lofi exposes the inner UFS superblock and end of the indexed PI volume', p
         assert.equal(data.getUint32(256 + 1372, true), 0x11954);
         assert.equal(sys.seek(fd, 131071n, 0), 131071);
         assert.equal(file(3, fd, 4352, 2), 2);
-        assert.ok(sys.seek(fd, -64n, 2) > 500000000);
+        assert.equal(file(217, fd, 4352), 0); // fstat64
+        const length = data.getBigUint64(256 + 52, true);
+        assert.ok(length > 131072n);
+        assert.equal(sys.seek(fd, -64n, 2), Number(length - 64n));
         assert.equal(file(3, fd, 4352, 128), 64);
         assert.equal(file(3, fd, 4352, 1), 0);
         assert.equal(file(6, fd), 0);
