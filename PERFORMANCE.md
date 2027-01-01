@@ -136,35 +136,3 @@ After `make site`, run `python3 tests/demo.py` and then
 `BROWSER=webkit python3 tests/demo.py` for the public download and repeat
 boot check. Each prints one automatic startup time. Use
 `NO_STORAGE=1 BROWSER=webkit python3 tests/demo.py` to check fallback.
-
-## Quick start
-
-The January 1 r2 image needs 124 distinct 64 KiB archive blocks to reach
-the first prompt. Running `uname -s` and `ls -la` raises that total to 186.
-The initial GET transfers those blocks in 5,847,814 gzip bytes, down 97.5%
-from the 233,197,547-byte full download. Both numbers exclude site assets.
-In one run per engine with a local web server and public Manta, click to
-focused prompt took 2,941 ms in Chromium 145 and 2,956 ms in WebKit 26.
-These are cold measurements with a fresh profile, not repeat-boot timings.
-
-The pack contains that prefix followed by the exact public UFS. WebCrypto
-verifies the compressed prefix before expansion. On a cache miss the worker
-requests a 1 MiB range and verifies it with the pinned @noble/hashes SHA-256
-implementation before serving a byte. Synchronous requests run only in
-the guest worker. It retains up to eight recent ranges in addition to the
-startup blocks and the normal 32 MiB archive cache. The build uses the same .mjs suffix for all browser modules so static
-hosts can serve them with one JavaScript media type. Large sequential reads
-can transfer more than a full download. Reload to choose the full image
-if your connection fails or your browser blocks range requests.
-
-Reproduce the profile with the unpacked public January r2 archive as PI.
-Compression output can vary with zlib. Keep the generated manifest and
-pack together. The packer checks the source digest and only writes locally.
-
-    make site
-    TRACE_BLOCKS=1 node --experimental-wasm-jspi tests/performance.mjs >build/working-set
-    python3 tools/pack.py "$PI" build/working-set build
-    cmp build/ranges.mjs boot/ranges.mjs
-    SMARTOS_PACK=build/smartos-r2-9f018bb948fc-3afa20b6da29.pack node --test tests/quick.test.mjs
-    python3 tests/quick.py
-    BROWSER=webkit python3 tests/quick.py

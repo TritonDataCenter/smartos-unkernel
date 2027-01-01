@@ -27,7 +27,9 @@ with TemporaryDirectory() as profile, ThreadingHTTPServer(("127.0.0.1", 0), hand
         no_storage = os.environ.get("NO_STORAGE") == "1"
         if no_storage:
             page.add_init_script("Object.defineProperty(navigator, 'storage', {value: undefined})")
-        page.goto(f"http://127.0.0.1:{server.server_port}/")
+        page.goto(os.environ.get('SITE', f"http://127.0.0.1:{server.server_port}/"))
+        expect(page.locator('#quick, #quickInfo')).to_have_count(0)
+        expect(page.locator('#demo')).to_have_text('Download and start shell')
         demo = page.locator("#demo")
         expect(demo).to_be_in_viewport()
         expect(page.locator("#pick")).to_be_in_viewport()
@@ -61,6 +63,7 @@ with TemporaryDirectory() as profile, ThreadingHTTPServer(("127.0.0.1", 0), hand
         demo.click()
         page.wait_for_function("""() => !document.querySelector('#command').form.hidden ||
             (!document.querySelector('#choose').hidden && !document.querySelector('#demo').disabled)""", timeout=240000)
+        assert not any('.pack' in r.url for r in requests)
         assert page.locator('#command').is_visible(), page.locator('#download').inner_text()
         expect(page.locator('#steps')).to_contain_text('Korn shell · amd64')
         assert page.evaluate("sessionStorage.getItem('try-smartos.starting')") is None

@@ -6,8 +6,7 @@ import {cpuFactory} from '../build/site/boot/jit.mjs';
 import {cachedDisk, start} from '../build/site/boot/start.mjs';
 import {guest} from '../build/site/exec.mjs';
 
-const touched = process.env.TRACE_BLOCKS && new Set();
-const commands = touched ? [['uname -s', /SunOS/], ['ls -la', /usr\.lgz/]] : [
+const commands = [
     ['uname -s', /\nSunOS\n/],
     ['ls -l /', /bin -> usr\/bin/],
     ['ls -l /', /bin -> usr\/bin/],
@@ -25,7 +24,6 @@ const create = await cpuFactory(jit, module);
 const runtime = guest(create, undefined, ['/sbin/sh', '-i', '-p'], output => {
     const ms = Math.round(performance.now() - last);
     assert.match(output.slice(printed), expected);
-    if (touched) console.log('Touched', touched.size, 'blocks', [...touched].sort((a,b) => a-b).join(','));
     console.log(ms, 'ms', line);
     printed = output.length;
     if (!commands.length) return 'exit';
@@ -38,7 +36,6 @@ runtime.mountUsr = true;
 const image = openSync(process.env.PI, 'r');
 try {
     const read = cachedDisk((offset, size) => {
-        if (touched) touched.add(offset / size);
         const bytes = Buffer.alloc(size);
         return bytes.subarray(0, readSync(image, bytes, 0, size, offset));
     });

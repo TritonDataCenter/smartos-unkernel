@@ -58,10 +58,8 @@
 <p>Try the January 1 build with Rust tools in this tab (222 MiB). This test image includes unreleased ZFS changes. Use only for disposable sessions.</p>
 <p><label><input type="checkbox" id="official"> Use the official December 7 image instead (210 MiB)</label></p>
 <div class="actions"><button id="demo" class="primary">Download and start shell</button>
-<button id="quick">Quick start</button>
 <button id="cancel" hidden>Cancel</button></div>
 <div id="download" role="status"></div>
-<p id="quickInfo">Quick start loads 5.6 MiB now. Keep this tab online. Manta can see which image blocks you read. For offline image access, choose the full download.</p>
 <p>When space allows, this browser saves the unpacked image (up to 371 MiB). Manage it in Storage.</p>
 <p>Or open the shell with a trusted local <code>boot_archive</code>. Drop the unpacked file here or choose it below. It stays on this device.</p>
 <button id="pick">Choose boot archive…</button></div>
@@ -174,7 +172,6 @@ ping ::1</pre></section>
 <h3>January 1, 2027</h3>
 <p><strong>Pool status.</strong> After creating a volume on the ZFS disk, try <code>zpool status</code> and <code>zpool list</code>. The inspector opens the pool read-only. You can still write to volumes with <code>zvolctl</code>.</p>
 <p><strong>Guest archives.</strong> Save and restore regular files with <code>tar</code> or <code>pax</code> in <code>/tmp</code>. Use a ZFS volume to keep an archive across restarts.</p>
-<p><strong>Quick start.</strong> Try the January image with a 5.6 MiB initial download. Additional reads fetch verified blocks on demand. The full download still supports saved images.</p>
 <p><strong>Binary volume transfers.</strong> Use <code>zvolctl load OFFSET FILE</code> to write up to 1 MiB. Save the offset and file size for <code>zvolctl read OFFSET SIZE &gt; /tmp/restored</code>. This replaces bytes at the selected offset.</p>
 <p><strong>Streaming pipelines.</strong> Commands now take turns reading and writing when a pipe fills. Try <code>cat /lib/libc.so.1 | wc -c</code>. Stop or Ctrl+C interrupts the foreground pipeline.</p>
 <p><strong>Guest HTTP preview.</strong> At the shell prompt, open Settings → Network and choose Prepare preview. Press Enter to serve a page with SmartOS netcat and see it in the Preview tab.</p>
