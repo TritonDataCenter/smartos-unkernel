@@ -33,6 +33,7 @@ test environment in [performance notes](PERFORMANCE.md).
 
 - [x] Write and reopen a [ZFS volume](ZFS.md) on a separate browser disk.
 - [x] Verify snapshot reads after overwriting the live data and reopening the disk.
+- [x] Create independent [writable clones](ZFS.md#writable-volume-clones) of volume snapshots and verify after restart.
 - [ ] Import a pool in the kernel, mount a filesystem at `/zones` and
   exercise `zpool status`, `zfs list` and `zfs create zones/test`.
   Confirm ordinary file writes, snapshots and clones after a cold restart.

@@ -96,6 +96,11 @@ with TemporaryDirectory() as profile, ThreadingHTTPServer(('127.0.0.1', 0), hand
             assert 'snap=0' in command(volume, 'zvolctl snapshot first; echo snap=$?')
             assert 'write=0' in command(volume, 'zvolctl write 8189 browser; echo write=$?')
             assert 'snap=0' in command(volume, 'zvolctl snapshot second; echo snap=$?')
+            assert 'Invalid clone name' in command(volume, 'zvolctl clone first bad/name')
+            assert 'Snapshot not found' in command(volume, 'zvolctl clone missing dev')
+            assert 'clone=0' in command(volume, 'zvolctl clone first dev; echo clone=$?')
+            assert 'SmartOS' in command(volume, 'zvolctl -c dev read 8189 7')
+            assert 'write=0' in command(volume, 'zvolctl -c dev write 8189 changed; echo write=$?')
             assert 'labels = 0 1 2 3' in command(volume, f'zdb -l {disk}')
             assert 'SmartOS' in command(reopened, read)
             context.close()
@@ -104,6 +109,10 @@ with TemporaryDirectory() as profile, ThreadingHTTPServer(('127.0.0.1', 0), hand
             assert 'Creation refused' in command(volume, 'zvolctl create')
             names = command(volume, 'zvolctl snapshots').splitlines()[1:-1]
             assert sorted(names) == ['first', 'second'], names
+            assert command(volume, 'zvolctl clones').splitlines()[1:-1] == ['dev\tzones/browser@first']
+            assert 'Clone already exists' in command(volume, 'zvolctl clone second dev')
+            assert 'Clone not found' in command(volume, 'zvolctl -c missing write 8189 failure')
+            assert 'changed' in command(volume, 'zvolctl -c dev read 8189 7')
             assert 'Snapshot already exists' in command(volume, 'zvolctl snapshot first')
             assert 'Snapshot not found' in command(volume, 'zvolctl read 8189 7 missing')
             assert 'SmartOS' in command(volume, 'zvolctl read 8189 7 first')

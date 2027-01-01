@@ -46,6 +46,34 @@ single ZFS snapshot component. Snapshots retain old blocks as the volume
 changes. There is no snapshot deletion or rollback command yet. The
 kernel still has no imported pool, so `zfs list` cannot see these snapshots.
 
+## Writable volume clones
+
+Once `first` exists, copy its initial contents into a writable ZFS clone
+and inspect its origin. These commands use the snapshot example above.
+
+    zvolctl clone first dev
+    zvolctl clones
+    zvolctl -c dev read 8189 7
+    zvolctl -c dev write 8189 changed
+    zvolctl -c dev read 8189 7
+    zvolctl read 8189 7 first
+    zvolctl read 8189 7
+
+The first read returns `SmartOS`. After the write, the clone contains
+`changed`, the snapshot still contains `SmartOS` and the live volume
+contains `browser`. Reattach the same disk to access them after restart.
+`-c` selects a clone only for one read or write. Existing disks need no
+migration. The helper rejects a missing snapshot, duplicate destination
+or a name that is not a single ZFS component.
+
+The image's libzpool runs `dmu_objset_clone` to create `zones/browser-dev`
+from `zones/browser@first`. Blocks are shared until changed. Listing
+prints each short name and origin separated by a tab. The helper checks
+the volume type, size and origin before operating on a clone. Clones
+retain their origin snapshot, consume storage as they diverge and cannot
+yet be removed with this helper. They are raw ZFS volumes. The worker
+still has no mounted filesystem or imported kernel pool.
+
 ## Build and test
 
 The build uses Clang and ld.lld to link the amd64 helper in zvol/ against
@@ -56,9 +84,10 @@ uses a 128 KiB default stack for threads without explicit stack sizes.
 
 After `make site`, run the Playwright persistence test with a disposable
 browser profile. It writes across an 8 KiB block boundary, checks all four
-labels, takes two snapshots and relaunches the browser. It verifies both
-versions and the live bytes, including after duplicate snapshot and
-out-of-bounds write attempts.
+labels, takes two snapshots, modifies a clone and relaunches the
+browser. It checks the clone's origin and verifies the independent clone,
+both snapshots and the live bytes after duplicate creation attempts and
+an out-of-bounds write.
 
     ZVOL=1 PI=/path/to/boot_archive python3 tests/storage.py
 

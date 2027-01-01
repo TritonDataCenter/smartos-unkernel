@@ -24,6 +24,15 @@ extern int nvlist_lookup_string(nvlist_t *, const char *, char **);
 typedef void create_cb(objset_t *, void *, void *, dmu_tx_t *);
 extern int dmu_objset_create(const char *, int, u64, void *, create_cb *, void *);
 extern int dmu_objset_type(objset_t *);
+typedef struct {
+	u64 num_clones, creation_txg, guid;
+	int type;
+	unsigned char is_snapshot, inconsistent;
+	char origin[256];
+} dmu_objset_stats_t;
+extern void dmu_objset_fast_stat(objset_t *, dmu_objset_stats_t *);
+extern int dmu_objset_clone(const char *, const char *);
+extern int dmu_dir_list_next(objset_t *, int, char *, u64 *, u64 *);
 extern int dmu_objset_snapshot_one(const char *, const char *);
 extern int dmu_objset_hold(const char *, void *, objset_t **);
 extern void dmu_objset_rele(objset_t *, void *);
@@ -46,6 +55,7 @@ extern void txg_wait_synced(void *, u64);
 
 extern int open(const char *, int, ...), close(int), ioctl(int, int, ...);
 extern long write(int, const void *, u64);
+extern int strncmp(const char *, const char *, u64);
 extern int strcmp(const char *, const char *);
 extern u64 strlcat(char *, const char *, u64);
 extern u64 strlen(const char *);

@@ -157,6 +157,7 @@ ping ::1</pre></section>
 </section>
 <section id="changes" hidden><h2>What’s new</h2>
 <h3>January 1, 2027</h3>
+<p><strong>Writable clones.</strong> Once you have a snapshot named first, run <code>zvolctl clone first dev</code>. List origins with <code>zvolctl clones</code> and write to your copy with <code>zvolctl -c dev write 0 hello</code>. Clones retain their origin and cannot yet be deleted.</p>
 <p><strong>Disk backups.</strong> Settings → Storage shows browser usage. Export a detached disk and import it as a separate copy without replacing the original.</p>
 <p><strong>Faster repeat visits.</strong> Choose Start saved image to skip the download. Settings → Storage can open a fresh shell automatically or remove the saved copy.</p>
 <p><strong>Volume snapshots.</strong> On an existing ZFS volume, try <code>zvolctl snapshot first</code>, <code>zvolctl snapshots</code> and <code>zvolctl read 0 5 first</code>. Snapshots retain old data and cannot yet be deleted.</p>

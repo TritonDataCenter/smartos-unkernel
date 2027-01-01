@@ -9,6 +9,8 @@
 enum { OST_ZVOL = 3, OT_ZVOL = 23, OT_ZVOL_PROP = 24, DATA = 1, PROPS = 2 };
 #define VOLUME POOL "/browser"
 static char volume[] = VOLUME;
+#define CLONE_PREFIX "browser-"
+#define CLONE POOL "/" CLONE_PREFIX
 
 /* The loader supplies the native argc and argv directly on the stack. */
 __asm__(".globl _start\n_start:\n movq (%rsp),%rdi\n leaq 8(%rsp),%rsi\n"
@@ -155,6 +157,58 @@ snapshots(const char *name)
 	return error;
 }
 
+/* Check a snapshot before cloning or verify an existing clone's origin.
+ * dmu_objset_fast_stat needs the config lock provided by hold, not own.
+ * Release it before a sync task, dataset ownership or another hold. */
+static int
+check_dataset(const char *path, int snapshot, dmu_objset_stats_t *stat)
+{
+	objset_t *os;
+	int error = dmu_objset_hold(path, volume, &os);
+	if (error)
+		return error;
+	error = check_volume(os);
+	if (!error) {
+		dmu_objset_fast_stat(os, stat);
+		if (stat->inconsistent || stat->is_snapshot != snapshot)
+			error = EINVAL;
+		if (!snapshot && strncmp(stat->origin, VOLUME "@", sizeof (VOLUME)))
+			error = EINVAL;
+	}
+	dmu_objset_rele(os, volume);
+	return error;
+}
+
+static int
+list_clones(void)
+{
+	u64 cursor = 0;
+	for (;;) {
+		char name[256], path[256] = POOL "/";
+		objset_t *os;
+		int error = dmu_objset_hold(POOL, volume, &os);
+		if (error)
+			return error;
+		error = dmu_dir_list_next(os, sizeof (name), name, 0, &cursor);
+		dmu_objset_rele(os, volume);
+		if (error)
+			return error == ENOENT ? 0 : error;
+		if (strncmp(name, CLONE_PREFIX, sizeof (CLONE_PREFIX) - 1))
+			continue;
+		if (strlcat(path, name, sizeof (path)) >= sizeof (path))
+			return EINVAL;
+		dmu_objset_stats_t stat;
+		error = check_dataset(path, 0, &stat);
+		if (error)
+			return error;
+		const char *shortname = name + sizeof (CLONE_PREFIX) - 1;
+		long len = strlen(shortname), n = strlen(stat.origin);
+		if (write(1, shortname, len) != len || write(1, "\t", 1) != 1 ||
+		    write(1, stat.origin, n) != n || write(1, "\n", 1) != 1)
+			return EIO;
+	}
+}
+
 static int
 transfer(const char *target, u64 offset, u64 len, int put, char *buf)
 {
@@ -181,18 +235,51 @@ transfer(const char *target, u64 offset, u64 len, int put, char *buf)
 	return error;
 }
 
+enum action { CREATE, SNAPSHOT, SNAPSHOTS, CLONE_VOLUME, CLONES, READ, WRITE };
+
+static enum action
+parse(long argc, char **argv, int selected)
+{
+	if (argc == 4 && !strcmp(argv[1], "write"))
+		return WRITE;
+	if ((argc == 4 || (!selected && argc == 5)) && !strcmp(argv[1], "read"))
+		return READ;
+	if (!selected) {
+		if (argc == 2 && !strcmp(argv[1], "create"))
+			return CREATE;
+		if (argc == 2 && !strcmp(argv[1], "snapshots"))
+			return SNAPSHOTS;
+		if (argc == 3 && !strcmp(argv[1], "snapshot"))
+			return SNAPSHOT;
+		if (argc == 4 && !strcmp(argv[1], "clone"))
+			return CLONE_VOLUME;
+		if (argc == 2 && !strcmp(argv[1], "clones"))
+			return CLONES;
+	}
+	fail("Usage: zvolctl create | snapshot NAME | snapshots | "
+	    "clone SNAPSHOT CLONE | clones | write OFFSET TEXT | "
+	    "read OFFSET LENGTH [SNAPSHOT]\n"
+	    "       zvolctl -c CLONE read OFFSET LENGTH | write OFFSET TEXT\n");
+}
+
 void
 run(long argc, char **argv)
 {
-	int create = argc == 2 && !strcmp(argv[1], "create");
-	int list = argc == 2 && !strcmp(argv[1], "snapshots");
-	int snap = argc == 3 && !strcmp(argv[1], "snapshot");
-	int put = argc == 4 && !strcmp(argv[1], "write");
-	int get = (argc == 4 || argc == 5) && !strcmp(argv[1], "read");
-	if (!create && !list && !snap && !put && !get)
-		fail("Usage: zvolctl create | write OFFSET TEXT | read OFFSET "
-		    "LENGTH [NAME] | snapshot NAME | snapshots\n");
-	const char *name = snap ? argv[2] : argc == 5 ? argv[4] : 0;
+	const char *selected = 0;
+	if (argc >= 3 && !strcmp(argv[1], "-c")) {
+		selected = argv[2];
+		argc -= 2;
+		argv += 2;
+	}
+	enum action op = parse(argc, argv, selected != 0);
+	int put = op == WRITE, get = op == READ;
+	const char *dest = op == CLONE_VOLUME ? argv[3] : selected;
+	static char path[256] = CLONE;
+	if (dest && (zfs_component_namecheck(dest, 0, 0) ||
+	    strlcat(path, dest, sizeof (path)) >= sizeof (path)))
+		fail("Invalid clone name.\n");
+	const char *name = op == SNAPSHOT || op == CLONE_VOLUME ? argv[2] :
+	    argc == 5 ? argv[4] : 0;
 	static char target[256] = VOLUME "@";
 	if (name && (zfs_component_namecheck(name, 0, 0) ||
 	    strlcat(target, name, sizeof (target)) >= sizeof (target)))
@@ -208,26 +295,44 @@ run(long argc, char **argv)
 		fail("Missing ZFS disk.\n");
 	kernel_init(3); /* FREAD | FWRITE */
 	int error = 0;
-	if (create) {
+	if (op == CREATE) {
 		create_pool(fd);
 	} else {
 		import_pool(fd);
-		if (list || snap)
+		dmu_objset_stats_t stat;
+		if (op == SNAPSHOTS || op == SNAPSHOT)
 			error = snapshots(name);
-		else
-			error = transfer(name ? target : volume, offset, len, put,
-			    put ? argv[3] : buf);
+		else if (op == CLONES)
+			error = list_clones();
+		else if (op == CLONE_VOLUME) {
+			error = check_dataset(target, 1, &stat);
+			if (!error)
+				error = dmu_objset_clone(path, target);
+		} else {
+			const char *source = name ? target : volume;
+			if (selected) {
+				error = check_dataset(path, 0, &stat);
+				source = path;
+			}
+			if (!error)
+				error = transfer(source, offset, len, put,
+				    put ? argv[3] : buf);
+		}
 	}
 	close(fd);
 	CHECK(spa_export(POOL, 0, 0, 0));
 	kernel_fini();
-	if (error == EEXIST && snap)
+	if (error == EEXIST && op == CLONE_VOLUME)
+		fail("Clone already exists.\n");
+	if (error == ENOENT && selected)
+		fail("Clone not found.\n");
+	if (error == EEXIST && op == SNAPSHOT)
 		fail("Snapshot already exists.\n");
-	if (error == ENOENT && get && name)
+	if (error == ENOENT && (get || op == CLONE_VOLUME) && name)
 		fail("Snapshot not found.\n");
 	if (error)
 		fail("Cannot access ZFS volume or snapshot.\n");
-	if (create)
+	if (op == CREATE)
 		write(1, "Created zones/browser (64 MiB)\n", sizeof ("Created zones/browser (64 MiB)\n") - 1);
 	else if (get && write(1, buf, len) != (long)len)
 		fail("Short output write.\n");
