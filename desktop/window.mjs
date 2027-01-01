@@ -139,7 +139,7 @@ for (const button of win.querySelectorAll('[data-show]'))
 for (const button of dialog.querySelectorAll('[data-panel]'))
     button.onclick = () => preferences(button.dataset.panel);
 for (const [button, panel] of Object.entries({
-    config:'machine', settings:'machine', about:'details', network:'net', storage:'media'
+    config:'machine', settings:'machine', about:'details', network:'net', storage:'media', whatsNew:'changes'
 })) $(button).onclick = () => settings(panel);
 $('close').onclick = () => dialog.close();
 $('done').onclick = () => { if (saveSettings()) dialog.close(); };

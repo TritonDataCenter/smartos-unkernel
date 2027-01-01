@@ -255,6 +255,9 @@ distributing a combined build.
     make serve
 
 Go to http://127.0.0.1:8048/ to run early startup in a fresh worker.
+Open **What’s new** beside the startup heading to read the changelog
+without downloading an image. **Settings → What’s new** opens the same
+notes during a session. Add new entries at the top of #changes in index.html.
 Choose **Download and start shell** for the standalone Korn shell.
 The default fetches the [January 1 Rust tools test image](https://us-central.manta.mnx.io/nick.wilkens@mnxsolutions.com/public/try-smartos/experimental/smartos-browser-only-rust-tools-20270101-59680bf107b2.tgz)
 (223 MiB). This is a disposable browser archive with a locked root password
