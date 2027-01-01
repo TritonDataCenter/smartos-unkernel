@@ -46,6 +46,45 @@ test('resolvepath uses UFS inodes, follows links and respects guest buffers', pi
     }});
 });
 
+test('faccessat shares access checks for absolute and working-directory paths', pi, async () => {
+    const {vm} = guest(cpu);
+    const page = new Uint8Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
+    await run({vm, enter(sys) {
+        const cwd = 0xffd19553;
+        function check(path, mode, flags = 4, fd = cwd) {
+            page.set(new TextEncoder().encode(path + '\0'));
+            return sys.fileCall(45, fd, 4096, mode, flags);
+        }
+        assert.equal(check('/sbin/init', 1), 0);
+        assert.equal(check('sbin/init', 1, 0), 0);
+        assert.equal(check('/sbin/init', 1, 4, -1), 0);
+        assert.equal(check('/sbin/init', 2), -30);
+        assert.equal(check('/etc/release', 1), -13);
+        assert.equal(check('/missing', 0), -2);
+        assert.equal(check('/sbin/init', 16), -22);
+        assert.equal(check('/sbin/init', 0, 1), -22);
+        assert.equal(check('sbin/init', 1, 4, -1), -9);
+        assert.equal(check('sbin/init', 1, 4, 0), -20);
+        assert.equal(check('/sbin', 8, 0), 0); // legacy E_OK is ignored
+        const dir = sys.fileCall(5, 4096, 0);
+        assert.ok(dir >= 3);
+        assert.equal(check('init', 1, 4, dir), -48);
+        assert.equal(sys.fileCall(6, dir), 0);
+        assert.equal(sys.fileCall(45, cwd, 0, 1, 4), -14);
+        assert.equal(sys.fileCall(45, cwd, 8192, 1, 4), -14);
+    }});
+});
+
+test('stock which resolves an executable through faccessat and skips missing names', pi, async () => {
+    const runtime = guest(cpu, undefined, ['/sbin/sh', '-c',
+        'which ls; print found=$?; which no-such-command; print missing=$?']);
+    runtime.mountUsr = true;
+    const {result} = await run(runtime, 128);
+    assert.deepEqual(result.failures, []);
+    assert.match(result.output, /\/usr\/bin\/ls\nfound=0\n/);
+    assert.match(result.output, /missing=1\n/);
+});
+
 test('PI stat64, read-only opens and mmapobj result records', pi, async () => {
     const runtime = guest(cpu);
     const {vm} = runtime;

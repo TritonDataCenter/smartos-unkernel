@@ -47,6 +47,14 @@ test('amd64 read rejects high buffer pointers and sizes while ignoring unused re
     assert.equal(amd64Args(vm), undefined);
 });
 
+test('amd64 faccessat validates the pathname but accepts sign-extended descriptors', () => {
+    const regs = [-1n, 4096n, 1n, 4n, -1n, -1n];
+    const vm = {ax: () => 45n, arg64: i => regs[i]};
+    assert.equal(amd64Args(vm)[0], 0xffffffff);
+    regs[1] += 1n << 32n;
+    assert.equal(amd64Args(vm), undefined);
+});
+
 test('amd64 argv pointers are eight bytes and cannot alias low guest pages', () => {
     const bytes = new Uint8Array(64);
     const vm = {load8: i => bytes[i] ?? -1};

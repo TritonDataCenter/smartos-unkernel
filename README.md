@@ -311,7 +311,11 @@ traced with the guest callback in exec.mjs.
 
 The worker answers page-size and tick-frequency requests with the common
 sysconfig code. boot/files.c supplies up to 256 file descriptors
-and per-ABI stat metadata. boot/object.c maps i386 and amd64 ET_DYN library
+and per-ABI stat metadata. Commands such as `which ls` can use
+`faccessat` with absolute paths or `AT_FDCWD`. The bootstrap applies the
+same mode-bit checks as `access` with or without `AT_EACCESS`. Relative
+lookups against a directory descriptor are still unsupported.
+boot/object.c maps i386 and amd64 ET_DYN library
 segments from the same archive, returning matching mmapobj records. The
 loader adapter uses a reserved address range starting at 0x60000000,
 resident kwemu pages and a maximum of 16 load segments and 128 program

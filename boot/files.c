@@ -498,6 +498,27 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t hig
 	char name[MAXPATHLEN], dest[MAXPATHLEN];
 	struct stat64_32 st;
 	int error;
+	if (call == SYS_faccessat) {
+		/* As in illumos access.c, only AT_EACCESS selects effective
+		 * IDs. The bootstrap access checks use mode bits for both. */
+		if (d & ~AT_EACCESS)
+			return -EINVAL;
+		if (!b)
+			return -EFAULT;
+		if (a != AT_FDCWD) {
+			char first;
+			if (copyin((void *)(uintptr_t)b, &first, 1))
+				return -EFAULT;
+			if (first != '/') {
+				if (!valid(a))
+					return -EBADF;
+				return S_ISDIR(files[a]->st.st_mode) ? -ENOTSUP : -ENOTDIR;
+			}
+		}
+		a = b;
+		b = c & ~010; /* clear legacy E_OK */
+		call = SYS_access;
+	}
 	if (call == SYS_openat || call == SYS_openat64) {
 		/* Relative openat from w's /proc directory descriptor. */
 		if (!valid(d))
