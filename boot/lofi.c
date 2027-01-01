@@ -16,8 +16,17 @@
 #define HEADER (MAXALGLEN + 12)
 static uint64_t index_be[INDEX_MAX];
 static uint32_t count, last, length;
-static uint8_t packed[SEGMENT + 1], unpacked[SEGMENT];
-static uint32_t cached = UINT32_MAX;
+static uint8_t packed[SEGMENT + 1];
+
+/* UFS alternates inode, indirect and data reads from the same immutable
+ * volume. Keep 2 MiB of decoded segments, shared across processes. */
+#define CACHE_SLOTS 16
+static struct segment {
+	uint64_t used;
+	uint32_t index;
+	uint8_t data[SEGMENT];
+} cache[CACHE_SLOTS];
+static uint64_t tick;
 
 /* zmod's allocator uses the kernel object loader allocation interface. */
 void *kobj_zalloc(size_t n, int flags) { return kmem_zalloc(n, KM_NOSLEEP); }
@@ -93,27 +102,37 @@ lofi_stat(const char *path, struct stat64_32 *st)
 	return 1;
 }
 
-static int
+static const uint8_t *
 decode(uint32_t index)
 {
-	if (cached == index)
-		return 0;
+	struct segment *slot = cache;
+	for (unsigned i = 0; i < CACHE_SLOTS; i++) {
+		if (cache[i].used && cache[i].index == index) {
+			cache[i].used = ++tick;
+			return cache[i].data;
+		}
+		if (cache[i].used < slot->used)
+			slot = &cache[i];
+	}
+
 	unsigned bytes = index_be[index + 1] - index_be[index];
 	if (boot_backing(index_be[index], packed, bytes))
-		return EIO;
-	cached = UINT32_MAX;
+		return NULL;
+	/* A failed inflate can leave the victim partially overwritten. */
+	slot->used = 0;
 	size_t size = index + 1 == count ? last : SEGMENT;
 	if (packed[0] == UNCOMPRESSED) {
 		if (bytes != size + 1)
-			return EIO;
-		bcopy(packed + 1, unpacked, size);
+			return NULL;
+		bcopy(packed + 1, slot->data, size);
 	} else {
 		size_t actual = size;
-		if (z_uncompress(unpacked, &actual, packed + 1, bytes - 1) || size != actual)
-			return EIO;
+		if (z_uncompress(slot->data, &actual, packed + 1, bytes - 1) || size != actual)
+			return NULL;
 	}
-	cached = index;
-	return 0;
+	slot->index = index;
+	slot->used = ++tick;
+	return slot->data;
 }
 
 int
@@ -122,7 +141,8 @@ lofi_read(uint32_t off, void *dst, unsigned n)
 	if (!count || off > length || n > length - off)
 		return EIO;
 	while (n) {
-		if (decode(off / SEGMENT))
+		const uint8_t *unpacked = decode(off / SEGMENT);
+		if (!unpacked)
 			return EIO;
 		unsigned start = off % SEGMENT, part = SEGMENT - start;
 		if (part > n)
