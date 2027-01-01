@@ -163,6 +163,8 @@ test('stock zpool mounts a writable root that survives a new kernel',
         runtime.enter = async (sys, files, events, promising) => {
             const call = promising(sys.fileCall);
             assert.equal(await promising(sys.restoreZones)(), 0);
+            page.set(new TextEncoder().encode('/var/imgadm\0'), 64);
+            assert.equal(await call(79, 4160), -16); // protect the mounted image cache parent
             assert.equal(await call(33, 4096, 6), 0);
             const existing = await call(5, 4096, 0);
             assert.ok(existing >= 3);

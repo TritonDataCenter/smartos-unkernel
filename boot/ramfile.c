@@ -210,7 +210,7 @@ ram_mount(const char *path)
 		return EPERM;
 	if (strcmp(path, "/tmp") && strcmp(path, "/var/run"))
 		return ENOTSUP;
-	if (ram_mounted(path) || (zpl_mounted() && !strcmp(path, IMGADM)))
+	if (ram_mounted(path))
 		return EBUSY;
 	ramfile_t *dir;
 	int err = ram_open(path, O_CREAT | O_EXCL, 0, &dir);
@@ -526,7 +526,7 @@ ram_rmdir(const char *path)
 {
 	if (!ram_path(path))
 		return EROFS;
-	if (ram_mounted(path))
+	if (ram_mounted(path) || (zpl_mounted() && !strcmp(path, IMGADM)))
 		return EBUSY;
 	if ((runtime_file(path) || image_path(path)) && curproc->p_cred->cr_uid)
 		return EACCES;

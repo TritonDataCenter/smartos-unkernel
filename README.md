@@ -244,6 +244,7 @@ While /zones is mounted, /var/imgadm/images points to the pool's
 /zones/.imgadm directory. This cache holds image metadata across boots
 on that disk. Without the mount the cache is volatile. Mounting the disk
 hides any volatile entries until unmount, without copying them to the disk.
+The guest keeps the parent /var/imgadm directory in place until unmount.
 Other /var/imgadm files and import locks remain volatile. Rust `imgadm list`
 and `imgadm get <uuid>` consult ZFS for installed datasets before using
 their manifests. The restart test creates a UUID dataset and snapshot

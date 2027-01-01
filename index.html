@@ -265,6 +265,7 @@ zvolctl read 0 5</pre>
 <p><strong>Large ZFS streams.</strong> The receiver gets more execution time as data arrives. A tool-level test received the full base-64-lts stream and verified the snapshot after restart. Complete base image installation is still in progress.</p>
 <p><strong>ZFS receive.</strong> Use <code>zfs receive -u zones/target &lt;/tmp/stream</code> with a trusted full filesystem stream, or pipe a decompressor into the command. Full base image installation remains in progress.</p>
 <p><strong>ZFS staging datasets.</strong> Create a child with <code>zfs create -o canmount=noauto -o quota=1G zones/stage</code>. It stays unmounted across restarts until you run <code>zfs mount zones/stage</code>.</p>
+<p><strong>Image cache.</strong> A mounted zones pool now protects the parent directory of the persistent image catalog from removal.</p>
 <p><strong>Import metadata.</strong> Rust <code>imgadm</code> now saves a temporary image manifest and asks ZFS for a staging dataset. It removes the manifest when dataset creation fails.</p>
 <p><strong>Wisp transfers.</strong> Larger TCP reads can now drain queued data without leaving the image downloader waiting for a new packet.</p>
 <p><strong>Large downloads.</strong> The guest can keep working while it reads a large image from a relay or staging file. Only new data extends the execution limit.</p>
