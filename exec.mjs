@@ -321,6 +321,9 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
         return true;
     }
     const dispatchLimit = argv[0] === '/sbin/init' ? 4_194_304 : 2_097_152;
+    // Bound stalled programs as before. A large receive needs multiple
+    // windows for the producer and the isolated libzpool writer.
+    let budgetStart = 0n, received = runtime?.receiveBytes ?? 0, extensions = 0;
     const progressInterval = 32_000_000n;
     let nextProgress = progressInterval;
     if (readLine && terminal?.onPause)
@@ -376,9 +379,16 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
             vm.result32(-14);
             continue;
         }
-        if (step === dispatchLimit || instructions - origin >= 10_000_000_000n) {
-            limit = step === dispatchLimit ? 'dispatch' : 'instruction';
-            break;
+        if (step === dispatchLimit || instructions - budgetStart >= 10_000_000_000n) {
+            const bytes = runtime?.receiveBytes ?? 0;
+            if (bytes - received < 4 * 1024 * 1024 || extensions >= 128) {
+                limit = step === dispatchLimit ? 'dispatch' : 'instruction';
+                break;
+            }
+            received = bytes;
+            extensions++;
+            step = 0;
+            budgetStart = instructions;
         }
         if (readLine && terminal?.commandProgress && instructions - origin >= nextProgress) {
             await terminalWait(terminal.commandProgress(instructions - origin, consoleText(sys)));
@@ -830,7 +840,9 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
                 new Uint8Array(sys.memory.buffer, Number(sys.lineBuffer()), bytes.length).set(bytes);
                 if (sys.feed(bytes.length)) throw Error('Console buffer full');
                 step = 0;
-                origin = instructions;
+                origin = budgetStart = instructions;
+                received = runtime?.receiveBytes ?? 0;
+                extensions = 0;
                 nextProgress = progressInterval;
                 result = invoke();
             }

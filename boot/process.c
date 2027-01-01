@@ -313,7 +313,7 @@ brk32(uint32_t base, uint32_t requested)
 	if (!requested)
 		return old;
 	if (requested < old || requested >= 0x40000000 ||
-	    requested - base > (zvol_writer() ? 128 : 32) * 1024 * 1024)
+	    requested - base > (zvol_writer() ? 208 : 32) * 1024 * 1024)
 		return -ENOMEM;
 	uint32_t from = (old + 4095) & ~4095;
 	if (requested > from)

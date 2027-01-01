@@ -15,7 +15,7 @@ df -k /zones
 
 The unmodified SmartOS utilities create and mount the pool. The shell reads and writes real ZPL regular files on its root dataset. Opening the same disk in a new session restores that mount. Creation with `-m none` leaves the dataset unmounted.
 
-File creation applies the guest umask. Each mutation waits for its transaction group to sync. A resident read-write libzpool session handles subsequent queries and writes. The worker exports it before direct disk access. The isolated writer can grow its process heap to 128 MiB. Other processes retain the 32 MiB limit. Root can use `fchmod` on regular, root-owned files with trivial legacy ACLs. This updates the mode, ACL and change time before Rust imgadm syncs and renames its staged manifest. Special mode bits, general attribute changes, executable mappings and arbitrary pool layouts remain unsupported.
+File creation applies the guest umask. Each mutation waits for its transaction group to sync. A resident read-write libzpool session handles subsequent queries and writes. The worker exports it before direct disk access. The isolated writer can grow its process heap to 208 MiB within its existing 288 MiB user address-space budget. The extra space is allocated on demand during a large receive. Other processes retain the 32 MiB limit. Root can use `fchmod` on regular, root-owned files with trivial legacy ACLs. This updates the mode, ACL and change time before Rust imgadm syncs and renames its staged manifest. Special mode bits, general attribute changes, executable mappings and arbitrary pool layouts remain unsupported.
 
 Leave the directory and close its files before running `zfs unmount zones`. The guest rejects unmounts with active references. Use `zfs mount zones` for a normal remount or `zfs mount -o ro zones` for read-only access. Check `/etc/mnttab` for the active mode. The read-only mount option lasts for the current mount. The guest enforces file mode bits when a process drops root credentials. The read-only import checks that the ZPL v2 root carries the browser property `org.triton:browser=1` before enabling automatic read-write access.
 
@@ -163,8 +163,19 @@ canmount=noauto. That child inherits its mountpoint and uses canmount=noauto.
 
 Use a single little-endian, full, uncompressed filesystem substream.
 Force, incremental and resumable receives and property overrides are
-unsupported. The guest execution limits still apply. Large base-image
-imports have not been verified. Use disposable test disks.
+unsupported. Use disposable test disks. The producer and isolated writer
+each receive an additional execution window only after at least 4 MiB
+of successful input since the last window. Empty reads and errors do
+not count. Each command can receive at most 128 extensions.
+
+To exercise the full-size receiver independently of imgadm and network
+downloads, run the following after make site. Point BASE_ZFS at the
+trusted base-64-lts 24.4.1 gzip stream and PI at the unpacked browser
+archive. Node decompresses the file and hands the stream to the isolated
+writer. The test uses a fresh sparse disk and checks the saved snapshot
+GUID in a new guest. It does not mount the base image or boot a zone.
+
+    BASE_ZFS=build/base-64-lts.zfs.gz PI=/path/to/boot_archive node --experimental-wasm-jspi --test tests/base-receive.test.mjs
 
 Run ZFS_RECEIVE=1 PI=/path/to/boot_archive python3 tests/zones.py
 after make site. Both base64-encoded gzip fixtures are guest libzpool

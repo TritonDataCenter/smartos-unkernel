@@ -50,6 +50,8 @@ test environment in [performance notes](PERFORMANCE.md).
 - [x] Verify independent writes to filesystem clones after a cold restart.
 - [x] Receive a [full filesystem stream](ZPL.md#receive-a-full-filesystem-stream) using the stock utility.
   Check the snapshot GUID, clone contents and failure handling on a disposable pool.
+- [x] Replay the complete base-64-lts 24.4.1 stream through guest libzpool
+  and verify its snapshot GUID after restart. The test decompresses the stream in Node.
 - [ ] Import the pool directly in the kernel.
 - [x] Expose quota, export, import and recovery controls. Test out-of-space
   errors, two tabs competing for one disk and interrupted writes.

@@ -48,7 +48,18 @@ export function inspectPool(owner, run, writer = false) {
             const current = await reply.promise;
             if (!current) return -5;
             reply = Promise.withResolvers();
-            current.send(view().slice());
+            const data = view().slice();
+            // Count only bytes supplied by the source after a real
+            // dmu_recv_stream refill. Empty retries earn no extra time.
+            if (writer && receiving && data.length >= 24) {
+                const q = new DataView(data.buffer, data.byteOffset, data.byteLength);
+                const n = Number(q.getBigUint64(16, true));
+                if (!q.getUint32(4, true) && n > 0 && n <= 65536) {
+                    reader.receiveBytes = (reader.receiveBytes ?? 0) + n;
+                    owner.receiveBytes = (owner.receiveBytes ?? 0) + n;
+                }
+            }
+            current.send(data);
             const response = await reply.promise;
             if (!response) return -5;
             receiving = more(response.data);

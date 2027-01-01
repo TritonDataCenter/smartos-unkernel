@@ -1,0 +1,102 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {closeSync, createReadStream, ftruncateSync, mkdtempSync, openSync, readFileSync,
+    readSync, rmSync, writeSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {createGunzip} from 'node:zlib';
+import {guest} from '../exec.mjs';
+import {inspectPool} from '../boot/inspect.mjs';
+import {cachedDisk, start} from '../boot/start.mjs';
+
+// An opt-in test of the actual guest receiver, not the downloader or
+// imgadm. Node decompresses the pinned base-64-lts@24.4.1 stream.
+test('receive a full SmartOS base image on a disposable pool', {
+    skip: !process.env.PI || !process.env.BASE_ZFS, timeout: 1800000
+}, async t => {
+    const {cpuFactory} = await import('../build/site/boot/jit.mjs');
+    const wasm = name => new WebAssembly.Module(readFileSync('build/' + name + '.wasm'));
+    const cpu = await cpuFactory(true, wasm);
+    const boot = wasm('boot');
+    const pi = openSync(process.env.PI, 'r');
+    t.after(() => closeSync(pi));
+    const image = cachedDisk((off, len) => {
+        const bytes = Buffer.alloc(len);
+        return bytes.subarray(0, readSync(pi, bytes, 0, len, off));
+    });
+    const path = mkdtempSync(join(tmpdir(), 'smartos-base-'));
+    const fd = openSync(join(path, 'pool'), 'wx+');
+    t.after(() => {
+        closeSync(fd);
+        rmSync(path, {recursive: true});
+    });
+    const disk = {
+        size: 2 ** 32, extents: 0,
+        async read(off, [b]) { assert.equal(readSync(fd, b, 0, b.length, off), b.length); },
+        async write(off, [b]) {
+            assert.equal(writeSync(fd, b, 0, b.length, off), b.length);
+            this.extents = 1;
+        },
+        async flush() {}
+    };
+    ftruncateSync(fd, disk.size);
+    async function shell(command) {
+        const g = guest(cpu, undefined, ['/sbin/sh', '-c', command]);
+        g.disk = disk;
+        g.zvol = g.mountUsr = true;
+        const {result} = await start(boot, 128, image, {guest: g});
+        assert.equal(result.exitCode, 0, result.output);
+        return result.output;
+    }
+    await shell('zpool create zones c0t0d0');
+    const compressed = createReadStream(process.env.BASE_ZFS);
+    const stream = compressed.pipe(createGunzip({chunkSize: 65536}));
+    compressed.on('error', error => stream.destroy(error));
+    t.after(() => compressed.destroy());
+    const source = stream[Symbol.asyncIterator]();
+    let buffered = Buffer.alloc(0);
+    async function take(n) {
+        while (buffered.length < n) {
+            const item = await source.next();
+            if (item.done) break;
+            buffered = Buffer.concat([buffered, item.value]);
+        }
+        const chunk = buffered.subarray(0, n);
+        buffered = buffered.subarray(chunk.length);
+        return chunk;
+    }
+
+    // zvol/device.h. Pass only the header that libzfs_core normally
+    // consumes. Every subsequent read is requested by dmu_recv_stream.
+    const header = await take(312);
+    const guid = 12569885133236075998n;
+    assert.equal(header.readBigUInt64LE(40), guid);
+    const q = Buffer.alloc(704 + 65536);
+    q.writeUInt32LE(0x80000000 + 51);
+    q.writeBigUInt64LE(312n, 16);
+    q.write('zones/base@snap89562\0', 40);
+    q.set(header, 704);
+    const owner = guest(cpu);
+    owner.disk = disk;
+    const pool = inspectPool(owner, g => start(boot, 32, image, {guest: g}), true);
+    try {
+        const view = () => q;
+        assert.equal(await pool.query(view), 0);
+        while (q.readUInt32LE() === 52) {
+            const chunk = await take(65536);
+            assert.ok(chunk.length, 'unexpected EOF');
+            q.writeUInt32LE(0x80000000 + 52);
+            q.writeBigUInt64LE(BigInt(chunk.length), 16);
+            q.set(chunk, 704);
+            assert.equal(pool.needsExport(view), false);
+            assert.equal(await pool.query(view), 0);
+        }
+        assert.equal(q.readUInt32LE(4), 0);
+        assert.equal(owner.receiveBytes + header.length, 826866048);
+        assert.equal((await take(1)).length, 0);
+    } finally {
+        await pool.close();
+    }
+    const result = await shell('zfs get -Hp -o value guid zones/base@snap89562');
+    assert.equal(result.trim(), String(guid));
+});
