@@ -15,6 +15,9 @@ const addressArgs = {
     254:[0,1,2]
 };
 
+// pset_info, pset_getloadavg and pset_list use different pointer slots.
+const psetAddresses = {3:[2,3,4], 5:[2], 6:[1,2]};
+
 // Door subcodes define which arguments contain pointers or size_t.
 const doorAddresses = {
     0:[0,1], 2:[1], 3:[1], 9:[0], 10:[0,1,2,3,4], 11:[2], 12:[2]
@@ -26,6 +29,7 @@ export function amd64Args(vm) {
     const positions = call === 152 && BigInt.asUintN(32, args[0]) === 15n &&
         BigInt.asUintN(32, args[1]) === 2n ? [2] :
         call === 201 ? doorAddresses[Number(BigInt.asUintN(32, args[5]))] :
+        call === 207 ? psetAddresses[Number(BigInt.asUintN(32, args[0]))] :
         call === 227 && BigInt.asUintN(32, args[0]) === 6n ? [1] : addressArgs[call];
     if (positions?.some(i => args[i] < 0n || args[i] > 0xffffffffn)) return;
     return args.map(value => Number(BigInt.asUintN(32, value)));
@@ -69,8 +73,8 @@ export function processCall(vm, sys, args, top, size) {
         case 2: case 23: case 46: case 70: case 91: case 92: case 136: case 141: case 202: case 203:
             vm.result32(sys.methodCred(call, a, b, c));
             break;
-        case 207: // pset_info, pset_list
-            if (a !== 3 && a !== 6) return false;
+        case 207: // pset_info, pset_getloadavg, pset_list
+            if (a !== 3 && a !== 5 && a !== 6) return false;
             vm.result32(sys.processInfo(call, ...args));
             break;
         case 152:

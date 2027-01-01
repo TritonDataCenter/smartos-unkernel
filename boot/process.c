@@ -10,6 +10,7 @@
 #include "host.h"
 #include "doors.h"
 #include "volume.h"
+#include "sessions.h"
 #include <sys/stat.h>
 #include "disk.h"
 #include <sys/cred_impl.h>
@@ -143,6 +144,14 @@ boot_pset(unsigned op, psetid_t id, uint32_t type, uint32_t count, uint32_t list
 		if (type && copyin((void *)(uintptr_t)type, &capacity, sizeof (capacity)))
 			return -EFAULT;
 		return type ? -copyout(&empty, (void *)(uintptr_t)type, sizeof (empty)) : 0;
+	}
+	if (op == PSET_GETLOADAVG) {
+		/* The sole partition gets the whole worker's measured load.
+		 * pset_getloadavg returns zero, not the number of samples. */
+		if (id != PS_NONE && id != PS_MYID)
+			return -EINVAL;
+		int n = session_load(type, (int)count);
+		return n < 0 ? n : 0;
 	}
 	if (op != PSET_INFO)
 		return -ENOTSUP;

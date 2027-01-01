@@ -239,6 +239,7 @@ ping ::1</pre></section>
 <p><strong>Zero device.</strong> Use <code>/dev/zero</code> to generate test data for files and pipelines.</p>
 <p><strong>Pipe notifications.</strong> The guest supports 16 pipe pairs and wakes writers when a full pipe has room again. Programs can monitor reads and writes independently through <code>/dev/poll</code>.</p>
 <p><strong>Hotplug service.</strong> In the Run init inspection shell, try <code>svcs hotplug</code> and <code>hotplug list</code>. The guest has no physical connectors.</p>
+<p><strong>Processor load.</strong> Programs querying the default processor set now see the same measured guest execution time as <code>getloadavg</code>.</p>
 <p><strong>Service directories.</strong> Programs can create nested directories under <code>/var/run</code>. Legacy event subscribers now reach kernel registration. Event delivery is still unavailable.</p>
 <p><strong>VM service startup.</strong> Run init now starts the file watcher and attempts three event subscriptions. The VM service exits when it cannot subscribe. Its <code>svcs</code> status alone does not confirm readiness.</p>
 <p><strong>Cron service.</strong> Run init and open the inspection shell. Check <code>svcs cron</code> and <code>cat /var/cron/log</code>. The daemon responds to refreshes while the guest runs. Unattended job execution remains unverified.</p>

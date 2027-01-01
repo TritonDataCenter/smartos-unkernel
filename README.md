@@ -1295,7 +1295,10 @@ clock rate is available. CPU state changes are unsupported.
 kernel CPU and a maximum CPU ID of zero. `pset_info(PS_MYID)` and
 `pset_info(PS_NONE)` read that CPU from the default partition. This lets
 the amd64 vminfod runtime start its file watcher. There are no private
-sets for `psrset -i` to enumerate. The stock [ZFS label reader](ZFS.md)
+sets for `psrset -i` to enumerate. Both IDs also work with
+`pset_getloadavg`. The default partition shares the worker's measured
+kwemu activity with `getloadavg`, including idle decay. This measures
+time executing guest code and does not count queued threads. The stock [ZFS label reader](ZFS.md)
 can now inspect the attached disk. `iostat` and `vmstat` finish their
 resource probes and stop at `pset_assign(PS_QUERY)`. The bootstrap lacks full CPU and VM
 statistics, per-zone resource counters and additional zones.

@@ -140,6 +140,18 @@ test('amd64 read rejects high buffer pointers and sizes while ignoring unused re
     assert.equal(amd64Args(vm), undefined);
 });
 
+test('amd64 pset checks output pointers and permits signed set IDs and counts', () => {
+    const regs = [5n, -3n, 4096n, -1n, -1n, -1n];
+    const vm = {ax: () => 207n, arg64: i => regs[i]};
+    assert.deepEqual(amd64Args(vm).slice(0, 4), [5, 0xfffffffd, 4096, 0xffffffff]);
+    regs[2] += 1n << 32n;
+    assert.equal(amd64Args(vm), undefined);
+    regs.splice(0, 5, 3n, -1n, 0n, 4096n, 1n << 32n);
+    assert.equal(amd64Args(vm), undefined);
+    regs.splice(0, 3, 6n, 0n, 1n << 32n);
+    assert.equal(amd64Args(vm), undefined);
+});
+
 test('amd64 door arguments check only fields used by the subcode', () => {
     const regs = [3n, 4096n, -1n, -1n, -1n, 3n];
     const vm = {ax: () => 201n, arg64: i => regs[i]};

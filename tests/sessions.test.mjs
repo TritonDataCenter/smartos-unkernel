@@ -122,6 +122,17 @@ test('getloadavg returns fixed-point kwemu activity and decays while idle', pi, 
         assert.equal(values[1], 0);
         assert.equal(sys.loadAverage(4096, 3), 3);
         assert.ok(values[0] > values[1] && values[1] > values[2] && values[2] > 0);
+        const load = (id, addr, count) => sys.processInfo(207, 5, id, addr, count);
+        const expected = [...values];
+        values.fill(-1);
+        assert.equal(load(-3, 4096, 1), 0); // PS_MYID
+        assert.deepEqual([...values], [expected[0], -1, -1]);
+        assert.equal(load(-1, 4096, 4), 0); // PS_NONE, clamped to three
+        assert.deepEqual([...values], expected);
+        assert.equal(load(0, 4096, 0), -22);
+        assert.equal(load(-1, 8192, -1), -22);
+        assert.equal(load(-1, 8192, 0), 0);
+        assert.equal(load(-1, 8192, 1), -14);
         timer.advance(60_000);
         assert.equal(sys.loadAverage(4096, 3), 3);
         assert.ok(values[0] > 55 && values[0] < 65);
