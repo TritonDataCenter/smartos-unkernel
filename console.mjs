@@ -290,25 +290,29 @@ function cancelTransfer(message = '') {
     transfer = undefined;
     $('download').textContent = message;
     $('official').disabled = false;
-    $('demo').disabled = false;
+    $('quick').disabled = $('demo').disabled = false;
     $('cancel').hidden = true;
 }
 
 $('cancel').onclick = () => cancelTransfer();
-$('demo').onclick = async () => {
+$('demo').onclick = () => download(false);
+$('quick').onclick = () => download(true);
+async function download(quick) {
     const controller = transfer = new AbortController();
     const report = message => {
         if (controller === transfer) $('download').textContent = message;
     };
     $('official').disabled = true;
-    $('demo').disabled = true;
+    $('quick').disabled = $('demo').disabled = true;
     $('cancel').hidden = false;
     markStartup(true);
     report('Connecting to SmartOS…');
     try {
         await cacheReady;
         controller.signal.throwIfAborted();
-        const image = await publicImage(controller.signal, report);
+        const image = quick
+            ? await (await import('./boot/quick.mjs')).quickImage(controller.signal, report)
+            : await publicImage(controller.signal, report);
         if (controller !== transfer) return;
         transfer = undefined;
         file = image;
@@ -317,7 +321,7 @@ $('demo').onclick = async () => {
         return;
     }
     run(true);
-};
+}
 
 function load(image) {
     if (!image) return;

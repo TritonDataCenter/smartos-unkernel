@@ -9,7 +9,13 @@ const native = nativeSupport();
 const suffix = native ? '.wasm' : '32.wasm';
 const compile = name => WebAssembly.compileStreaming(fetch('../' + name + suffix));
 
-function disk(file) {
+async function disk(file) {
+    if (file.warm instanceof Uint8Array) {
+        const [{rangeReader}, {sha256}] = await Promise.all([
+            import('./quick.mjs'), import('./hashes/sha2.js')
+        ]);
+        return cachedDisk(rangeReader(file.warm, sha256));
+    }
     const reader = new FileReaderSync();
     return cachedDisk((offset, length) =>
         new Uint8Array(reader.readAsArrayBuffer(file.slice(offset, offset + length))));
@@ -140,7 +146,7 @@ self.onmessage = async ({data: {file, shell, line, inspect, completion, preview,
                 postMessage({target: 'trace', text});
             };
         }
-        const {events, result} = await start(module, heap, file && disk(file), {guest: runtime});
+        const {events, result} = await start(module, heap, file && await disk(file), {guest: runtime});
         postMessage({target, text: formatBoot(events, runtime?.program), done: !file});
         if (!file) return;
         target = 'trace';

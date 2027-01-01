@@ -26,8 +26,8 @@ test environment in [performance notes](PERFORMANCE.md).
 - [x] Offer automatic startup from a verified local copy, with a way back
   to the chooser after an interrupted boot. Measure navigation to a usable
   prompt on Chromium and WebKit. Target under two seconds on repeat visits.
-- [ ] Reduce cold-start transfer. Measure which blocks the shell touches
-  before choosing a smaller archive or authenticated range reads.
+- [x] Reduce cold-start transfer with [authenticated range reads](PERFORMANCE.md#quick-start)
+  for the January image. Retain the full download and local boot paths.
 
 ### Persistent storage
 

@@ -9,13 +9,19 @@ Full service startup, mounted ZFS filesystems and zones remain unavailable.
 The preview can lag behind this branch. See the [roadmap](ROADMAP.md)
 for milestones and the tests that establish native-zone readiness.
 
+Choose **Quick start** for a short online session with the January image.
+It requests a 5.6 MiB startup bundle and fetches more of the image as
+commands need it. The server can observe the requested offsets. A failed
+read stops the guest. For long sessions or unreliable connections, choose
+the full download to use a local copy. See [measurements and verification](PERFORMANCE.md#quick-start).
+
 ## Build locally
 
 Use Zig 0.16.0, LLVM 22 with
 wasm-ld and ld.lld, make and Node 24 with WebAssembly memory64 and JSPI enabled.
 The boot and test targets pass `--experimental-wasm-jspi` to Node 24.
 Set `JSPI_FLAGS=` for a runtime with JSPI enabled by default. The browser
-build also needs npm for the pinned Binaryen build tool, awk and rpcgen.
+build also needs npm for the pinned Binaryen and @noble/hashes packages, awk and rpcgen.
 From the project directory, use a sibling checkout of
 [illumos-joyent](https://github.com/TritonDataCenter/illumos-joyent)
 or set UTS to an existing checkout's usr/src/uts directory.

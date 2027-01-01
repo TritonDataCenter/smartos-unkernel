@@ -16,6 +16,7 @@ function refresh() {
     const image = active || selected();
     const available = saved.has(image.url);
     $('demo').textContent = available ? 'Start saved image' : 'Download and start shell';
+    $('quick').hidden = $('quickInfo').hidden = image !== rustTools || available;
     $('savedBoot').hidden = !available;
     $('autoBoot').checked = preferred() === image.url;
     $('cacheStatus').textContent = available
