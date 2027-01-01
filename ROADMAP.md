@@ -1,0 +1,86 @@
+# SmartOS on Unkernel roadmap
+
+The first end-to-end goal is a native SmartOS zone that survives a browser
+restart. A visitor should be able to import a base image, create a zone,
+log in and find their data again after reopening the page.
+
+## Where we are
+
+The [preview](https://tritoncloud.io/try-smartos/) runs an amd64 Korn shell
+and SmartOS tools in a browser worker. The boot image is read-only. A
+separate browser disk can retain ZFS volume data. The shell bypasses service
+startup and the guest currently has only the global zone. See the
+[build and test guide](README.md) for the two boot paths.
+
+## P0 · Make the shell and disk useful together
+
+These four tracks can progress in parallel. Check off a milestone only
+after its guest or browser test passes. Record measured timings and the
+test environment in [performance notes](PERFORMANCE.md).
+
+### Startup and desktop
+
+- [ ] Reuse a verified public image after reload without another image
+  request. Test both pinned releases, cancellation, invalid data, denied
+  storage and upgrades. Keep local images private and disk attachment explicit.
+- [ ] Offer automatic startup from a verified local copy, with a way back
+  to the chooser after an interrupted boot. Measure navigation to a usable
+  prompt on Chromium and WebKit. Target under two seconds on repeat visits.
+- [ ] Reduce cold-start transfer. Measure which blocks the shell touches
+  before choosing a smaller archive or authenticated range reads.
+
+### Persistent storage
+
+- [x] Write and reopen a [ZFS volume](ZFS.md) on a separate browser disk.
+- [ ] Verify snapshot reads after overwriting the live data and reopening the disk.
+- [ ] Import a pool in the kernel, mount a filesystem at `/zones` and
+  exercise `zpool status`, `zfs list` and `zfs create zones/test`.
+  Confirm ordinary file writes, snapshots and clones after a cold restart.
+- [ ] Expose quota, export, import and recovery controls. Test out-of-space
+  errors, two tabs competing for one disk and interrupted writes.
+  Never initialize a disk that contains unrecognized data.
+
+### Processes and services
+
+- [ ] Reproduce and fix silent truncation of multi-page pipelines. Compare
+  byte counts and content with the input and test limits explicitly.
+- [ ] Schedule producers and consumers concurrently. Exercise a pipeline
+  larger than its buffer, background jobs, signals and child cleanup.
+- [ ] Give each terminal tab its own PTY in the same guest. Run `prstat`
+  in one while using `ps` in another. Test resize and job control.
+- [ ] Start init and SMF with a writable repository. Check `svcs -xv`,
+  service restarts and a working local vminfod endpoint.
+
+### Networking
+
+- [x] Provide [opt-in Wisp](NETWORK.md) for outbound IPv4 TCP.
+- [ ] Support guest loopback TCP listeners without a relay. Verify bind,
+  connect, accept, bidirectional I/O, refusal and close.
+- [ ] Run a guest HTTP service and preview it on an isolated browser origin.
+  Keep the service private to the session.
+- [ ] Offer a managed, opt-in relay with destination and resource limits.
+  Verify real image service downloads, TLS failures and offline behavior.
+
+## P1 · Prove the native-zone workflow
+
+1. Import a pinned base image using `imgadm import`. Verify its digest and
+   confirm `imgadm list` and the ZFS dataset agree after restart.
+2. Run `vmadm create` with a joyent-brand manifest. Check the zone through
+   `vmadm list`, `zoneadm list -cv` and `zlogin`. Verify separate process,
+   filesystem and network views before claiming isolation.
+3. Stop, start and reboot the zone. Reopen the browser and verify files
+   written inside it. Remove the test zone without affecting its base image.
+
+See [native-zone prerequisites](README.md#native-zone-prerequisites) for
+the current probes. A successful volume write alone cannot satisfy these steps.
+
+## Follow-on work
+
+- Save and restore sessions, including terminal state. Detect incompatible
+  images and handle disconnected sockets on restore.
+- Add guest file transfer, a system dashboard, private networking through
+  Tailscale and a documented embedding API.
+- Benchmark [parallel workers](SMP.md) and memory pressure with real workloads.
+  Track guest CPU count separately from emulator helpers.
+- Explore DTrace and a single-node Triton bootstrap after native zones work.
+  Hardware guests, GPU acceleration and peripheral passthrough are deferred.

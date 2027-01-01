@@ -6,7 +6,8 @@ An experimental browser port of SmartOS using the x86 emulator from
 The interactive shell runs the platform image's Korn shell and utilities.
 You can try a [writable ZFS volume](ZFS.md) on a dedicated browser disk.
 Full service startup, mounted ZFS filesystems and zones remain unavailable.
-The preview can lag behind this branch.
+The preview can lag behind this branch. See the [roadmap](ROADMAP.md)
+for milestones and the tests that establish native-zone readiness.
 
 ## Build locally
 
