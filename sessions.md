@@ -109,6 +109,10 @@ Try these commands in the interactive Korn shell.
 jobs
 wait
 /usr/bin/sleep 60 & job=$!
+kill -STOP %1
+jobs -l
+ps -eo pid,pgid,s,comm
+bg %1
 kill -9 "$job"
 wait "$job"; print status=$?
 ```
@@ -120,9 +124,16 @@ default fatal actions. Guest-installed handlers and blocked signal queues
 are outside this path. For example, use `/usr/bin/sleep` for a default
 `SIGTERM` disposition. The shell builtin can install its own handler.
 
-Job names may appear as `<command unknown>`. There is no general
-process-group signal delivery
-and no host priority change. Nested processes yield on pipes, waits and
+A stopped process retains its descriptors, address space and timer deadline.
+The shell can stop a background job by PID or job number. A group stop
+also reaches pipeline producers in that terminal. `ps` shows state T.
+Use `bg %1` to resume the first job in the background or `fg %1`
+to wait for it in the foreground. Terminal stop signals such as SIGTSTP
+work for an unblocked default action. SIGSTOP is unconditional.
+SIGCONT resumes the job without invoking a guest handler.
+
+Job names may appear as `<command unknown>`. Signals to unrelated processes
+or other terminals remain unsupported. No host priority changes. Nested processes yield on pipes, waits and
 sleep. They run between these points without a CPU time slice so that
 programs using event ports retain their existing LWP scheduling.
 Network waits can still block other processes.
@@ -153,6 +164,12 @@ The browser owns the terminal master and submits canonical lines.
 Guest programs can open their own slave or `/dev/tty` and read the
 window size. Arbitrary `/dev/ptmx` allocation, character-at-a-time input,
 `SIGWINCH` delivery and full stop/continue job control remain unsupported.
+While a foreground command such as `/usr/bin/sleep 30` runs, Ctrl+Z sends
+SIGTSTP to its foreground process group. This shortcut requires terminal
+signals enabled and the default suspend character. It works for programs
+using the default signal action. Programs with their own SIGTSTP handlers
+such as `prstat` still require Ctrl+C.
+
 Open a second terminal while running `prstat -Z` and run `ps -ef`,
 `who`, `tty` and `stty -a`. Ctrl+C affects the selected shell.
 

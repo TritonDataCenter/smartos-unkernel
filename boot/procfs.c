@@ -185,8 +185,8 @@ procfs_stat(const char *path, struct stat64_32 *st)
 	(r).pr_lwp.pr_nice = NZERO + boot_nice(p); \
 	(r).pr_lwp.pr_time = (r).pr_time; \
 	(r).pr_lwp.pr_start = (r).pr_start; \
-	(r).pr_lwp.pr_state = p->p_stat == SZOMB ? SZOMB : p == curproc ? SONPROC : SSLEEP; \
-	(r).pr_lwp.pr_sname = p->p_stat == SZOMB ? 'Z' : p == curproc ? 'O' : 'S'; \
+	(r).pr_lwp.pr_state = p->p_stat == SZOMB ? SZOMB : p->p_stat == SSTOP ? SSTOP : p == curproc ? SONPROC : SSLEEP; \
+	(r).pr_lwp.pr_sname = p->p_stat == SZOMB ? 'Z' : p->p_stat == SSTOP ? 'T' : p == curproc ? 'O' : 'S'; \
 	(r).pr_lwp.pr_bindpro = (r).pr_lwp.pr_bindpset = -1; \
 	(void) strlcpy((r).pr_fname, PTOU(p)->u_comm, sizeof ((r).pr_fname)); \
 	bcopy(PTOU(p)->u_psargs, (r).pr_psargs, sizeof ((r).pr_psargs) - 1); \

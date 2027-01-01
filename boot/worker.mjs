@@ -76,7 +76,7 @@ self.onmessage = async ({data}) => {
     const {file, shell, line, inspect, completion, preview, heap, interrupt, wispUrl, dataDisk, pair} = data;
     if (interrupt) {
         if (runtime?.canStop && !pending) {
-            runtime.interrupted = true;
+            runtime.interrupted = interrupt === 'suspend' ? 'suspend' : true;
             wake?.();
         }
         return;

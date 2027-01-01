@@ -176,12 +176,31 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
         const now = sys.monotonic();
         let first;
         for (const [pid, child] of suspended) {
-            if (child.owner !== self || stalled.has(pid)) continue;
+            if (child.owner !== self || stalled.has(pid) || sys.childStopped(pid)) continue;
             const deadline = child.deadline ?? 0n;
             if (deadline <= now) return {pid, deadline, delay: 0n};
             if (!first || deadline < first.deadline) first = {pid, deadline, delay: deadline - now};
         }
         return first;
+    }
+    // The worker owns only this terminal's job tree. A negative PGID
+    // addresses children in that group, including pipeline producers.
+    function signalJob(target, sig) {
+        const group = target < -1 ? -target : 0;
+        let result;
+        for (const pid of suspended.keys()) {
+            if (!group && pid !== target) continue;
+            const action = sys.childSignal(pid, sig, group);
+            if (action === -3) continue; // not a member of this job
+            if (action > 0) {
+                resumeChild(pid);
+                exitChild(128 + action, action);
+                retry = false;
+            }
+            if (action >= 0) result = 0;
+            else result ??= action;
+        }
+        return result ?? sys.processInfo(37, target, sig);
     }
     async function blockProcess() {
         const next = nextChild();
@@ -208,7 +227,10 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
         const pending = retry;
         const self = parent?.pid ?? rootPid;
         for (const [pid, child] of suspended) {
-            if (child.owner !== self || (code === 130 && child.background)) continue;
+            if (child.owner !== self) continue;
+            // fg can move a previously background job back to this TTY.
+            if (code === 130 && child.background &&
+                sys.processInfo(39, 4, pid) !== sys.foregroundGroup(0)) continue;
             resumeChild(pid);
             exitChild(code);
         }
@@ -251,7 +273,18 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
             if (terminal.closing && !caller) { exitCode = 129; break; }
             terminal.canStop = Boolean((parent || suspended.size) && !caller);
             if (terminal.interrupted && terminal.canStop) {
+                const suspend = terminal.interrupted === 'suspend';
                 terminal.interrupted = false;
+                if (suspend) {
+                    const group = sys.foregroundGroup(1);
+                    if (group > 1 && !pendingLine) {
+                        // Save nested producers before the leader. The shell
+                        // then observes CLD_STOPPED through its normal waitid.
+                        while (parent && yieldChild(0n, retry)) {}
+                        if (!parent && signalJob(-group, 24) === 0) notice('^Z\n');
+                    }
+                    continue;
+                }
                 notice('^C\n');
                 while (parent) exitChild(130);
                 discardChildren(130);
@@ -568,15 +601,8 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
             // Lower priority by shortening the process turn. No guest
             // priority setting changes the host worker's scheduling.
             if (level > 0 && parent?.quantum && !caller) setQuantum(level);
-        } else if (!caller && event === 256 && vm.ax() === 37n && args[1] &&
-            suspended.get(args[0])?.owner === (parent?.pid ?? rootPid)) {
-            const action = sys.childSignal(args[0], args[1]);
-            if (action === 1) {
-                resumeChild(args[0]);
-                exitChild(128 + args[1], args[1]);
-                retry = false;
-            }
-            vm.result32(Math.min(0, action));
+        } else if (!caller && event === 256 && vm.ax() === 37n && args[1] && suspended.size) {
+            vm.result32(signalJob(args[0] | 0, args[1]));
         } else if (suspended.size && !caller && event === 256 && vm.ax() === 107n) {
             const result = sys.wait32(...args);
             if (result === -11 && await blockProcess()) continue;

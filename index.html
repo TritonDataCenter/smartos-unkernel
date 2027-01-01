@@ -194,6 +194,7 @@ ping ::1</pre></section>
 <p><strong>Filesystem snapshots.</strong> Capture the root and its child datasets with <code>zfs snapshot -r zones@first</code>. List them with <code>zfs list -t snapshot</code>.</p>
 <p><strong>Read-only mounts.</strong> After leaving <code>/zones</code>, use <code>zfs unmount zones</code> and <code>zfs mount -o ro zones</code> to inspect files without allowing writes.</p>
 <p><strong>Multiple terminals.</strong> Choose New tab to run up to four shells in the same guest. Processes and files are shared. Each tab keeps its own command history.</p>
+<p><strong>Job control.</strong> Press Ctrl+Z while running <code>/usr/bin/sleep 30</code>. Use <code>jobs -l</code>, <code>bg %1</code> or <code>fg %1</code>.</p>
 <p><strong>Background jobs.</strong> Try <code>(sleep 2; print finished) &amp; print parent</code>. You can keep typing at the prompt while the job runs.</p>
 <p><strong>Volume details.</strong> On the ZFS disk, use <code>zfs list -r -t all zones/browser</code> to see a volume and its snapshots. Use the full dataset name on older volume disks.</p>
 <p><strong>Single-user milestone.</strong> Run init now reaches the single-user milestone on the reference image. Check <code>svcs -xv milestone/single-user</code> in the inspection shell. Some services still need attention.</p>
@@ -215,7 +216,7 @@ ping ::1</pre></section>
 <p><strong>Disk backups.</strong> Settings → Storage shows browser usage. Export a detached disk and import it as a separate copy without replacing the original.</p>
 <p><strong>Faster repeat visits.</strong> Choose Start saved image to skip the download. Settings → Storage can open a fresh shell automatically or remove the saved copy.</p>
 <p><strong>Volume snapshots.</strong> On an existing ZFS volume, try <code>zvolctl snapshot first</code>, <code>zvolctl snapshots</code> and <code>zvolctl read 0 5 first</code>. Snapshots retain old data and cannot yet be deleted.</p>
-<p><strong>Shell and network.</strong> Pipes now buffer up to 1 MiB per direction. IPv4 TCP clients and listeners can communicate on <code>127.0.0.1</code> inside one guest. Background jobs are still pending.</p>
+<p><strong>Shell and network.</strong> Pipes now buffer up to 1 MiB per direction. IPv4 TCP clients and listeners can communicate on <code>127.0.0.1</code> inside one guest.</p>
 <p><strong>Writable ZFS volume.</strong> In Storage, select the separate ZFS disk and start or reboot the shell. On a new disk, try these commands one at a time.</p>
 <pre>zvolctl create
 zvolctl write 0 hello

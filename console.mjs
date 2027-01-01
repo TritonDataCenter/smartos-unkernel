@@ -86,11 +86,12 @@ function run(interactive = false) {
         worker.postMessage({pty: tabs.id, interrupt: true});
     };
     function onInterrupt(event) {
-        if (interrupt.hidden || event.key !== 'c' || !event.ctrlKey || event.metaKey ||
+        if (interrupt.hidden || !['c', 'z'].includes(event.key) || !event.ctrlKey || event.metaKey ||
             event.altKey || event.shiftKey || getSelection().toString() ||
             document.querySelector('dialog').open) return;
         event.preventDefault();
-        interrupt.click();
+        if (event.key === 'z') worker.postMessage({pty: tabs.id, interrupt: 'suspend'});
+        else interrupt.click();
     }
     document.addEventListener('keydown', onInterrupt);
     let commandDeadline = 0;

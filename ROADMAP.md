@@ -64,7 +64,8 @@ test environment in [performance notes](PERFORMANCE.md).
   and child cleanup.
 - [x] Give each of four shell tabs its own PTY in one guest. Verify `prstat`
   alongside `ps`, resize, targeted interrupt and tab cleanup.
-- [ ] Support stop and resume with process groups and signal handlers.
+- [x] Stop and resume process groups with Ctrl+Z, jobs, bg and fg.
+- [ ] Deliver application signal handlers in foreground amd64 programs.
 - [x] Start init and SMF with a [writable session repository](README.md#writable-smf-repository).
   Check `svcs -xv` and set, read and remove a service property.
 - [x] Run the guest IP management daemon with reduced credentials and

@@ -28,7 +28,7 @@ extern caddr32_t user_stack;
 extern uint32_t object_base;
 
 static struct child_slot {
-	struct pid id;
+	struct pid id, group;
 	struct plock lock;
 	struct as space;
 	proc_t process;
@@ -191,13 +191,22 @@ yield_child(void)
 }
 
 static unsigned
-yielded_slot(pid_t pid)
+yielded_slot(pid_t pid, int descendants)
 {
 	for (unsigned i = 1; i <= BOOT_CHILDREN; i++) {
 		struct child_slot *slot = &slots[i];
-		if (slot->yielded && slot->parent == boot_slot &&
-		    slot->id.pid_id == pid && suspended[i].lwp)
-			return i;
+		if (!slot->yielded || slot->id.pid_id != pid || !suspended[i].lwp)
+			continue;
+		/* ksh forks pipeline producers from the group leader. A group
+		 * stop reaches descendants, but never crosses terminal owners. */
+		while (slot->parent != boot_slot) {
+			if (!descendants || !slot->parent)
+				return 0;
+			slot = &slots[slot->parent];
+			if (slot->shell)
+				return 0;
+		}
+		return i;
 	}
 	return 0;
 }
@@ -206,7 +215,7 @@ __attribute__((export_name("resumeChild")))
 int
 resume_child(pid_t pid)
 {
-	unsigned index = yielded_slot(pid);
+	unsigned index = yielded_slot(pid, 0);
 	if (!index)
 		return -ECHILD;
 	slots[index].yielded = 0;
@@ -246,7 +255,9 @@ fork32(int op, unsigned flags)
 	p->p_parent = parent;
 	p->p_ppid = parent->p_pid;
 	p->p_sessp = parent->p_sessp;
-	p->p_pgidp = parent->p_pgidp;
+	/* Keep the group number stable after a sibling leader is reaped. */
+	slot->group.pid_id = parent->p_pgrp;
+	p->p_pgidp = &slot->group;
 	p->p_model = parent->p_model;
 	boot_copy_cred(p, index);
 	p->p_secflags = parent->p_secflags;
@@ -345,25 +356,77 @@ finish_child(int code)
 	finish(code, CLD_EXITED);
 }
 
-/* A direct child can be stopped without running user code only for
- * uncatchable SIGKILL or an unblocked signal with a default fatal action. */
+/* Stopped jobs keep their saved user context, descriptors and timer.
+ * They can still be selected explicitly for forced exit and cleanup. */
+__attribute__((export_name("childStopped")))
+int
+child_stopped(pid_t pid)
+{
+	unsigned index = yielded_slot(pid, 0);
+	return index && slots[index].process.p_stat == SSTOP;
+}
+
+static int
+job_control(struct child_slot *slot, int sig)
+{
+	proc_t *p = &slot->process;
+	int stop = sig != SIGCONT;
+	if (stop == (p->p_stat == SSTOP))
+		return 0;
+	p->p_stat = stop ? SSTOP : SRUN;
+	p->p_wcode = stop ? CLD_STOPPED : CLD_CONTINUED;
+	p->p_wdata = sig;
+	proc_t *parent = p->p_parent;
+	if (slot->notify_parent && (parent->p_flag & SJCTL) &&
+	    PTOU(parent)->u_signal[SIGCLD - 1] != SIG_IGN)
+		sigaddset(&parent->p_sig, SIGCLD);
+	return 0;
+}
+
+/* Return the fatal signal to deliver after switching contexts, or zero
+ * when the operation requires no switch. */
 __attribute__((export_name("childSignal")))
 int
-child_signal(pid_t pid, int sig)
+child_signal(pid_t pid, int sig, pid_t group)
 {
-	unsigned index = yielded_slot(pid);
-	if (!index)
+	if (sig <= 0 || sig >= NSIG)
+		return -EINVAL;
+	int stop = sig == SIGTSTP || sig == SIGTTIN || sig == SIGTTOU;
+	int descendants = group && (stop || sig == SIGSTOP || sig == SIGCONT);
+	unsigned index = yielded_slot(pid, descendants);
+	if (!index || slots[index].shell)
+		return -ESRCH;
+	proc_t *p = &slots[index].process;
+	if (group && (p->p_pgrp != group || p->p_sessp != curproc->p_sessp))
 		return -ESRCH;
 	if (sig == SIGKILL)
-		return 1;
-	if (sig != SIGTERM && sig != SIGINT && sig != SIGHUP)
+		return sig;
+	if (sig == SIGSTOP || sig == SIGCONT) {
+		job_control(&slots[index], sig);
+		if (sig == SIGCONT && slots[index].parent == boot_slot) {
+			if (sigismember(&p->p_sig, SIGHUP))
+				return SIGHUP;
+			if (sigismember(&p->p_sig, SIGINT))
+				return SIGINT;
+			if (sigismember(&p->p_sig, SIGTERM))
+				return SIGTERM;
+		}
+		return 0;
+	}
+	if (!stop && sig != SIGTERM && sig != SIGINT && sig != SIGHUP)
 		return -ENOTSUP;
-	void (*handler)() = PTOU(&slots[index].process)->u_signal[sig - 1];
+	void (*handler)() = PTOU(p)->u_signal[sig - 1];
 	if (handler == SIG_IGN)
 		return 0;
 	if (handler != SIG_DFL || sigismember(&suspended[index].mask, sig))
 		return -ENOTSUP;
-	return 1;
+	if (stop)
+		return job_control(&slots[index], sig);
+	if (p->p_stat == SSTOP) {
+		sigaddset(&p->p_sig, sig);
+		return 0;
+	}
+	return sig;
 }
 
 __attribute__((export_name("killChild")))
@@ -378,7 +441,7 @@ int
 wait32(int type, int pid, uint32_t addr, int flags)
 {
 	proc_t *p = curproc->p_child;
-	if ((flags & ~WOPTMASK) || !(flags & WEXITED))
+	if ((flags & ~WOPTMASK) || !(flags & (WEXITED | WSTOPPED | WCONTINUED | WTRAPPED)))
 		return -EINVAL;
 	int pending = 0;
 	for (; p; p = p->p_sibling) {
@@ -388,7 +451,13 @@ wait32(int type, int pid, uint32_t addr, int flags)
 		if (type != P_ALL && !(type == P_PID && pid == p->p_pid) &&
 		    !(type == P_PGID && pid == p->p_pgrp))
 			continue;
-		if (p->p_stat == SZOMB)
+		if (p->p_stat == SZOMB) {
+			if (flags & WEXITED)
+				break;
+			continue;
+		}
+		if ((p->p_wcode == CLD_STOPPED && (flags & WSTOPPED)) ||
+		    (p->p_wcode == CLD_CONTINUED && (flags & WCONTINUED)))
 			break;
 		pending |= yielded(p);
 	}
@@ -409,6 +478,10 @@ wait32(int type, int pid, uint32_t addr, int flags)
 	    copyout(&native, out, sizeof (native)) : copyout(&info, out, sizeof (info)))
 		return -EFAULT;
 	if (p && !(flags & WNOWAIT)) {
+		if (p->p_stat != SZOMB) {
+			p->p_wcode = p->p_wdata = 0;
+			return 0;
+		}
 		/* Include already-reaped descendants once, as in exit.c. */
 		curproc->p_cutime += NSEC_TO_TICK(p->p_acct[LMS_USER]) + p->p_cutime;
 		curproc->p_cstime += NSEC_TO_TICK(p->p_acct[LMS_SYSTEM]) + p->p_cstime;
@@ -532,8 +605,20 @@ group_call(int op, pid_t pid, pid_t pgid)
 		return -EPERM;
 	if (!pgid || pgid == p->p_pid)
 		p->p_pgidp = p->p_pidp;
-	else if (pgid != p->p_pgrp)
-		return -EPERM;
+	else if (pgid != p->p_pgrp) {
+		unsigned i;
+		for (i = 0; i <= BOOT_CHILDREN; i++) {
+			proc_t *member = boot_proc(i, NULL);
+			if (member && member->p_sessp == p->p_sessp &&
+			    member->p_pgrp == pgid)
+				break;
+		}
+		if (i > BOOT_CHILDREN)
+			return -EPERM;
+		struct child_slot *slot = process_slot(p);
+		slot->group.pid_id = pgid;
+		p->p_pgidp = &slot->group;
+	}
 	return 0;
 }
 

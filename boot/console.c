@@ -13,7 +13,7 @@
 
 static const struct termios defaults = {
 	.c_iflag = ICRNL, .c_oflag = OPOST | ONLCR, .c_cflag = B9600 | CREAD | CS8,
-	.c_lflag = ISIG | ICANON | ECHO
+	.c_lflag = ISIG | ICANON | ECHO, .c_cc = { [VSUSP] = CSUSP }
 };
 static struct terminal {
 	struct termios tty;
@@ -29,6 +29,16 @@ static struct terminal *
 current(void)
 {
 	return &terminals[boot_terminal()];
+}
+
+__attribute__((export_name("foregroundGroup")))
+pid_t
+foreground_group(int suspend)
+{
+	struct terminal *t = current();
+	if (suspend && (!(t->tty.c_lflag & ISIG) || t->tty.c_cc[VSUSP] != CSUSP))
+		return 0;
+	return t->foreground;
 }
 
 const char *

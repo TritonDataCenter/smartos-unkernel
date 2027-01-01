@@ -37,7 +37,7 @@ export function terminalPorts(runtime, beginPreview, finishPreview) {
             },
             async receive({line, preview, completion, interrupt}) {
                 if (interrupt && port.canStop && !pending) {
-                    port.interrupted = true;
+                    port.interrupted = interrupt === 'suspend' ? 'suspend' : true;
                     wake?.();
                 }
                 if (!pending) return;

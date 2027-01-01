@@ -92,6 +92,34 @@ test('ps sees a running prstat on the other terminal and Ctrl+C targets only its
     assert.equal((await done).result.exitCode, 0);
 });
 
+test('Ctrl+Z stops the foreground job and Ctrl+C can end it after fg', pi, async () => {
+    const {root, runtime, done} = startConsole();
+    let pauses = 0;
+    runtime.onPause = () => {
+        runtime.interrupted = pauses++ ? true : 'suspend';
+        return 1;
+    };
+    await root.ready();
+    const stopped = await root.send('/usr/bin/sleep 30');
+    assert.match(stopped, /\^Z\n.*Stopped/);
+    assert.match(await root.send('jobs -l'), /jobs -l\n.*Stopped/);
+    const peer = port();
+    const second = runtime.terminals.open(1, peer);
+    await peer.ready();
+    const listing = await peer.send('ps -eo pid,s,comm');
+    assert.match(listing, / T \/usr\/bin\/sleep/);
+    assert.doesNotMatch(listing, /\^Z/);
+    assert.match(await root.send('fg %1'), /\^C/);
+    assert.equal(pauses, 2);
+    assert.match(await root.send('print status=$?'), /\nstatus=130\n/);
+    assert.doesNotMatch((await peer.send('ps -eo pid,s,comm')).split('smartos# ps').at(-1), /\/usr\/bin\/sleep/);
+    await runtime.terminals.close(1);
+    await second;
+    root.send('exit');
+    assert.equal((await done).result.exitCode, 0);
+    assert.equal(runtime.kernel.wait32(7, 0, 0, 1), -10);
+});
+
 test('extra terminals release child slots and close with the owning session', pi, async () => {
     const {root, runtime, done} = startConsole();
     await root.ready();
