@@ -63,6 +63,42 @@ proc_pages(unsigned pages)
 	curproc->p_as->a_size = (size_t)pages * PAGESIZE;
 }
 
+static uint32_t
+resident_kib(proc_t *p)
+{
+	return p->p_stat == SZOMB ? 0 : p->p_as->a_size / 1024;
+}
+
+/* The worker samples between execution slices, without entering a guest
+ * syscall. Export only short names, never the argument or environment. */
+__attribute__((export_name("processSnapshot")))
+uintptr_t
+process_snapshot(void)
+{
+	static struct sample {
+		uint32_t pid, ppid, zone, kib, ms;
+		char name[20];
+	} rows[BOOT_CHILDREN + 2];
+	_Static_assert(sizeof (struct sample) == 40, "worker process record");
+
+	unsigned count = 0;
+	for (unsigned i = 0; i <= BOOT_CHILDREN; i++) {
+		hrtime_t ns;
+		proc_t *p = boot_proc(i, &ns);
+		if (!p)
+			continue;
+		struct sample *r = &rows[count++];
+		r->pid = p->p_pid;
+		r->ppid = p->p_ppid;
+		r->zone = p->p_zone->zone_id;
+		r->kib = resident_kib(p);
+		r->ms = ns / 1000000;
+		(void) strlcpy(r->name, PTOU(p)->u_comm, sizeof (r->name));
+	}
+	rows[count].pid = 0;
+	return (uintptr_t)rows;
+}
+
 static proc_t *
 find_pid(pid_t pid, hrtime_t *time)
 {
@@ -173,7 +209,7 @@ procfs_stat(const char *path, struct stat64_32 *st)
 } while (0)
 #define PS_FIELDS(r) do { \
 	IDENTITY(r); \
-	(r).pr_size = (r).pr_rssize = p->p_stat == SZOMB ? 0 : p->p_as->a_size / 1024; \
+	(r).pr_size = (r).pr_rssize = resident_kib(p); \
 	(r).pr_contract = boot_ct_member(p); \
 	(r).pr_uid = p->p_cred->cr_ruid; \
 	(r).pr_euid = p->p_cred->cr_uid; \

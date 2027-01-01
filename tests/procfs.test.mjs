@@ -53,11 +53,20 @@ test('kwemu counts user pages independently of page tables and recycled frames',
 
 test('/proc lists live slots and preserves descriptor identity after wait', pi, async () => {
     await run(({sys, file, open, record, string, data}) => {
+        function pids() {
+            const rows = new DataView(sys.memory.buffer, Number(sys.processSnapshot()));
+            const ids = [];
+            for (let i = 0; rows.getUint32(i, true); i += 40)
+                ids.push(rows.getUint32(i, true));
+            return ids;
+        }
+        assert.deepEqual(pids(), [1]);
         assert.equal(open('/proc/12abc'), -2);
         assert.equal(open('/proc/999999999999999999'), -2);
         assert.equal(open('/proc/1/psinfo', 1), -30);
         const pid = sys.fork32(0, 0);
         assert.equal(pid, 2);
+        assert.deepEqual(pids(), [1, 2]);
         const dir = open('/proc/.');
         assert.equal(file(213, dir, 4352, 8), -22);
         for (const expected of ['.', '..', '1', '2']) {
@@ -72,8 +81,10 @@ test('/proc lists live slots and preserves descriptor identity after wait', pi, 
         sys.finishChild(0);
         assert.equal(record('/proc/2/./psinfo'), 336);
         assert.equal(data.getUint32(4, true), 0); // zombie
+        assert.deepEqual(pids(), [1, 2]);
         const fd = open('/proc/2/psinfo');
         assert.equal(sys.wait32(0, 2, 4352, 1), 0);
+        assert.deepEqual(pids(), [1]);
         assert.equal(open('/proc/2/psinfo'), -2);
         assert.equal(sys.fork32(0, 0), 3);
         assert.equal(file(3, fd, 4352, 336), -2);

@@ -104,7 +104,23 @@ async function offerDiagnostics(boot, events) {
     if (await pending.promise === true) return output => readLine(output, events, boot.program);
 }
 
+// Copy the bounded, zero-PID terminated records before yielding the worker.
+function processes(sys) {
+    const base = Number(sys.processSnapshot());
+    const view = new DataView(sys.memory.buffer, base);
+    const decoder = new TextDecoder(), rows = [];
+    for (let i = 0; view.getUint32(i, true); i += 40) {
+        const word = offset => view.getUint32(i + offset, true);
+        const bytes = new Uint8Array(view.buffer, base + i + 20, 20);
+        const name = decoder.decode(bytes.subarray(0, bytes.indexOf(0)));
+        rows.push([word(0), name, word(4), word(8), word(12), word(16)]);
+    }
+    return rows.sort((a, b) => a[0] - b[0]);
+}
+
 self.onmessage = async ({data}) => {
+    if (data.monitor) return postMessage({processes: processes(runtime.kernel),
+        stored: runtime.disk?.storedBytes});
     if (data.requestPreview !== undefined) return requestPreview(data.requestPreview, data.target, data.json);
     if (data.pty || data.action) return ports?.(data);
     const {file, shell, line, inspect, completion, preview, heap, interrupt, wispUrl, dataDisk, pair} = data;

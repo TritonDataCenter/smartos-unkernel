@@ -157,8 +157,9 @@ AdminUI and see the result of that action.
 - [x] Copy local files into a fresh shell for one session.
 - [x] Download regular files up to 8 MiB from /var/tmp at the main shell prompt.
 - [x] Display a one-time [system report](NETWORK.md#system-report) from the guest in Browser.
-- Add a live system dashboard, private networking through
-  Tailscale and a documented embedding API.
+- [x] Show [live process activity](procfs.md#activity-monitor) across shells, with
+  CPU time, memory and disk storage. Match a running process against guest ps.
+- Add private networking through Tailscale and a documented embedding API.
 - Benchmark [parallel workers](SMP.md) and memory pressure with real workloads.
   Track guest CPU count separately from emulator helpers.
 - Explore DTrace after native zones work.

@@ -27,6 +27,7 @@
 <button id="open"><svg><use href="#folder"/></svg>Open image</button>
 <button id="restart" title="Restart with the selected startup mode"><svg><use href="#again"/></svg>Restart</button>
 <button id="shell" title="Start Korn shell in a fresh worker" disabled><svg><use href="#term"/></svg>Start shell</button>
+<button data-show="monitorPane" id="monitorButton" title="Activity monitor" aria-label="Activity monitor" hidden><svg viewBox="0 0 24 24"><path d="M2 13h5l3-9 4 16 3-7h5"/></svg></button>
 <button id="config" aria-label="Settings" title="Settings"><svg><use href="#gear"/></svg></button>
 </nav>
 <div id="shellTabs" role="group" aria-label="Shell sessions" hidden>
@@ -51,6 +52,15 @@
 </div>
 <pre class="pane" hidden id="boot" aria-label="Kernel startup"></pre>
 <pre class="pane" hidden id="trace" aria-label="Execution trace"></pre>
+<section class="pane" id="monitorPane" hidden aria-label="Activity monitor">
+<div class="heading"><b>Activity monitor</b> · <span id="monitorTime"></span></div>
+<div id="monitorStats"></div>
+<div class="processList"><table aria-label="Guest processes">
+<thead><tr><th>PID</th><th>Command</th><th>Parent</th><th>Zone ID</th><th>RSS (KiB)</th><th>CPU (ms)</th></tr></thead>
+<tbody id="processRows"></tbody></table></div>
+<p>Shows guest processes across all shells. CPU time covers the representative thread. Disk usage counts bytes saved by this browser.</p>
+<button id="toConsole" class="primary">Back to console</button>
+</section>
 <section class="pane" hidden id="preview" aria-label="Guest HTTP response">
 <form id="guestBar" aria-label="Guest browser">
 <button type="button" id="guestBack" title="Back" aria-label="Back" disabled>←</button>
@@ -245,6 +255,7 @@ ping ::1</pre></section>
 </section>
 <section id="changes" hidden><h2>What’s new</h2>
 <h3>January 1, 2027</h3>
+<p><strong>Activity monitor.</strong> Choose the pulse icon beside Settings to follow guest processes, memory and CPU time while commands run.</p>
 <p><strong>Zone updates.</strong> Edit an existing configuration with <code>zonecfg -R /zones -z demo "set autoboot=true; verify; commit"</code>. The stock tool now uses a ZFS hard link for its backup.</p>
 <p><strong>Persistent zone configuration.</strong> With a mounted pool, use <code>zonecfg -R /zones</code> to keep a joyent configuration across restarts. See Storage for the commands. Installation and boot are still pending.</p>
 <p><strong>Guest API responses.</strong> The Browser tab can now display JSON and chunked responses up to 1 MiB.</p>

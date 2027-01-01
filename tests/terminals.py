@@ -19,6 +19,9 @@ with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server, sync_playwright()
         page.on("pageerror", lambda error: errors.append(str(error)))
         page.goto(os.environ.get("SITE", f"http://127.0.0.1:{server.server_port}"))
         command, output = page.locator("#command"), page.locator("#output")
+        monitor = page.locator("#monitorButton")
+        rows = page.locator("#processRows")
+        expect(monitor).to_be_hidden()
         page.locator('input[type=file]').set_input_files(archive)
         expect(command).to_be_visible(timeout=30000)
 
@@ -37,6 +40,18 @@ with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server, sync_playwright()
         listing = run("ps -ef; tty; cat /tmp/from-console; x=beta")
         assert "prstat -Z" in listing and "pts/1" in listing, listing
         assert "ZONEID" not in listing and "\nshared\n" in listing
+        command.fill("draft")
+        monitor.click()
+        expect(rows).to_contain_text("prstat")
+        expect(rows).not_to_contain_text("-Z")
+        expect(page.locator("#monitorStats")).to_contain_text("128 MiB kernel heap")
+        entry = rows.locator("tr").filter(has_text="prstat").locator("td").all_text_contents()
+        assert re.search(r"\b" + entry[0] + r"\s+" + entry[2] + r"\s+.*prstat -Z", listing), listing
+        assert entry[3] == "0" and int(entry[4]) > 0
+        tick = page.locator("#monitorTime")
+        expect(tick).not_to_have_text(tick.text_content())
+        page.locator("#toConsole").click()
+        expect(command).to_have_value("draft")
         run("cd /etc")
         command.fill("cat rel")
         command.press("Tab")
@@ -66,6 +81,11 @@ with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server, sync_playwright()
         before = re.findall(r"columns = (\d+)", run("stty -a"))[-1]
         page.set_viewport_size({"width": 375, "height": 740})
         expect(page.locator("#newTab")).to_be_in_viewport()
+        expect(monitor).to_be_in_viewport()
+        monitor.click()
+        expect(rows).not_to_contain_text("prstat")
+        expect(rows.locator("tr")).to_have_count(2)
+        page.locator("#toConsole").click()
         after = re.findall(r"columns = (\d+)", run("stty -a"))[-1]
         assert int(before) > int(after) > 0
         command.fill("prstat -Z")
@@ -87,6 +107,11 @@ with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server, sync_playwright()
         command.fill("exit")
         command.press("Enter")
         expect(page.locator('[data-pty="1"]')).to_have_count(0)
+        monitor.click()
+        expect(rows.locator("tr")).to_have_count(1)
+        page.locator("#restart").click()
+        expect(rows.locator("tr")).to_have_count(0)
+        expect(command).to_be_focused(timeout=30000)
         assert not errors, errors
         browser.close()
     finally:

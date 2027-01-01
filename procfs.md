@@ -18,7 +18,25 @@ layout. The subject's data model is retained inside psinfo and status.
   handler dispositions for w. They are partial records. Register sets,
   signal masks and flags, and child and kernel times are unavailable.
 
-The console is the worker's sole terminal. CPU time covers the representative
+## Activity monitor
+
+Choose the pulse button beside Settings at the shell prompt. The desktop
+samples the same process slots as /proc, including other shell tabs and
+unreaped children. The worker returns short command names, PID, parent PID,
+zone ID, resident KiB and CPU milliseconds. It omits arguments and environment
+variables. The heap figure is the configured kernel heap size. Disk storage
+reflects the attached browser disk.
+
+Sampling runs once a second while the monitor is visible, with at most one
+request outstanding. Busy guests may update more slowly. A sample does not
+launch a command or change the active terminal. **Back to console** restores
+the current draft. Run `PI=/path/to/boot_archive python3 tests/terminals.py`
+after `make site` to compare a live prstat process with ps on a second shell.
+Set `BROWSER=webkit` to repeat on the compatibility runtime.
+
+## CPU accounting
+
+CPU time covers the representative
 LWP's measured execution in kwemu. Recent CPU and memory percentages are
 unavailable and appear as zero. The stock prstat program skips PIDs 2
 and 3, which a full illumos kernel reserves for system processes. It may

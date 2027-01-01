@@ -18,7 +18,7 @@ header { position:relative; height:32px; padding:0 5px 0 10px; background:linear
 header strong { position:absolute; left:50%; transform:translateX(-50%); font-size:13px; font-weight:500; white-space:nowrap }
 header svg { width:16px; height:16px }
 header button { width:28px; height:25px; padding:0; font-size:19px }
-header button:first-of-type, #config, #storage, #state, #reboot { margin-left:auto }
+header button:first-of-type, #monitorButton, #monitorButton[hidden] + #config, #storage, #state, #reboot { margin-left:auto }
 .large #max svg { transform:rotate(180deg) }
 .menubar { min-width:0 }
 #shellTabs { display:flex; align-items:center; gap:3px; padding:3px 8px; overflow-x:auto; background:var(--bar); border-bottom:1px solid var(--line); font-size:13px; scrollbar-width:thin }
@@ -102,6 +102,14 @@ article label { display:flex; align-items:center; gap:6px; margin:12px 0 }
 #previewPort { width:6em; font:inherit; padding:5px }
 #queuedGet { margin-top:8px; color:var(--muted); font:14px system-ui,sans-serif }
 #cancelGet { text-decoration:underline }
+#monitorPane .heading { font-size:16px }
+#monitorStats { font-weight:500; margin-bottom:12px }
+.processList { overflow:auto }
+.processList table { border-collapse:collapse; width:100%; font-variant-numeric:tabular-nums }
+.processList :is(th,td) { padding:7px 9px; text-align:right; border-bottom:1px solid #8293a44d; white-space:nowrap }
+.processList th, #monitorPane p { color:var(--muted) }
+.processList td { font-family:ui-monospace,monospace }
+.processList :is(th,td):nth-child(2) { text-align:left }
 #preview { display:flex; flex-direction:column }
 #guestBar, #pageLinks { display:flex; gap:4px; align-items:center }
 #guestBar button { display:inline-flex; padding:5px; font:16px system-ui; min-width:30px }
@@ -134,9 +142,9 @@ dialog footer button { color:#232a30 }
 }
 @media(max-width:540px) {
  :root { font-size:13px; --panel:46px }
- .window nav { padding:4px; gap:0 }
+ .window nav { padding:4px; gap:0; overflow-x:auto }
  .window nav button, footer button { padding:5px 7px }
- .window nav button:not(#config) svg, #storage span { display:none }
+ .window nav button:not(#config):not(#monitorButton) svg, #storage span { display:none }
  .prompt { padding:17px; gap:12px }
  .prompt .badge { width:36px; height:36px; border-radius:8px }
  .prompt .badge svg { width:25px }

@@ -1,6 +1,7 @@
 import {validateFiles} from './boot/stage.mjs';
 import {applySettings, dataDisk, forgetDisk, limitHeap, directShell, heapSize, networkStatus, show, verbose, wispUrl} from './desktop/window.mjs';
 
+import {activityMonitor} from './desktop/monitor.mjs';
 import {terminalTabs} from './desktop/tabs.mjs';
 import {preview} from './desktop/preview.mjs';
 import {checkSaved, localImage, publicImage} from './desktop/startup.mjs';
@@ -161,6 +162,7 @@ function run(interactive = false, batch = []) {
     const worker = new Worker('./boot/worker.mjs', {type:'module'});
     preview.connect((port, target, json) => worker.postMessage({requestPreview: port, target, json}));
     const detailed = verbose(), heap = heapSize();
+    const monitor = activityMonitor(worker, heap);
 
     const interrupt = $('interrupt');
     interrupt.hidden = true;
@@ -199,6 +201,7 @@ function run(interactive = false, batch = []) {
         if (tab.busy) arm();
     });
     function finish(status) {
+        monitor.finish();
         tabs.finish();
         clearTimeout(timer);
         if (file && status) markStartup(false);
@@ -264,6 +267,7 @@ function run(interactive = false, batch = []) {
     };
     worker.onerror = event => fail(event.message || 'Could not load the startup worker.');
     worker.onmessage = ({data}) => {
+        if (data.processes) return monitor.receive(data);
         if (data.preview) return preview.receive(data.preview);
         if (data.download) return receiveFile(data.download);
         if (data.compat) return limitHeap();
@@ -375,6 +379,7 @@ function run(interactive = false, batch = []) {
             commandDeadline = 0;
             clearTimeout(timer);
             if (form.hidden) {
+                monitor.enable();
                 markStartup(false);
                 if (interactive && !diagnostic) {
                     prepare.onclick = () => {
