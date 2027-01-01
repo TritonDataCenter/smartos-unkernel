@@ -15,7 +15,7 @@ function disk(file) {
         new Uint8Array(reader.readAsArrayBuffer(file.slice(offset, offset + length))));
 }
 
-let pending, runtime, wake;
+let pending, runtime, wake, cpuMode;
 
 // The worker yields on guest sleeps and periodically in CPU-bound commands.
 // Interrupt the suspended wait so Stop also works between monitor samples.
@@ -34,7 +34,7 @@ function pause(ns, output) {
 function readLine(output, events, program = '/sbin/sh') {
     if (runtime.disk) postMessage({diskUsed: runtime.disk.storedBytes});
     pending = Promise.withResolvers();
-    postMessage({target: 'boot', text: formatBoot(events, program), output, waiting: true, bits: runtime.vm.bits()});
+    postMessage({target: 'boot', text: formatBoot(events, program), output, waiting: true, bits: runtime.vm.bits(), cpuMode});
     return pending.promise;
 }
 
@@ -49,7 +49,7 @@ async function offerDiagnostics(boot, events) {
     if (await pending.promise === true) return output => readLine(output, events, boot.program);
 }
 
-self.onmessage = async ({data: {file, shell, line, inspect, completion, heap, interrupt, wispUrl, dataDisk}}) => {
+self.onmessage = async ({data: {file, shell, line, inspect, completion, heap, interrupt, wispUrl, dataDisk, pair}}) => {
     if (interrupt) {
         if (runtime?.canStop && !pending) {
             runtime.interrupted = true;
@@ -69,11 +69,21 @@ self.onmessage = async ({data: {file, shell, line, inspect, completion, heap, in
         pending = undefined;
         return;
     }
-    let target = 'boot';
+    let target = 'boot', parallel;
     try {
         if (!native) postMessage({compat: true});
+        if (pair && shell && file) {
+            try {
+                if (!native) throw Error('native WebAssembly support required');
+                const {startPair} = await import('./smp.mjs');
+                parallel = await startPair(compile);
+                cpuMode = '2 x86 workers · experimental · 1 kernel CPU';
+            } catch (error) {
+                cpuMode = '1 x86 worker · ' + error.message;
+            }
+        }
         const [module, create] = await Promise.all([
-            compile('boot'), file && cpuFactory(native, compile)
+            compile('boot'), file && (parallel?.create ?? cpuFactory(native, compile))
         ]);
         runtime = file && guest(create, undefined,
             shell ? ['/sbin/sh', '-i', '-p'] : undefined, shell ? readLine : undefined);
@@ -133,6 +143,7 @@ self.onmessage = async ({data: {file, shell, line, inspect, completion, heap, in
             : error.message;
         postMessage({target, text: 'Stopped · ' + message, done: true, failed: true});
     } finally {
+        parallel?.close();
         runtime?.disk?.close();
         runtime?.network?.shutdown();
     }

@@ -112,24 +112,30 @@ enum { SYSCALL_ILLUMOS = 0x100, FASTTRAP_ILLUMOS };
 
 /* kwemu reports software interrupts other than int3/int80 as #GP.
  * Only consume matching instructions. Preserve all other event PCs. */
+static unsigned
+run_on(struct kw_cpu *core, struct kw_x64_regs *state, unsigned budget)
+{
+	if (!core->phys_base)
+		return KW_EV_ILLEGAL;
+	core->budget = budget;
+	unsigned event = kw_x64_run(core, state);
+	if (event == KW_EV_SYSCALL && (core->ev.insn == KW_SYSCALL_64 ||
+	    core->ev.insn == KW_SYSCALL_SYSENTER ||
+	    core->ev.insn == KW_SYSCALL_COMPAT))
+		return SYSCALL_ILLUMOS;
+	if (event != KW_EV_GPF || core->ev.insn != 0 || fetch(state->rip) != 0xcd)
+		return event;
+	int vector = fetch(state->rip + 1);
+	if (vector != 0xd2 && !(vector == 0x91 && state->is_compat))
+		return event;
+	state->rip += 2;
+	return vector == 0xd2 ? FASTTRAP_ILLUMOS : SYSCALL_ILLUMOS;
+}
+
 EXPORT(run) unsigned
 run(unsigned budget)
 {
-	if (!cpu->phys_base)
-		return KW_EV_ILLEGAL;
-	cpu->budget = budget;
-	unsigned event = kw_x64_run(cpu, &regs);
-	if (event == KW_EV_SYSCALL && (cpu->ev.insn == KW_SYSCALL_64 ||
-	    cpu->ev.insn == KW_SYSCALL_SYSENTER ||
-	    cpu->ev.insn == KW_SYSCALL_COMPAT))
-		return SYSCALL_ILLUMOS;
-	if (event != KW_EV_GPF || cpu->ev.insn != 0 || fetch(regs.rip) != 0xcd)
-		return event;
-	int vector = fetch(regs.rip + 1);
-	if (vector != 0xd2 && !(vector == 0x91 && regs.is_compat))
-		return event;
-	regs.rip += 2;
-	return vector == 0xd2 ? FASTTRAP_ILLUMOS : SYSCALL_ILLUMOS;
+	return run_on(cpu, &regs, budget);
 }
 
 EXPORT(pc) uint64_t pc(void) { return regs.rip; }
@@ -484,3 +490,7 @@ switch_lwp(unsigned from, unsigned to)
 	regs = saved[to - 1];
 	interrupted = frames[to - 1];
 }
+
+#ifdef SMARTOS_SMP
+#include "boot/secondary.h"
+#endif

@@ -297,6 +297,22 @@ switch_to(unsigned to, int park)
 	return to + 1;
 }
 
+/* Only lend an inactive, runnable register set. The dispatcher cannot
+ * re-enter this kernel until both CPUs have returned from user mode. */
+__attribute__((export_name("readyPeer")))
+unsigned
+ready_peer(void)
+{
+	if (curproc->p_lwprcnt < 2)
+		return 0;
+	struct context *slots = groups[boot_slot].slots;
+	for (unsigned id = 1; id <= curproc->p_lwpid; id++)
+		if (id != curthread->t_tid && slots[id - 1].state == READY &&
+		    !slots[id - 1].error)
+			return id;
+	return 0;
+}
+
 /* Switch at explicit scheduling points. A zero result means there is
  * no other runnable LWP. Keep the current context intact in that case. */
 __attribute__((export_name("switchLwp")))

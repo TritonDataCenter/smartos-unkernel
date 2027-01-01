@@ -156,7 +156,7 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
         else if (error) vm.result32(error);
         const before = vm.count();
         const start = sys?.userTime && sys.monotonic();
-        event = vm.run(1_000_000);
+        event = vm.runPair ? vm.runPair(sys, 1_000_000) : vm.run(1_000_000);
         if (sys?.userTime) sys.userTime(sys.monotonic() - start);
         instructions += vm.count() - before;
         args = event !== 256 ? [] : app.wide ? amd64Args(vm) :
@@ -173,7 +173,14 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
             await runtime.commandProgress(instructions - origin, consoleText(sys));
             nextProgress = instructions - origin + progressInterval;
         }
-        if (event === 0) continue;
+        if (event === 0) {
+            if (vm.runPair) {
+                const from = Number(sys.identity(164));
+                const to = sys.switchLwp(0);
+                if (to) vm.switchLwp(from, to);
+            }
+            continue;
+        }
         if (event === 256) sys?.procPages?.(vm.mappedPages());
         trace?.(event, Number(vm.ax()), args, vm);
         if (event === 256 && vm.ax() === 247n) socketRequests++;

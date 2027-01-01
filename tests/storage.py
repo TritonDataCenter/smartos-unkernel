@@ -8,9 +8,12 @@ from threading import Thread
 from tempfile import TemporaryDirectory
 
 from playwright.sync_api import expect, sync_playwright
+from isolated_server import IsolatedHandler
 
 archive = Path(os.environ['PI']).resolve(strict=True)
-handler = partial(SimpleHTTPRequestHandler, directory='build/site')
+pair = os.environ.get('CPUS') == '2'
+isolated = pair and os.environ.get('ISOLATE', '1') == '1'
+handler = partial(IsolatedHandler if isolated else SimpleHTTPRequestHandler, directory='build/site')
 
 
 def boot(context, url, attach=True):
@@ -23,6 +26,9 @@ def boot(context, url, attach=True):
         page.locator('#done').click()
     page.locator('input[type=file]').set_input_files(archive)
     expect(page.locator('#command')).to_be_visible(timeout=30000)
+    if pair:
+        active = isolated and os.environ.get('BROWSER', 'chromium') == 'chromium'
+        expect(page.locator('#steps')).to_contain_text('2 x86 workers' if active else '1 x86 worker')
     print(page.locator('#diskStatus').text_content())
     return page
 
@@ -44,6 +50,8 @@ with TemporaryDirectory() as profile, ThreadingHTTPServer(('127.0.0.1', 0), hand
         engine = os.environ.get('BROWSER', 'chromium')
         context = playwright[engine].launch_persistent_context(profile)
         url = f'http://127.0.0.1:{server.server_port}/'
+        if pair:
+            url += '?cpus=2'
         disk = '/dev/dsk/c0t0d0'
         raw = '/dev/rdsk/c0t0d0'
         first = boot(context, url)

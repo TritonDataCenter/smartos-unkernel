@@ -263,6 +263,7 @@ function run(interactive = false) {
                 markStartup(false);
                 const mode = diagnostic ? 'boot diagnostics' : 'standalone session';
                 const isa = data.bits === 64 ? 'amd64' : 'i386';
+                if (data.cpuMode) step(data.cpuMode);
                 step('Korn shell · ' + isa + ' · ' + mode);
             }
             $('state').textContent = 'Shell ready';
@@ -274,7 +275,8 @@ function run(interactive = false) {
     };
     arm();
     stop = finish;
-    worker.postMessage({file, shell: interactive, heap, wispUrl, dataDisk});
+    const pair = new URLSearchParams(location.search).get('cpus') === '2';
+    worker.postMessage({file, shell: interactive, heap, wispUrl, dataDisk, pair});
 }
 
 function cancelTransfer(message = '') {

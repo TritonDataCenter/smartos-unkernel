@@ -110,7 +110,8 @@ function stack(vm, app, linker, program, argv, environment) {
     const env = strings(environment ?? initialEnvironment(program));
     const path = argv[0] === program ? args[0] : strings([program])[0];
     last.set(new TextEncoder().encode('i86pc\0'), platform % PAGE);
-    crypto.getRandomValues(last.subarray(PAGE - 16));
+    // getRandomValues rejects views over shared WebAssembly memory.
+    last.set(crypto.getRandomValues(new Uint8Array(16)), PAGE - 16);
     const words = [
         args.length, ...args, 0, ...env, 0, // argc, argv, environment
         3, app.phdr, 4, app.phsize, 5, app.count, 6, PAGE, 7, BASE, 8, 0, 9, app.entry,
