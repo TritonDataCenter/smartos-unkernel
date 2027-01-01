@@ -6,6 +6,30 @@ const chunk = 256 * 1024;
 const create = 0x501; // illumos O_WRONLY | O_CREAT | O_EXCL
 const encoder = new TextEncoder();
 
+function validateName(name) {
+    if (typeof name !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(name))
+        throw Error('File names must start with a letter or digit and use up to 100 ASCII letters, digits, dots, underscores or hyphens.');
+}
+
+// Synchronous under the terminal scheduler lock. Copy each chunk before
+// reusing the prompt's scratch buffer, including in shared-memory builds.
+export function exportFile(sys, name) {
+    validateName(name);
+    const path = encoder.encode('/var/tmp/' + name + '\0');
+    const buffer = new Uint8Array(sys.memory.buffer, Number(sys.completionBuffer()), 65536);
+    const parts = [];
+    for (let offset = 0; offset <= 8 * MiB; offset += buffer.length) {
+        buffer.set(path);
+        const n = sys.exportChunk(offset);
+        if (n === -2) throw Error('File not found in /var/tmp.');
+        if (n === -27) throw Error('Choose a file up to 8 MiB.');
+        if (n < 0 || n > buffer.length) throw Error('Choose a readable regular file in /var/tmp.');
+        if (n) parts.push(buffer.slice(0, n));
+        if (n < buffer.length) return new Blob(parts, {type: 'application/octet-stream'});
+    }
+    throw Error('Choose a file up to 8 MiB.');
+}
+
 export function validateFiles(files, heapMiB) {
     if (!Array.isArray(files) && !(typeof FileList !== 'undefined' && files instanceof FileList))
         throw Error('Choose files to copy to /var/tmp.');
@@ -20,8 +44,7 @@ export function validateFiles(files, heapMiB) {
         if (!(file instanceof Blob) || !Number.isSafeInteger(file.size) || file.size < 0)
             throw Error('Choose a local file.');
         const {name} = file;
-        if (typeof name !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(name))
-            throw Error('File names must start with a letter or digit and use up to 100 ASCII letters, digits, dots, underscores or hyphens.');
+        validateName(name);
         if (names.has(name)) throw Error('Duplicate file name ' + name + '.');
         names.add(name);
         total += file.size;

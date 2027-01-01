@@ -1,4 +1,4 @@
-import {stageFiles} from './stage.mjs';
+import {stageFiles, exportFile} from './stage.mjs';
 import {wisp} from '../wisp.mjs';
 import {jsonBody} from '../desktop/guest-url.mjs';
 import {start, formatBoot, cachedDisk} from './start.mjs';
@@ -112,6 +112,19 @@ self.onmessage = async ({data}) => {
         if (runtime?.canStop && !pending) {
             runtime.interrupted = interrupt === 'suspend' ? 'suspend' : true;
             wake?.();
+        }
+        return;
+    }
+    if (data.download) {
+        const {id, name} = data.download;
+        try {
+            const read = sys => exportFile(sys, name);
+            const blob = pending && runtime?.kernel && (runtime.terminals ?
+                await runtime.terminals.inspect(0, read) : read(runtime.kernel));
+            if (!blob) throw Error('Wait for the main shell prompt and try again.');
+            postMessage({download: {id, name, blob}});
+        } catch (error) {
+            postMessage({download: {id, error: error.message}});
         }
         return;
     }

@@ -327,6 +327,37 @@ static char names[65536];
 __attribute__((export_name("completionBuffer")))
 uintptr_t completion_buffer(void) { return (uintptr_t)names; }
 
+/* At an idle prompt, copy one regular tmpfs file through the same
+ * scratch buffer. No descriptor or user mapping survives a call. */
+__attribute__((export_name("exportChunk")))
+int
+export_chunk(unsigned offset)
+{
+	const char prefix[] = "/var/tmp/";
+	if (strnlen(names, MAXPATHLEN) >= MAXPATHLEN ||
+	    strncmp(names, prefix, sizeof (prefix) - 1))
+		return -EINVAL;
+	const char *leaf = names + sizeof (prefix) - 1;
+	if (!*leaf || *leaf == '.' || strchr(leaf, '/'))
+		return -EINVAL;
+	struct stat64_32 st;
+	int err = ram_stat(names, NULL, &st);
+	if (err)
+		return -err;
+	if (!S_ISREG(st.st_mode) || boot_mode_access(st.st_uid, st.st_gid, st.st_mode, 4, 1))
+		return -EACCES;
+	if (st.st_size > 8 * 1024 * 1024)
+		return -EFBIG;
+	ramfile_t *file;
+	err = ram_open(names, 0, 0, &file);
+	if (err)
+		return -err;
+	size_t pos = offset;
+	int n = ram_copy(file, &pos, names, sizeof (names));
+	ram_close(file);
+	return n;
+}
+
 __attribute__((export_name("completionLookup")))
 int
 completion_lookup(int directory)

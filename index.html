@@ -167,6 +167,12 @@ imgadm list</pre>
 zfs clone zones/2f1dc911-6401-4fa4-8e9d-67ea2e39c271@final zones/guest
 cat /zones/guest/root/etc/release</pre>
 </details>
+<h3>Save a file from the shell</h3>
+<p>At the main shell prompt, put a regular file up to 8 MiB in <code>/var/tmp</code>. For example, run <code>uname -a &gt; /var/tmp/system.txt</code>.</p>
+<label for="guestFile">/var/tmp/</label><input id="guestFile" placeholder="system.txt" maxlength="101" autocomplete="off">
+<button id="prepareFile" disabled>Prepare download</button>
+<p id="saveStatus" role="status"></p>
+<a id="saveFile" hidden>Download file</a>
 </section>
 <h3>Configure a zone</h3>
 <p>Once the pool is mounted, create an alternate configuration root on a fresh disk. Run the first line only once. The zone stays configured and does not run.</p>
@@ -291,6 +297,7 @@ zvolctl read 0 5</pre>
 <p><strong>Image transfers.</strong> A child process waiting for image data can now drain its input before timer threads put the sender to sleep.</p>
 <p><strong>Import cleanup.</strong> After a failed image import, <code>imgadm</code> can delete its empty temporary ZFS dataset so a retry can reuse the name. A dataset with files is preserved.</p>
 <p><strong>ZFS rename.</strong> Rename a filesystem or its snapshot with <code>zfs rename</code>. You can now move a received image into place and clone its <code>@final</code> snapshot.</p>
+<p><strong>File downloads.</strong> Open Storage to save a file from <code>/var/tmp</code> without restarting. The limit is 8 MiB per file.</p>
 <p><strong>SmartOS image files.</strong> Mount modern ZPL v5 clones read-only. Read relative links such as <code>root/etc/hosts</code> inside the same dataset with <code>cat</code>. Inspect the target with <code>readlink</code>. Running a zone still requires more work.</p>
 <p><strong>Large ZFS streams.</strong> The receiver gets more execution time as data arrives. A tool-level test received the full base-64-lts stream and verified the snapshot after restart. The full base image passed an import in Node with a local Wisp test source and a 512 MiB heap. Live relay testing is still in progress.</p>
 <p><strong>ZFS receive.</strong> Use <code>zfs receive -u zones/target &lt;/tmp/stream</code> with a trusted full filesystem stream, or pipe a decompressor into the command. Full base image installation remains in progress.</p>

@@ -50,7 +50,32 @@ function installExample(files) {
     return 'imgadm install -m /var/tmp/' + manifest.name + ' -f /var/tmp/' +
         dataset.name + '\nimgadm list';
 }
+const guestFile = $('guestFile'), prepare = $('prepareFile'), save = $('saveFile');
+let downloadId = 0;
+function clearDownload() {
+    downloadId++;
+    if (!save.hidden) URL.revokeObjectURL(save.href);
+    save.hidden = true;
+    save.removeAttribute('href');
+    $('saveStatus').textContent = '';
+    prepare.disabled = !prepare.onclick || !guestFile.value;
+}
+guestFile.oninput = clearDownload;
+function receiveFile({id, name, blob, error}) {
+    if (id !== downloadId) return;
+    prepare.disabled = false;
+    if (error) {
+        $('saveStatus').textContent = error;
+        return;
+    }
+    save.download = name;
+    save.href = URL.createObjectURL(blob);
+    save.textContent = 'Download ' + name + ' (' + blob.size + ' bytes)';
+    save.hidden = false;
+}
 function resetFiles() {
+    guestFile.value = '';
+    clearDownload();
     selected = [];
     install.textContent = sessionExample;
     $('copyFiles').disabled = true;
@@ -181,6 +206,8 @@ function run(interactive = false, batch = []) {
         interrupt.hidden = true;
         interrupt.onclick = null;
         preview.connect();
+        prepare.onclick = null;
+        clearDownload();
         worker.terminate();
         if (networkError.hidden) networkStatus();
         inspect.hidden = true;
@@ -236,6 +263,7 @@ function run(interactive = false, batch = []) {
     worker.onerror = event => fail(event.message || 'Could not load the startup worker.');
     worker.onmessage = ({data}) => {
         if (data.preview) return preview.receive(data.preview);
+        if (data.download) return receiveFile(data.download);
         if (data.compat) return limitHeap();
         if (data.diskError) {
             diskError.hidden = false;
@@ -346,6 +374,15 @@ function run(interactive = false, batch = []) {
             clearTimeout(timer);
             if (form.hidden) {
                 markStartup(false);
+                if (interactive && !diagnostic) {
+                    prepare.onclick = () => {
+                        clearDownload();
+                        prepare.disabled = true;
+                        $('saveStatus').textContent = 'Reading file…';
+                        worker.postMessage({download: {id: downloadId, name: guestFile.value}});
+                    };
+                    clearDownload();
+                }
                 if (batch.length) {
                     step('Copied to /var/tmp · ' + batch.map(f => f.name).join(', '));
                     batch = [];

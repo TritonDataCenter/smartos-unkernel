@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {closeSync, openSync, readFileSync, readSync} from 'node:fs';
 import {guest} from '../exec.mjs';
 import {start} from '../boot/start.mjs';
-import {stageFiles, validateFiles} from '../boot/stage.mjs';
+import {stageFiles, validateFiles, exportFile} from '../boot/stage.mjs';
 
 const file = name => new File([], name);
 
@@ -67,6 +67,11 @@ for (const suffix of ['', '32']) {
         runtime.enter = async (sys, ...args) => {
             const data = new Input([bytes], 'data.bin');
             await stageFiles(vm, sys, [data, file('empty')], 16);
+            assert.throws(() => exportFile(sys, '../etc/passwd'), /File names/);
+            assert.throws(() => exportFile(sys, 'missing'), /not found/);
+            assert.equal(exportFile(sys, 'empty').size, 0);
+            const copy = exportFile(sys, 'data.bin');
+            assert.deepEqual(new Uint8Array(await copy.arrayBuffer()), bytes);
             assert.deepEqual(slices, [[0, 262144], [262144, 524288], [524288, bytes.length]]);
             assert.equal(vm.load8(4096), -1);
             await assert.rejects(stageFiles(vm, sys, [file('earlier'), file('data.bin')], 16), /already exists/);

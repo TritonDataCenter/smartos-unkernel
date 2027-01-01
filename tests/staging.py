@@ -45,6 +45,27 @@ def exercise(page, root):
     expect(output).to_contain_text('hello guest', timeout=20000)
     expect(output).to_contain_text('524288', timeout=20000)
     expect(command).to_be_enabled()
+    command.fill('mkdir /var/tmp/folder && cp /var/tmp/data.bin /var/tmp/out.bin && '
+                 'dd if=/dev/zero of=/var/tmp/large bs=1 count=1 seek=8388608')
+    command.press('Enter')
+    expect(command).to_be_enabled(timeout=20000)
+    page.locator('#storage').click()
+    name = page.locator('#guestFile')
+    link = page.locator('#saveFile')
+    for bad, reason in [('../escape', 'File names'), ('missing', 'not found'), ('folder', 'regular file'), ('large', '8 MiB')]:
+        name.fill(bad)
+        page.locator('#prepareFile').click()
+        expect(page.locator('#saveStatus')).to_contain_text(reason)
+        expect(link).to_be_hidden()
+    name.fill('out.bin')
+    page.locator('#prepareFile').click()
+    with page.expect_download() as download:
+        link.click()
+    assert download.value.suggested_filename == 'out.bin'
+    assert download.value.path().read_bytes() == second.read_bytes()
+    name.fill('next.bin')
+    expect(link).to_be_hidden()
+    page.locator('#close').click()
     page.locator('#restart').click()
     expect(command).to_be_focused(timeout=60000)
     command.fill('ls /var/tmp/sample.txt')
@@ -64,7 +85,7 @@ with ThreadingHTTPServer(('127.0.0.1', 0), handler) as server, sync_playwright()
         with TemporaryDirectory() as folder:
             exercise(page, Path(folder))
         assert not errors, errors
-        print(browser.version, 'verified file selection, copy and restart')
+        print(browser.version, 'verified file selection, copy, binary download and restart')
         browser.close()
     finally:
         server.shutdown()

@@ -290,6 +290,14 @@ the selected kernel heap, up to 512 MiB total. Use unique names of up to
 100 ASCII letters, digits, dots, underscores and hyphens starting with a
 letter or digit. Closing Settings discards the selection.
 
+To save a file without rebooting, write it to /var/tmp in the running
+shell, for example `uname -a > /var/tmp/system.txt`. At the main prompt
+open Storage, enter `system.txt` and choose **Prepare download**. Click
+the download link to save that copy. Editing the name, closing Settings
+or restarting discards the link. This reads a single regular file up to
+8 MiB with the same name rules as uploads. Copy a file from a mounted
+dataset into /var/tmp first.
+
 For an offline install in the Rust shell, select a 512 MiB heap, attach
 a disposable ZFS disk and copy the manifest and dataset together. Create
 the zones pool once on a blank disk. Adjust the names as needed.
