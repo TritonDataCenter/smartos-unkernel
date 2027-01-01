@@ -116,8 +116,10 @@ the CPU switch counter and queue depth. A worker error rejects the run.
 
 The /dev/eventfd counter supports nonblocking 64-bit reads and writes,
 semaphore mode and readiness queries. Polling covers regular files,
-counters, /dev/null and a single console input descriptor. A finite
-timeout suspends this worker. Other poll combinations can return ENOTSUP.
+counters, /dev/null and console descriptors. This includes the Rust runtime's
+zero-timeout check of stdin, stdout and stderr for closed descriptors.
+An indefinite console input wait requires a single stdin descriptor.
+A finite timeout suspends this worker. Other poll combinations can return ENOTSUP.
 Try `curl -sS file:///etc/release` for a guest-local transfer.
 
 Guest clock_gettime reads wall, monotonic and thread user time. gettimeofday

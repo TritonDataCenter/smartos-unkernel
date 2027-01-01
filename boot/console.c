@@ -182,17 +182,8 @@ console_input(uint32_t addr, unsigned count)
 	return count;
 }
 
-__attribute__((export_name("pollInput")))
 int
-poll_input(uint32_t addr)
+console_events(void)
 {
-	struct pollfd p;
-	if (copyin((void *)(uintptr_t)addr, &p, sizeof (p)))
-		return -EFAULT;
-	if (p.fd != 0 || !(p.events & (POLLIN | POLLRDNORM)))
-		return -ENOTSUP;
-	if (head == tail && !eof)
-		return -EAGAIN;
-	p.revents = p.events & (POLLIN | POLLRDNORM);
-	return copyout(&p, (void *)(uintptr_t)addr, sizeof (p)) ? -EFAULT : 1;
+	return POLLOUT | ((head != tail || eof) ? POLLIN | POLLRDNORM : 0);
 }

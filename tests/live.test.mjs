@@ -1674,6 +1674,26 @@ test('standalone shell mounts /usr for real guest text utilities', pi, async () 
     assert.ok(result.execs.some(e => e.name === '/usr/bin/grep'));
 });
 
+test('poll validates standard descriptors together even with no requested events', pi, async () => {
+    const {vm} = guest(cpu);
+    const list = new Int32Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 6);
+    await run({vm, enter({fileCall, pollFiles}) {
+        // Each little-endian pollfd contains an int fd and two short masks.
+        list.set([0, -65536, 1, -65536, 2, -65536]);
+        assert.equal(pollFiles(4096, 3, 1), 0);
+        assert.deepEqual([...list], [0, 0, 1, 0, 2, 0]);
+        list[1] = 1;
+        list[3] = 4;
+        assert.equal(pollFiles(4096, 3, 1), 1);
+        assert.deepEqual([...list], [0, 1, 1, 4 | (4 << 16), 2, 0]);
+        assert.equal(fileCall(6, 2), 0);
+        list[3] = 0;
+        assert.equal(pollFiles(4096, 3, 1), 1);
+        assert.equal(list[5], 0x20 << 16); // POLLNVAL
+        assert.equal(pollFiles(4096, 1, 0), -11); // wait for console input
+    }});
+});
+
 test('guest random devices support nonblocking reads, dup and poll', pi, async () => {
     const {vm} = guest(cpu);
     const page = new Uint8Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);

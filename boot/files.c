@@ -166,7 +166,7 @@ console_fd(unsigned fd)
 	return valid(fd) && S_ISCHR(files[fd]->st.st_mode) && files[fd]->st.st_rdev == 1;
 }
 
-extern int poll_input(uint32_t);
+extern int console_events(void);
 
 /* A worker retries the complete poll list when Wisp signals activity. */
 __attribute__((export_name("pollFiles")))
@@ -203,11 +203,12 @@ poll_files(uint32_t addr, unsigned count, int timed)
 					events &= ~POLLOUT;
 			} else if (S_ISCHR(f->st.st_mode) && f->st.st_rdev == BOOT_RANDOM) {
 				events = POLLIN | POLLRDNORM;
-			} else if (console_fd(p->fd) && count == 1 && p->fd == 0) {
-				int n = poll_input(addr);
-				if (n != -EAGAIN || !timed)
-					return n;
-				events = POLLOUT;
+			} else if (console_fd(p->fd)) {
+				events = console_events();
+				if (!timed && count == 1 && p->fd == 0 &&
+				    (p->events & (POLLIN | POLLRDNORM)) &&
+				    !(p->events & events))
+					return -EAGAIN;
 			} else if (!f->disk && !S_ISREG(f->st.st_mode) &&
 			    !(S_ISCHR(f->st.st_mode) && f->st.st_rdev == 2)) {
 				return -ENOTSUP;
