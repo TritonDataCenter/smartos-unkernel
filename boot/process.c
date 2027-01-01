@@ -33,7 +33,7 @@ static sess_t session = { .s_sidp = &child_id };
 static struct plock lock;
 static struct as space;
 static zone_t boot_zone = { .zone_id = GLOBAL_ZONEID, .zone_name = "global",
-    .zone_status = ZONE_IS_RUNNING };
+    .zone_status = ZONE_IS_RUNNING, .zone_shares = 1 };
 zone_t *global_zone = &boot_zone;
 
 static struct cred root = { .cr_ref = 2, .cr_zone = &boot_zone };
@@ -255,8 +255,15 @@ process_info(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t 
 				return -EFAULT;
 			return size;
 		}
-		if (a == ZONE_LOOKUP && !b)
-			return boot_zone.zone_id;
+		if (a == ZONE_LOOKUP) {
+			if (!b)
+				return boot_zone.zone_id;
+			char name[ZONENAME_MAX];
+			int err = copyinstr((void *)(uintptr_t)b, name, sizeof (name), NULL);
+			if (err)
+				return -err;
+			return !strcmp(name, boot_zone.zone_name) ? boot_zone.zone_id : -EINVAL;
+		}
 		if (a == ZONE_GETATTR && b == boot_zone.zone_id && c == ZONE_ATTR_NAME) {
 			size_t size = strlen(boot_zone.zone_name) + 1;
 			if (d && e && copyout(boot_zone.zone_name, (void *)(uintptr_t)d,

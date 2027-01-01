@@ -1031,6 +1031,18 @@ can now inspect the attached disk. `iostat` and `vmstat` finish their
 resource probes and stop at `pset`. The bootstrap lacks full CPU and VM
 statistics, per-zone resource counters and additional zones.
 
+### Global zone CPU shares
+
+The guest exposes zone.cpu-shares through rctlsys. The privileged value
+starts at one share, and the fixed system ceiling is 65535. The kernel
+stores the count on the global zone, visible to all guest processes.
+Replacing the allocation requires the effective SYS_RESOURCE privilege.
+There are no other zones competing for fair-share scheduling yet.
+Run the stock rctladm to list the policy and save /etc/rctladm.conf in
+session RAM. The archive stays unchanged. The stock prctl still cannot
+control a second process through /proc, so the resource-mgmt start
+method reports a failure and init proceeds to other service methods.
+
 ### Datalink management
 
 The early global zone implements zone_list and ZONE_ATTR_STATUS.

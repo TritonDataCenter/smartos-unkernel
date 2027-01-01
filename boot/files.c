@@ -871,7 +871,7 @@ ordinary:
 				return -EROFS;
 			if ((b & O_ACCMODE) > O_RDWR)
 				return -EINVAL;
-		} else if (ram_path(name)) {
+		} else if (ram_path(name) || ram_config_write(name, b)) {
 			if ((error = ram_open(name, b, c, &f->ram)) != 0)
 				return -error;
 			(void) ram_stat(NULL, f->ram, &f->st);

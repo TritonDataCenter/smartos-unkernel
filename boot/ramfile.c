@@ -79,6 +79,7 @@ static ramfile_t *find_node(const char *);
 
 #define VOLATILE "/etc/svc/volatile/"
 #define REPOSITORY "/etc/svc/repository.db"
+#define RCTL_CONFIG "/etc/rctladm.conf"
 #define BACKUP_LEAF "repository-boot"
 #define BACKUP "/etc/svc/" BACKUP_LEAF
 static int repository_enabled;
@@ -189,10 +190,21 @@ runtime_file(const char *path)
 
 #define IMGADM "/var/imgadm"
 
+/* rctladm saves its complete configuration after listing controls.
+ * Reads still see the archive until this session writes a replacement. */
+int
+ram_config_write(const char *path, int flags)
+{
+	return !strcmp(path, RCTL_CONFIG) &&
+	    (flags & (O_CREAT | O_TRUNC | O_ACCMODE | O_EXCL)) == (O_CREAT | O_TRUNC | O_WRONLY);
+}
+
 int
 ram_path(const char *path)
 {
 	const char *leaf;
+	if (!strcmp(path, RCTL_CONFIG))
+		return find_node(path) != NULL;
 	if (repository_path(path) || ram_mounted(path))
 		return 1;
 	if (runtime_file(path))
@@ -277,7 +289,7 @@ ram_touch(ramfile_t *f, uint32_t addr)
 int
 ram_open(const char *name, int flags, int mode, ramfile_t **handle)
 {
-	if (curproc->p_cred->cr_uid && (repository_path(name) ||
+	if (curproc->p_cred->cr_uid && (repository_path(name) || !strcmp(name, RCTL_CONFIG) ||
 	    (runtime_file(name) && (flags & (O_CREAT | O_TRUNC | O_ACCMODE)))))
 		return EACCES;
 	ramfile_t *f = find_node(name);
@@ -458,6 +470,8 @@ ram_remove(const char *path, const char *dest)
 		return EROFS;
 	if (dest && ram_device(path) != ram_device(dest))
 		return EXDEV;
+	if (!strcmp(path, RCTL_CONFIG) || (dest && !strcmp(dest, RCTL_CONFIG)))
+		return EROFS;
 	if ((runtime_file(path) || repository_path(path) || (dest && repository_path(dest))) &&
 	    curproc->p_cred->cr_uid)
 		return EACCES;

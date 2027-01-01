@@ -5,7 +5,7 @@
 const addressArgs = {
     3:[1,2], 4:[1,2], 5:[0], 10:[0], 12:[0], 15:[0], 16:[0], 17:[0],
     18:[0,1], 28:[1], 33:[0], 43:[0], 45:[1], 57:[0], 59:[0,1,2], 64:[1,3], 66:[1,2], 67:[1,2],
-    68:[1], 69:[1], 80:[0], 81:[1,2], 88:[0,1], 89:[0,1], 90:[0,1,2], 95:[1,2], 96:[0], 97:[0,1],
+    68:[1], 69:[1], 74:[1,2,3,4], 80:[0], 81:[1,2], 88:[0,1], 89:[0,1], 90:[0,1,2], 95:[1,2], 96:[0], 97:[0,1],
     98:[1,2], 99:[1], 100:[1], 102:[1], 103:[0,1], 104:[1], 105:[0], 107:[2],
     113:[0], 115:[0,1,5], 116:[0,1], 117:[0,1], 126:[0,1],
     127:[2,3,4], 128:[1], 129:[1], 131:[0,1], 134:[0,1], 135:[0], 139:[1,2],
@@ -24,7 +24,7 @@ export function amd64Args(vm) {
     const args = Array.from({length: 6}, (_, i) => vm.arg64(i));
     const call = Number(vm.ax());
     const positions = call === 201 ? doorAddresses[Number(BigInt.asUintN(32, args[5]))] :
-        addressArgs[call];
+        call === 227 && BigInt.asUintN(32, args[0]) === 6n ? [1] : addressArgs[call];
     if (positions?.some(i => args[i] < 0n || args[i] > 0xffffffffn)) return;
     return args.map(value => Number(BigInt.asUintN(32, value)));
 }
@@ -35,6 +35,9 @@ export function processCall(vm, sys, args, top, size) {
     const [a, b, c] = args;
     const call = Number(vm.ax());
     switch (call) {
+        case 74:
+            vm.result32(sys.resourceControl(...args));
+            break;
         case 43: // times
             vm.result64(sys.times(a));
             break;

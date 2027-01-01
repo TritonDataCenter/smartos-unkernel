@@ -2164,6 +2164,53 @@ test('positioned reads preserve shared offsets and retain the high word of pread
     assert.match(result.output, /ascii text/i);
 });
 
+test('CPU shares persist across guest processes and require resource privilege', pi, async () => {
+    const {vm} = guest(cpu);
+    const page = new Uint8Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
+    const view = new DataView(page.buffer, page.byteOffset, page.length);
+    page.set(new TextEncoder().encode('zone.cpu-shares\0'));
+    page.set(new TextEncoder().encode('global\0'), 64);
+    await run({vm, enter(sys) {
+        const ctl = sys.resourceControl;
+        assert.equal(sys.processInfo(227, 6, 4160), 0);
+        assert.equal(sys.processInfo(227, 6, 4096), -22);
+        assert.equal(sys.processInfo(227, 6, 8192), -14);
+        assert.equal(ctl(2, 0, 0, 0, 0), 16);
+        assert.equal(ctl(2, 0, 8192, 0, 16), -14);
+        assert.equal(ctl(0, 4160, 0, 4352), -22);
+        assert.equal(ctl(0, 4096, 0, 4352), 0);
+        assert.equal(view.getBigUint64(256, true), 1n);
+        assert.equal(ctl(0, 4096, 4352, 4608, 0, 1), 0);
+        assert.equal(view.getBigUint64(512, true), 65535n);
+        assert.equal(ctl(0, 4096, 4608, 4608, 0, 1), -2);
+        const replace = () => ctl(1, 4096, 4352, 4608, 0, 2);
+        assert.equal(replace(), -22);
+        page.copyWithin(512, 256, 304);
+        view.setBigUint64(512, 65536n, true);
+        assert.equal(replace(), -22);
+        view.setBigUint64(512, 256n, true);
+        assert.equal(sys.fork32(0, 0), 2);
+        assert.equal(replace(), 0);
+        sys.finishChild(0);
+        assert.equal(replace(), -2);
+        assert.equal(ctl(0, 4096, 0, 4352, 0, 2), 0);
+        assert.equal(view.getBigUint64(256, true), 256n);
+        assert.equal(sys.methodCred(141, 15), 0);
+        assert.equal(replace(), -13);
+    }});
+});
+
+test('stock rctladm walks the configured zone controls and saves a volatile file', pi, async () => {
+    const runtime = guest(cpu, undefined, ['/sbin/sh', '-c',
+        'rctladm && cat /etc/rctladm.conf']);
+    runtime.mountUsr = true;
+    const {result} = await run(runtime, 128);
+    assert.equal(result.exitCode, 0, result.output);
+    assert.deepEqual(result.failures, []);
+    assert.match(result.output, /^zone\.cpu-shares\s+syslog=n\/a/m);
+    assert.match(result.output, /^zone\.cpu-shares=none$/m);
+});
+
 test('tmpfs boot mounts reject unsupported options, duplicate mounts and cross-device moves', pi, async () => {
     const {vm} = guest(cpu);
     const page = new Uint8Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
