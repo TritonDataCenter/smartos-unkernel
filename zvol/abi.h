@@ -54,6 +54,7 @@ extern void *dmu_objset_pool(objset_t *);
 extern void txg_wait_synced(void *, u64);
 
 extern int open(const char *, int, ...), close(int), ioctl(int, int, ...);
+extern long read(int, void *, u64), lseek(int, long, int);
 extern long write(int, const void *, u64);
 extern int strncmp(const char *, const char *, u64);
 extern int strcmp(const char *, const char *);

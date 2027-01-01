@@ -23,7 +23,7 @@ stub libzpool kernel_init kernel_fini spa_create spa_import spa_export \
     dmu_write dmu_read txg_wait_synced zap_create_claim zap_update zap_lookup
 stub libnvpair nvlist_alloc nvlist_add_string nvlist_add_uint64 nvlist_add_nvlist \
     nvlist_add_nvlist_array nvlist_lookup_uint64 nvlist_lookup_nvlist nvlist_lookup_string
-stub libc _exit open close ioctl write strlen strlcat strcmp strncmp dlsym _thr_create
+stub libc _exit open close ioctl read lseek write strlen strlcat strcmp strncmp dlsym _thr_create
 stub libzutil zpool_read_label
 "$cc" --target=x86_64-unknown-illumos -Wall -Wextra -Werror -O2 -ffreestanding \
     -fno-stack-protector -c zvol/main.c -o "$out/main.o"

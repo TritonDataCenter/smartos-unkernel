@@ -52,7 +52,7 @@ with TemporaryDirectory() as profile, ThreadingHTTPServer(('127.0.0.1', 0), hand
     try:
         engine = os.environ.get('BROWSER', 'chromium')
         context = playwright[engine].launch_persistent_context(profile)
-        url = f'http://127.0.0.1:{server.server_port}/'
+        url = os.environ.get('SITE', f'http://127.0.0.1:{server.server_port}/')
         if pair:
             url += '?cpus=2'
         disk = '/dev/dsk/c0t0d0'
@@ -101,6 +101,14 @@ with TemporaryDirectory() as profile, ThreadingHTTPServer(('127.0.0.1', 0), hand
             assert 'clone=0' in command(volume, 'zvolctl clone first dev; echo clone=$?')
             assert 'SmartOS' in command(volume, 'zvolctl -c dev read 8189 7')
             assert 'write=0' in command(volume, 'zvolctl -c dev write 8189 changed; echo write=$?')
+            # Use a real binary excerpt with embedded NULs at the maximum
+            # transfer size. Leave a sentinel outside the unaligned write.
+            sample = 'dd if=/usr.lgz of=/tmp/sample bs=16384 count=64'
+            assert 'load=0' in command(volume, sample + ' && zvolctl load 8196 /tmp/sample; echo load=$?')
+            assert 'Cannot open input' in command(volume, 'zvolctl load 8189 /tmp/absent')
+            assert 'seekable' in command(volume, 'zvolctl load 8189 /dev/null')
+            assert 'seekable' in command(volume, 'echo x >> /tmp/sample; zvolctl load 8189 /tmp/sample')
+            assert 'within the 64 MiB volume' in command(volume, 'zvolctl read 8196 1048577')
             assert 'labels = 0 1 2 3' in command(volume, f'zdb -l {disk}')
             assert 'SmartOS' in command(reopened, read)
             context.close()
@@ -110,6 +118,9 @@ with TemporaryDirectory() as profile, ThreadingHTTPServer(('127.0.0.1', 0), hand
             names = command(volume, 'zvolctl snapshots').splitlines()[1:-1]
             assert sorted(names) == ['first', 'second'], names
             assert command(volume, 'zvolctl clones').splitlines()[1:-1] == ['dev\tzones/browser@first']
+            restore = 'zvolctl read 8196 1048576 > /tmp/restored'
+            assert 'match=0' in command(volume, sample + ' && ' + restore +
+                                        ' && cmp /tmp/restored /tmp/sample; echo match=$?')
             assert 'Clone already exists' in command(volume, 'zvolctl clone second dev')
             assert 'Clone not found' in command(volume, 'zvolctl -c missing write 8189 failure')
             assert 'changed' in command(volume, 'zvolctl -c dev read 8189 7')

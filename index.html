@@ -168,6 +168,7 @@ ping ::1</pre></section>
 </section>
 <section id="changes" hidden><h2>What’s new</h2>
 <h3>January 1, 2027</h3>
+<p><strong>Binary volume transfers.</strong> Use <code>zvolctl load OFFSET FILE</code> to write up to 1 MiB. Save the offset and file size for <code>zvolctl read OFFSET SIZE &gt; /tmp/restored</code>. This replaces bytes at the selected offset.</p>
 <p><strong>Streaming pipelines.</strong> Commands now take turns reading and writing when a pipe fills. Try <code>cat /lib/libc.so.1 | wc -c</code>. Stop or Ctrl+C interrupts the foreground pipeline.</p>
 <p><strong>Guest HTTP preview.</strong> At the shell prompt, open Settings → Network and choose Prepare preview. Press Enter to serve a page with SmartOS netcat and see it in the Preview tab.</p>
 <p><strong>Writable clones.</strong> Once you have a snapshot named first, run <code>zvolctl clone first dev</code>. List origins with <code>zvolctl clones</code> and write to your copy with <code>zvolctl -c dev write 0 hello</code>. Clones retain their origin and cannot yet be deleted.</p>

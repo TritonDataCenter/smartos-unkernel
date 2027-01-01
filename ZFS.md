@@ -16,11 +16,38 @@ Creation requires a dedicated disk with zero extents and no writes this
 session. It creates the pool zones and the 64 MiB volume zones/browser.
 Subsequent commands import the pool from its label, check the layout and
 volume size, and access the data object by decimal byte offset. Reads take
-a byte count. Writes take a text argument. Each operation accepts 1–8192
-bytes within the volume. Writes wait for transaction group sync. Successful
+a byte count. Use `write` for text or `load` for a guest file. Each
+operation accepts 1 byte to 1 MiB within the volume. Writes wait for transaction group sync. Successful
 commands export the pool before returning. Wait for the shell prompt before
 closing the tab. This exposes volume bytes only. There is no mounted ZFS
 filesystem, persistent kernel pool or support for zone datasets.
+
+## Saving guest files
+
+On a disposable volume, save a binary file from the guest. Record the
+byte count from `wc` and the starting offset. The helper writes the
+file bytes directly to the volume in a single DMU transaction. It stores
+no filename, byte count or other metadata. Overlapping writes replace
+earlier data. A shorter write leaves bytes beyond its end untouched.
+
+    wc -c /usr/bin/cmp
+    zvolctl load 65536 /usr/bin/cmp
+
+After reopening the same disk, read the saved bytes into a new file in
+the guest's temporary directory. This example computes the length from
+the unchanged boot image. Redirect binary output to a file.
+
+    count=$(wc -c < /usr/bin/cmp)
+    zvolctl read 65536 $count > /tmp/restored
+    cmp /usr/bin/cmp /tmp/restored && echo match
+
+`load` checks the input size and reads it completely before importing
+the pool. Use a seekable file of at most 1 MiB. A missing, empty or
+oversized input leaves the disk untouched. You can also save a standard
+tar archive made with the guest's `pax -wf /tmp/backup.tar note other`.
+Use `wc -c /tmp/backup.tar` to record its length. After restoring the
+archive, inspect it with `tar tf /tmp/restored`. Files in `/tmp` remain
+temporary until explicitly copied to the volume.
 
 ## Volume snapshots
 
@@ -62,7 +89,7 @@ and inspect its origin. These commands use the snapshot example above.
 The first read returns `SmartOS`. After the write, the clone contains
 `changed`, the snapshot still contains `SmartOS` and the live volume
 contains `browser`. Reattach the same disk to access them after restart.
-`-c` selects a clone only for one read or write. Existing disks need no
+`-c` selects a clone for one read, write or load. Existing disks need no
 migration. The helper rejects a missing snapshot, duplicate destination
 or a name that is not a single ZFS component.
 

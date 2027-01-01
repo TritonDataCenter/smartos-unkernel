@@ -235,11 +235,37 @@ transfer(const char *target, u64 offset, u64 len, int put, char *buf)
 	return error;
 }
 
-enum action { CREATE, SNAPSHOT, SNAPSHOTS, CLONE_VOLUME, CLONES, READ, WRITE };
+/* Stage the entire guest file before importing the pool. A missing,
+ * oversized or short input must leave every byte on disk untouched. */
+#define MAX_IO (1UL << 20)
+static char buf[MAX_IO];
+
+static u64
+load_file(const char *path)
+{
+	int fd = open(path, 0);
+	if (fd < 0)
+		fail("Cannot open input file.\n");
+	long len = lseek(fd, 0, 2);
+	if (len < 1 || len > (long)MAX_IO || lseek(fd, 0, 0))
+		fail("Expected a seekable input file of 1 to 1048576 bytes.\n");
+	for (long done = 0; done < len; ) {
+		long n = read(fd, buf + done, len - done);
+		if (n <= 0)
+			fail("Cannot read entire input file.\n");
+		done += n;
+	}
+	close(fd);
+	return len;
+}
+
+enum action { CREATE, SNAPSHOT, SNAPSHOTS, CLONE_VOLUME, CLONES, READ, WRITE, LOAD };
 
 static enum action
 parse(long argc, char **argv, int selected)
 {
+	if (argc == 4 && !strcmp(argv[1], "load"))
+		return LOAD;
 	if (argc == 4 && !strcmp(argv[1], "write"))
 		return WRITE;
 	if ((argc == 4 || (!selected && argc == 5)) && !strcmp(argv[1], "read"))
@@ -258,8 +284,9 @@ parse(long argc, char **argv, int selected)
 	}
 	fail("Usage: zvolctl create | snapshot NAME | snapshots | "
 	    "clone SNAPSHOT CLONE | clones | write OFFSET TEXT | "
-	    "read OFFSET LENGTH [SNAPSHOT]\n"
-	    "       zvolctl -c CLONE read OFFSET LENGTH | write OFFSET TEXT\n");
+	    "load OFFSET FILE | read OFFSET LENGTH [SNAPSHOT]\n"
+	    "       zvolctl -c CLONE read OFFSET LENGTH | write OFFSET TEXT | "
+	    "load OFFSET FILE\n");
 }
 
 void
@@ -272,7 +299,7 @@ run(long argc, char **argv)
 		argv += 2;
 	}
 	enum action op = parse(argc, argv, selected != 0);
-	int put = op == WRITE, get = op == READ;
+	int put = op == WRITE || op == LOAD, get = op == READ;
 	const char *dest = op == CLONE_VOLUME ? argv[3] : selected;
 	static char path[256] = CLONE;
 	if (dest && (zfs_component_namecheck(dest, 0, 0) ||
@@ -285,10 +312,10 @@ run(long argc, char **argv)
 	    strlcat(target, name, sizeof (target)) >= sizeof (target)))
 		fail("Invalid snapshot name.\n");
 	u64 offset = put || get ? number(argv[2]) : 0;
-	u64 len = put ? strlen(argv[3]) : get ? number(argv[3]) : 0;
-	static char buf[8192];
-	if ((put || get) && (!len || len > sizeof (buf) || offset + len > SIZE))
-		fail("Use 1 to 8192 bytes within the 64 MiB volume.\n");
+	u64 len = op == LOAD ? load_file(argv[3]) :
+	    op == WRITE ? strlen(argv[3]) : get ? number(argv[3]) : 0;
+	if ((put || get) && (!len || len > MAX_IO || offset + len > SIZE))
+		fail("Use 1 to 1048576 bytes within the 64 MiB volume.\n");
 
 	int fd = open(DEV, 0);
 	if (fd < 0)
@@ -316,7 +343,7 @@ run(long argc, char **argv)
 			}
 			if (!error)
 				error = transfer(source, offset, len, put,
-				    put ? argv[3] : buf);
+				    op == WRITE ? argv[3] : buf);
 		}
 	}
 	close(fd);
