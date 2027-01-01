@@ -129,22 +129,32 @@ test('standalone shell runs consecutive execs with the packaged JIT', {skip: !pr
     }
 });
 
-test('stock sysinfo generates and reuses a per-boot JSON cache', {skip: !process.env.PI}, async () => {
-    const script = 'sysinfo 2>/tmp/probes && cat /tmp/.sysinfo.json && sysinfo';
+test('guest sysinfo generates and reuses a per-boot JSON cache', {skip: !process.env.PI}, async () => {
+    const browser = process.env.SMARTOS_BROWSER_IMAGE === '1';
+    const script = browser
+        ? 'sysinfo && cat /tmp/.sysinfo.json && sysinfo && sysinfo -u && sysinfo -f'
+        : 'sysinfo 2>/tmp/probes && cat /tmp/.sysinfo.json && sysinfo';
     const runtime = guest(create, undefined, ['/sbin/sh', '-c', script]);
     runtime.mountUsr = true;
+    if (browser) runtime.disk = {size: 4 * 1024 ** 3};
     const fd = openSync(process.env.PI, 'r');
     try {
         const read = (off, dst) => readSync(fd, dst, 0, dst.length, off);
-        const {result} = await start(module('boot'), 128, read, {guest: runtime});
+        const {result} = await start(module('boot'), browser ? 256 : 128, read, {guest: runtime});
         assert.equal(result.exitCode, 0, result.output);
         assert.deepEqual(result.failures, []);
         const report = result.output.slice(0, result.output.indexOf('\n}\n') + 3);
-        assert.equal(result.output, report.repeat(3));
+        assert.equal(result.output, report.repeat(browser ? 4 : 3));
         const info = JSON.parse(report);
         assert.equal(info.Hostname, 'unkernel');
         assert.ok(Number(info['Boot Time']) > 0);
-        assert.equal(info['MiB of Memory'], '128');
+        assert.equal(info['MiB of Memory'], browser ? '256' : '128');
+        if (browser) {
+            assert.equal(info['VM Capable'], false);
+            assert.equal(info['Bhyve Capable'], false);
+            assert.equal(info['CPU Type'], 'amd64');
+            assert.deepEqual(info.Disks, {c0t0d0: {'Size in GB': 4}});
+        }
         assert.equal(info['CPU Online Count'], 1);
     } finally {
         closeSync(fd);

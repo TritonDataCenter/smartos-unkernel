@@ -9,7 +9,7 @@ test('public SmartOS download uses a pinned HTTPS release and rejects unexpected
     const {signal} = new AbortController();
     const get = response => downloadRelease(signal, () => {}, (path, options) => {
         assert.equal(path, rustTools.url);
-        assert.match(path, /^https:\/\/us-central\.manta\.mnx\.io\/.*rust-tools-20270101-59680bf107b2\.tgz$/);
+        assert.match(path, /^https:\/\/us-central\.manta\.mnx\.io\/.*rust-tools-20270101-r2-9f018bb948fc\.tgz$/);
         assert.deepEqual(options, {credentials:'omit', cache:'no-store', referrerPolicy:'no-referrer',
             redirect:'error', signal});
         return response;
@@ -54,7 +54,7 @@ test('the default download yields the locked Rust test archive', {skip: !testIma
     assert.equal(image.size, 389120000);
     const hash = createHash('sha256');
     for await (const bytes of image.stream()) hash.update(bytes);
-    assert.equal(hash.digest('hex'), '59680bf107b26ab06c06f17309b59a6b2a31057d08399fecb547e98316536fdf');
+    assert.equal(hash.digest('hex'), '9f018bb948fcf6393eae747fc7cf4eb896b567be928953cc7b0e417f13d62f7d');
 });
 
 const archive = process.env.SMARTOS_TGZ;

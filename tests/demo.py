@@ -1,4 +1,5 @@
 """Opt-in network test for the pinned public image. Run after make site."""
+import json
 import os
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -26,7 +27,7 @@ with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server, sync_playwright()
         expect(notes).to_contain_text("zvolctl create")
         expect(notes).to_contain_text("imgadm sources")
         expect(notes).to_contain_text("zpool upgrade -v")
-        expect(notes).to_contain_text("sysinfo 2>/tmp/probes")
+        expect(notes).to_contain_text("sysinfo -f")
         expect(notes).to_contain_text("December 31, 2026")
         page.locator("#close").click()
         expect(demo).to_be_in_viewport()
@@ -57,6 +58,19 @@ with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server, sync_playwright()
         expect(page.locator("#machine")).to_be_hidden()
         page.keyboard.press("Escape")
         expect(command).to_be_visible()
+        # Include the entire terminal response, so a warning on stderr
+        # before the JSON also fails the test on a cold cache.
+        before = output.text_content()
+        command.fill("sysinfo")
+        command.press("Enter")
+        expect(command).to_be_enabled(timeout=30000)
+        response = output.text_content()[len(before):]
+        assert response.startswith("sysinfo\n") and response.endswith("smartos# "), response
+        report = json.loads(response[len("sysinfo\n"):-len("smartos# ")])
+        assert report["Live Image"] == "20261227T152814Z"
+        assert report["CPU Type"] == "amd64"
+        assert report["VM Capable"] is False and report["Bhyve Capable"] is False
+        assert report["MiB of Memory"] == "128" and report["Disks"] == {}
         command.fill('ifcon')
         command.press('Tab')
         expect(command).to_have_value('ifconfig ')
@@ -105,7 +119,7 @@ with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server, sync_playwright()
         local = (page.url, 'blob:' + page.url)
         external = [r for r in requests if not r.url.startswith(local)]
         assert external and all(r.method == 'GET' and r.url ==
-            'https://us-central.manta.mnx.io/nick.wilkens@mnxsolutions.com/public/try-smartos/experimental/smartos-browser-only-rust-tools-20270101-59680bf107b2.tgz' for r in external)
+            'https://us-central.manta.mnx.io/nick.wilkens@mnxsolutions.com/public/try-smartos/experimental/smartos-browser-only-rust-tools-20270101-r2-9f018bb948fc.tgz' for r in external)
         print(browser.version, 'verified release download, cancellation and shell commands')
         browser.close()
     finally:

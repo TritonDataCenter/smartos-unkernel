@@ -259,10 +259,11 @@ Open **What’s new** beside the startup heading to read the changelog
 without downloading an image. **Settings → What’s new** opens the same
 notes during a session. Add new entries at the top of #changes in index.html.
 Choose **Download and start shell** for the standalone Korn shell.
-The default fetches the [January 1 Rust tools test image](https://us-central.manta.mnx.io/nick.wilkens@mnxsolutions.com/public/try-smartos/experimental/smartos-browser-only-rust-tools-20270101-59680bf107b2.tgz)
-(223 MiB). This is a disposable browser archive with a locked root password
+The default fetches the [January 1 Rust tools test image](https://us-central.manta.mnx.io/nick.wilkens@mnxsolutions.com/public/try-smartos/experimental/smartos-browser-only-rust-tools-20270101-r2-9f018bb948fc.tgz)
+(222 MiB). This is a disposable browser archive with a locked root password
 and unreleased ZFS changes. Do not install it on a host or use it with
-bhyve. It contains only the boot archive from platform 20261227T152814Z.
+bhyve. It contains the boot archive from platform 20261227T152814Z with
+a browser-specific sysinfo collector.
 The checkbox selects the [official December 7 release](https://us-central.manta.mnx.io/Joyent_Dev/public/SmartOS/20261207T202507Z/index.html)
 (210 MiB). To limit startup memory on
 mobile Safari, the app checks each successive 4 MiB block against its
@@ -877,13 +878,25 @@ files, encryption, partition labels and unmapping are unsupported.
 
 ### Guest statistics
 
-Run `sysinfo` to collect the standalone guest's system report. The stock
-script writes its JSON and parsable caches in /tmp. On first use, missing
-SMBIOS, physical links and SMF services cause diagnostic messages. Use
-`sysinfo 2>/tmp/probes` for JSON alone and `cat /tmp/probes` to inspect
-those messages. Run `sysinfo -f` to refresh. The platform script sets
-"VM Capable" to true unconditionally. This guest cannot run VMs.
-`PI=/path/to/boot_archive make test-jit` checks the report and cache.
+Run `sysinfo` for JSON, `sysinfo -p` for shell variables, `sysinfo -f`
+to refresh or `sysinfo -u` to update both caches in /tmp silently.
+The browser test image keeps SmartOS option parsing, formatters and cache
+handling. Its [collector](tools/sysinfo-browser.sh) reads /etc/release,
+isainfo, psrinfo, kstat, pagesize and the attached disk's size. It reports
+no VM or bhyve support. Firmware IDs, UUID and physical NICs remain empty.
+The official and local images use their own scripts and may print hardware
+or service warnings. Download the updated test image for the new probes.
+
+To reproduce the derived UFS, unpack the single boot_archive from the
+[original locked Rust test build](https://us-central.manta.mnx.io/nick.wilkens@mnxsolutions.com/public/try-smartos/experimental/smartos-browser-only-rust-tools-20270101-59680bf107b2.tgz)
+and run `python3 tools/browser-image.py boot_archive browser.tgz`.
+The tool accepts only that exact source digest. It edits the script inside
+lofi segment 598 of /usr.lgz, keeps the UFS size unchanged and writes
+a new gzip-compressed USTAR with the original platform directory layout.
+It never writes to the input. Compression library versions can change the
+bytes, so regenerate the pins in rust-image.mjs when repacking.
+`SMARTOS_BROWSER_IMAGE=1 PI=/path/to/unpacked/boot_archive make test-jit` checks the cache. The Playwright
+test in tests/demo.py checks cold startup from the public image.
 
 The read-only /dev/kstat adapter supports i386 chain discovery and
 snapshots for the session's utmpx boot time (`unix:0:system_misc:boot_time`),
