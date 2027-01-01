@@ -344,6 +344,7 @@ function run(interactive = false, batch = []) {
             inspect.onclick = () => {
                 inspect.hidden = true;
                 interactive = diagnostic = true;
+                $('vmLinks').hidden = !data.inventory;
                 $('shell').disabled = true;
                 $('state').textContent = 'Opening shell';
                 $('message').textContent = '';

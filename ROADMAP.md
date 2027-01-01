@@ -156,6 +156,8 @@ AdminUI and see the result of that action.
 - [x] Load basic tag styles on demand from the guest port without fetching external resources.
 - [x] Send [JSON POST requests](NETWORK.md#send-json-to-an-api) manually to
   a guest listener. Verify that browser navigation only sends GET.
+- [x] Query the guest VM inventory and service status in Browser.
+  Compare the inventory with vmadm in the same inspection shell.
 - [ ] Support API requests issued by an isolated guest application.
 - [ ] Run a scripted app on an origin isolated from the main site and
   its disk. Verify guest sessions cannot read the parent page or access

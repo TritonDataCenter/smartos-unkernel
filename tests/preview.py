@@ -9,6 +9,31 @@ from threading import Thread
 from playwright.sync_api import expect, sync_playwright
 
 
+def inventory(page):
+    command = page.locator('#command')
+    links = page.locator('#vmLinks')
+    page.locator('input[type=file]').set_input_files(Path(os.environ['PI']).resolve(strict=True))
+    expect(command).to_be_focused(timeout=30000)
+    expect(links).to_be_hidden()
+    page.locator('#config').click()
+    page.get_by_label('Run init').check()
+    page.locator('#reboot').click()
+    expect(page.locator('#inspect')).to_be_visible(timeout=300000)
+    page.locator('#inspect').click()
+    expect(command).to_be_focused(timeout=30000)
+    command.fill('vmadm list')
+    page.locator('#browser').click()
+    for path, token in [('ping', 'pong'), ('status', 'running'), ('vms', '[]'), ('ping', 'pong')]:
+        links.locator(f'[data-path="{path}"]').click()
+        expect(page.locator('#guestAddress')).to_have_value('http://127.0.0.1:9090/' + path)
+        expect(page.locator('#guestGo')).to_be_enabled(timeout=18000)
+        expect(page.frame_locator('#previewBody').locator('body')).to_contain_text(token)
+    page.locator('[data-show="screen"]').click()
+    expect(command).to_have_value('vmadm list')
+    command.press('Enter')
+    expect(page.locator('#output')).to_contain_text('ALIAS', timeout=20000)
+
+
 def exercise(page):
     command = page.locator('#command')
     queue = page.locator('#queueGet')
@@ -240,7 +265,10 @@ with ThreadingHTTPServer(('127.0.0.1', 0), handler) as server, sync_playwright()
         page.on('pageerror', lambda err: errors.append(str(err)))
         url = os.environ.get('SITE', f'http://127.0.0.1:{server.server_port}/')
         page.goto(url)
-        exercise(page)
+        if os.environ.get('VM_INVENTORY'):
+            inventory(page)
+        else:
+            exercise(page)
         assert not errors, errors
         assert all(r.startswith((url, 'blob:')) and 'never-fetch' not in r for r in requests), requests
         print(browser.version, 'verified guest HTTP preview on loopback with no guest network')

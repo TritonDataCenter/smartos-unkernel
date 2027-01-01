@@ -124,6 +124,16 @@ if its listener uses a different port.
 
 ### Guest browser
 
+To inspect the local VM service, turn off networking and choose Run init
+on the Rust image. Open the inspection shell, then Browser. The VM service
+buttons send GET requests to /status, /vms and /ping on guest port 9090.
+No shell input is needed to wake the listener. Return to Console to run
+`vmadm list` against the same inventory. An empty array means there are
+no VMs to list. The standalone shell does not start the service.
+
+Test after `make site` with
+`VM_INVENTORY=1 PI=/path/to/rust.ufs python3 tests/preview.py`.
+
 Select the globe next to Terminal in the desktop panel. Enter
 `http://127.0.0.1:8080/` or `localhost:8080` after starting a server.
 A path such as `/status?limit=3` keeps the current guest port. Back,

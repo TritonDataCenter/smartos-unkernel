@@ -29,6 +29,7 @@ function openPane(id) {
 function controls(busy) {
     const locked = busy || !request;
     body.disabled = post.disabled = locked;
+    for (const button of $('vmLinks').querySelectorAll('button')) button.disabled = locked;
     back.disabled = locked || !visits.at(-1);
     forward.disabled = locked || !visits.at(1);
     refresh.disabled = locked || !visits.current;
@@ -74,12 +75,17 @@ function fetchPage(url, step = 0, json) {
     request(Number(url.port || 80), url.pathname + url.search, json);
 }
 
+for (const button of $('vmLinks').querySelectorAll('button')) {
+    button.onclick = () => fetchPage(guestURL('127.0.0.1:9090/' + button.dataset.path));
+}
 $('browser').onclick = () => {
     tab.hidden = false;
     openPane('preview');
     if (!visits.current) {
         address.value = 'http://127.0.0.1:' + port.value + '/';
-        status.textContent = 'Start a guest server in Settings → Network, then visit its address here.';
+        status.textContent = $('vmLinks').hidden ?
+            'Start a guest server in Settings → Network, then visit its address here.' :
+            'Choose a VM service request or enter another guest address.';
     }
     address.select();
 };
@@ -165,7 +171,7 @@ export const preview = {
     reset() {
         cancel();
         frame.removeAttribute('srcdoc');
-        frame.hidden = tab.hidden = true;
+        frame.hidden = tab.hidden = $('vmLinks').hidden = true;
         clearApi();
         visits = new Visits();
         pending = render = resource = undefined;

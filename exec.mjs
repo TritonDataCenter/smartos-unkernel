@@ -966,7 +966,10 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
                             if (deadline != null && (delay == null || deadline - now < delay))
                                 delay = deadline - now;
                     }
-                    if (!await terminalWait(pendingLine.wait(delay))) {
+                    if (!runtime.terminals) runtime.previewLine = pendingLine;
+                    const entered = await terminalWait(pendingLine.wait(delay));
+                    if (!runtime.terminals) runtime.previewLine = undefined;
+                    if (!entered) {
                         if (next && next.deadline <= sys.monotonic()) resumeChild(next.pid);
                         else retry = true;
                         continue;

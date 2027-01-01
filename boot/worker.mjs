@@ -64,6 +64,7 @@ function requestPreview(port, target = '/', json) {
     if (rc) return postMessage({preview: {port, size: rc}});
     previewPort = port;
     previewPty = -1;
+    runtime.previewLine?.wake();
     const deadline = performance.now() + 5000;
     function check() {
         if (sys.previewDone()) finishPreview(-1);
@@ -101,7 +102,9 @@ async function offerDiagnostics(boot, events) {
     const stop = boot.pollStop ? boot.pollStop + ' waiting on /dev/poll' :
         maintenance ? 'Maintenance' : 'PID ' + boot.pid + ' · syscall ' + boot.eax;
     pending = Promise.withResolvers();
-    postMessage({target: 'trace', text: describe(boot), output: boot.output, inspect: stop});
+    const inventory = boot.execs.some(e => e.name === '/usr/vm/sbin/vminfod' &&
+        boot.waiters.includes(e.pid));
+    postMessage({target: 'trace', text: describe(boot), output: boot.output, inspect: stop, inventory});
     if (await pending.promise === true) return output => readLine(output, events, boot.program);
 }
 

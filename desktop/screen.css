@@ -115,6 +115,8 @@ article label { display:flex; align-items:center; gap:6px; margin:12px 0 }
 #guestBar button { display:inline-flex; padding:5px; font:16px system-ui; min-width:30px }
 #guestBar #guestGo { font-size:14px; border-color:var(--line); padding:6px 10px }
 #guestAddress { min-width:0; flex:1; font:14px ui-monospace,monospace; border:1px solid var(--line); border-radius:5px; padding:7px }
+#vmLinks { display:flex; flex-wrap:wrap; gap:5px; margin-top:9px }
+#vmLinks button { border-color:var(--line); font:14px system-ui; padding:5px 8px }
 #guestApi { margin-top:8px }
 #guestApi summary { cursor:pointer; width:fit-content }
 #guestApi label { color:var(--muted) }

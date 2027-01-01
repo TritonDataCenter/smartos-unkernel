@@ -397,5 +397,8 @@ export class PendingLine {
         return this.#ready;
     }
 
+    // Wake the scheduler while preserving the pending input promise.
+    wake() { this.#wake?.(); }
+
     get value() { return this.#value; }
 }

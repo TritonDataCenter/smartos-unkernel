@@ -69,6 +69,11 @@
 <input id="guestAddress" aria-label="Guest address" autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="url" required>
 <button type="submit" id="guestGo">Go</button>
 </form>
+<div id="vmLinks" hidden role="group" aria-label="VM service">
+<button type="button" data-path="status">VM service status</button>
+<button type="button" data-path="vms">VM inventory</button>
+<button type="button" data-path="ping">Ping</button>
+</div>
 <details id="guestApi">
 <summary>POST JSON</summary>
 <label for="guestJson">Send up to 8 KiB to the guest address above. Omit secrets.</label>
@@ -290,6 +295,7 @@ ping ::1</pre></section>
 <p><strong>Service boot.</strong> The init trace now reaches the sendmail queue runner. Address test mode can exit normally. Active interval alarms and mail delivery are still unavailable.</p>
 <p><strong>Processor load.</strong> Programs querying the default processor set now see the same measured guest execution time as <code>getloadavg</code>.</p>
 <p><strong>Service directories.</strong> Programs can create nested directories under <code>/var/run</code>. Legacy event subscribers attach their callback doors here.</p>
+<p><strong>VM service in Browser.</strong> In the inspection shell, open Browser for live VM service status, inventory and ping responses from the guest.</p>
 <p><strong>VM service startup.</strong> Choose Run init with networking off. Open the inspection shell and run <code>/usr/vm/sbin/vminfo ping</code> and <code>vmadm list</code> to query the local service. The inventory is empty until zones can run.</p>
 <p><strong>Cron service.</strong> Run init and open the inspection shell. Check <code>svcs cron</code> and <code>cat /var/cron/log</code>. The daemon responds to refreshes while the guest runs. Unattended job execution remains unverified.</p>
 <p><strong>Named pipes.</strong> Try <code>mkfifo /tmp/q</code> and <code>exec 4&lt;&gt;/tmp/q</code> in the shell. Cron now opens its queue and reads the root crontab.</p>
