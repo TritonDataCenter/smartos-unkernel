@@ -1028,6 +1028,14 @@ There are no MAC providers. A daemon paused after its door LWP sleeps can
 release its launcher and serve requests on the saved LWP. The PI's
 svc-dlmgmtd method exits successfully. This does not establish IP connectivity.
 
+When an amd64 daemon blocks in sigsuspend with a parked door thread, the
+launcher resumes and that thread remains available. Client arguments,
+server stack frames and replies use the proper i386 or amd64 layout for
+each peer. Data and descriptor pointers must fit the guest's low address
+space. The stock kbmd method now reaches online. Verify in the inspector
+with `svcs -H -o state,fmri svc:/system/kbmd:default`. This tests startup
+only. Hardware token operations and full signal delivery are unverified.
+
 ### Service method credentials
 
 On the reference PI, svc.startd forks the filesystem root method.

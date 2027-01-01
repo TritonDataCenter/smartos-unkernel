@@ -15,9 +15,16 @@ const addressArgs = {
     254:[0,1,2]
 };
 
+// Door subcodes define which arguments contain pointers or size_t.
+const doorAddresses = {
+    0:[0,1], 2:[1], 3:[1], 9:[0], 10:[0,1,2,3,4], 11:[2], 12:[2]
+};
+
 export function amd64Args(vm) {
     const args = Array.from({length: 6}, (_, i) => vm.arg64(i));
-    const positions = addressArgs[Number(vm.ax())];
+    const call = Number(vm.ax());
+    const positions = call === 201 ? doorAddresses[Number(BigInt.asUintN(32, args[5]))] :
+        addressArgs[call];
     if (positions?.some(i => args[i] < 0n || args[i] > 0xffffffffn)) return;
     return args.map(value => Number(BigInt.asUintN(32, value)));
 }
@@ -110,7 +117,10 @@ export function processCall(vm, sys, args, top, size) {
             vm.result32(vm.fpstart(b, c, args[3]));
             break;
         case 96: {
-            if (!a) return false;
+            if (!a || a > 0xfffffff0 || vm.load8(a) < 0 || vm.load8(a + 15) < 0) {
+                vm.result32(-14);
+                break;
+            }
             const frame = sys.deliverChild(a, top - size, top);
             if (!frame) {
                 const from = Number(sys.identity(164));

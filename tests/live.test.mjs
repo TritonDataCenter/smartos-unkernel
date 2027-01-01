@@ -287,6 +287,7 @@ test('stock init launches configd and checkpoints the archive repository byte fo
         'svcs -H -o state,fmri svc:/network/ip-interface-management:default',
         'ipadm show-addr',
         'svcs -H -o state,fmri svc:/network/early-admin:default',
+        'svcs -H -o state,fmri svc:/system/kbmd:default',
         'svccfg -s system/filesystem/root:default setprop general/guestcheck = astring: foreground',
         'svcprop -c -p general/guestcheck system/filesystem/root:default',
         'svccfg -s system/filesystem/root:default delprop general/guestcheck',
@@ -363,6 +364,9 @@ test('stock init launches configd and checkpoints the archive repository byte fo
     assert.match(result.shell.output, /\nonline\s+svc:\/network\/ip-interface-management:default/);
     assert.ok(result.execs.some(e => e.name.endsWith('/svcadm') && e.argv.includes('varpd')));
     assert.match(result.shell.output, /\nonline\s+svc:\/network\/early-admin:default/);
+    const kbmd = result.attachments.find(e => e.path === '/etc/svc/volatile/kbmd/kbmd_door');
+    assert.ok(kbmd && result.servers.includes(kbmd.pid));
+    assert.match(result.shell.output, /\nonline\s+svc:\/system\/kbmd:default/);
     assert.match(result.shell.output, /127\.0\.0\.1\/8/);
     assert.match(result.shell.output, /::1\/128/);
     const explain = result.shell.execs.find(e => e.name === '/usr/bin/svcs' && e.argv.includes('-xv'));
@@ -1174,6 +1178,58 @@ test('timed park copies residual time, expires once, and idles with no runnable 
     }});
 });
 
+test('i386 and amd64 door peers exchange data using their own ABI', pi, async () => {
+    for (const [client, server] of [[32, 64], [64, 32], [64, 64]]) {
+        const {vm} = guest(cpu);
+        const page = new Uint8Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
+        const data = new DataView(page.buffer, page.byteOffset, page.length);
+        const put = (offset, value) => data.setUint32(offset, value, true);
+        const get = offset => data.getUint32(offset, true);
+        const arg = client / 8, frame = server / 8;
+        page.set(new TextEncoder().encode('/etc/svc/volatile/service\0'));
+        page.set(new TextEncoder().encode('namefs\0'), 128);
+        await run({vm, enter(sys) {
+            const f = sys.fileCall;
+            sys.commitExec(client);
+            assert.equal(sys.fork32(0, 0), 2);
+            sys.commitExec(server);
+            const fd = sys.doorControl(0, 42, 7, 0xc1);
+            assert.equal(f(6, f(5, 4096, 0x502, 0o644)), 0);
+            put(256, fd);
+            assert.equal(sys.attachDoor(0, 4096, 0x804, 4224, 4352, 4), 0);
+            assert.equal(sys.parkServer(), 0);
+            const door = f(5, 4096, 0);
+            put(512, 4800);
+            put(512 + arg, 4);
+            put(512 + 4 * arg, 4864);
+            put(512 + 5 * arg, 128);
+            put(704, 0x12345678);
+            if (client === 64) {
+                put(516, 1);
+                assert.equal(sys.beginCall(door, 4608), -14);
+                put(516, 0);
+                put(524, 1);
+                assert.equal(sys.beginCall(door, 4608), -7);
+                put(524, 0);
+            }
+            assert.equal(sys.beginCall(door, 4608), 2);
+            const sp = Number(sys.dispatchCall(8192, 1024)) - 4096;
+            assert.equal(sp % 16, 0);
+            assert.equal(get(sp), 7);
+            assert.equal(get(get(sp + frame) - 4096), 0x12345678);
+            assert.equal(get(sp + 2 * frame), 4);
+            assert.equal(get(sp + 5 * frame), 42);
+            put(1024, 0xabcdef);
+            assert.equal(sys.replyCall(5120, 4, 0), 0);
+            assert.equal(sys.endCall(), 0);
+            assert.equal(get(512), 4864);
+            assert.equal(get(512 + arg), 4);
+            assert.equal(get(512 + 4 * arg), 4864);
+            assert.equal(get(768), 0xabcdef);
+        }});
+    }
+});
+
 test('door RPC switches processes and transfers the session descriptor on reply', pi, async () => {
     const {vm} = guest(cpu);
     const page = new Uint8Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
@@ -1500,6 +1556,17 @@ test('service ID changes and privilege reductions stay in the child', pi, async 
         assert.equal(sys.processInfo(82, 1, 0, 3, 4096, 16), 0);
         assert.ok(page.slice(0, 4).some(Boolean));
     }});
+});
+
+test('amd64 service waits in sigsuspend with its door thread available', pi, async () => {
+    const runtime = guest(cpu, undefined, ['/sbin/sh', '-c',
+        'export SMF_FMRI=svc:/system/kbmd:default; /lib/svc/method/kbmd']);
+    runtime.mountUsr = true;
+    const {result} = await run(runtime, 128);
+    assert.equal(result.exitCode, 0, result.output);
+    assert.deepEqual(result.failures, []);
+    const door = result.attachments.find(e => e.path === '/etc/svc/volatile/kbmd/kbmd_door');
+    assert.ok(door && result.servers.includes(door.pid));
 });
 
 test('IP management daemon registers its door and serves loopback queries', pi, async () => {

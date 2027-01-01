@@ -121,8 +121,12 @@ door_control(unsigned op, unsigned a, uint32_t b, uint32_t c)
 	}
 	if (b < DOOR_PARAM_DESC_MAX || b > DOOR_PARAM_DATA_MIN)
 		return -EINVAL;
-	if (op == DOOR_GETPARAM)
-		return -copyout(&d->params[b], (void *)(uintptr_t)c, sizeof (uint32_t));
+	if (op == DOOR_GETPARAM) {
+		size_t value = d->params[b];
+		size_t size = curproc->p_model == DATAMODEL_LP64 ?
+		    sizeof (value) : sizeof (uint32_t);
+		return -copyout(&value, (void *)(uintptr_t)c, size);
+	}
 	if (op != DOOR_SETPARAM)
 		return -ENOTSUP;
 	if (b == DOOR_PARAM_DESC_MAX) {

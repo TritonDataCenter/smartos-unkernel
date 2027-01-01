@@ -516,7 +516,8 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
                 if (!serverTid) break;
                 vm.result32(0);
                 vm.switchLwp(from, serverTid);
-                caller.server.args = Array.from({length: 6}, (_, i) => Number(vm.arg32(i)));
+                caller.server.args = app.wide ? amd64Args(vm) :
+                    Array.from({length: 6}, (_, i) => Number(vm.arg32(i)));
                 ({vm, app, linker, fds, mappings} = caller);
                 runtime.vm = vm;
                 caller = undefined;
@@ -582,15 +583,18 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
         } else if (sys?.identity && event === 256 && processCall(vm, sys, args, TOP, STACK)) {
             continue;
         } else if (parent && event === 256 && (vm.ax() === 29n ||
+            (vm.ax() === 96n && args[0]) ||
             (vm.ax() === 201n && args[5] === 10 && !args[0] && !args[1] && !args[2]))) {
-            // pause() can be the last runnable LWP after a daemon has
-            // already parked its door thread. Keep the server stack.
-            if (vm.ax() === 29n) {
+            // A daemon can enter pause or sigsuspend after its last door
+            // thread goes idle. Leave the signal waiter asleep and select
+            // that thread's door_return stack for subsequent calls.
+            if (vm.ax() !== 201n) {
                 const from = Number(sys.identity(164));
                 const to = sys.reserveServer();
                 if (!to) break;
                 vm.switchLwp(from, to);
-                args = Array.from({length: 6}, (_, i) => Number(vm.arg32(i)));
+                args = app.wide ? amd64Args(vm) :
+                    Array.from({length: 6}, (_, i) => Number(vm.arg32(i)));
             }
             // All server LWPs are waiting. Keep this process resident and
             // resume its launcher at the original fork1 syscall.

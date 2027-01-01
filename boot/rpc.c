@@ -1,4 +1,4 @@
-/* Cooperative i386 door calls. Each side copies its own addresses
+/* Cooperative i386 and amd64 door calls. Each side copies its own addresses
  * while its process and kwemu instance are active. */
 #include <sys/param.h>
 #include <sys/systm.h>
@@ -49,8 +49,24 @@ begin_call(unsigned fd, uint32_t address)
 	if (!d || (d->flags & DOOR_REVOKED))
 		return -EBADF;
 	door_arg32_t arg = {0};
-	if (address && copyin((void *)(uintptr_t)address, &arg, sizeof (arg)))
+	/* Calls use low-address guest mappings. Check the full LP64 fields
+	 * before compacting to the shared representation. */
+	if (address && curproc->p_model == DATAMODEL_LP64) {
+		door_arg_t wide;
+		if (copyin((void *)(uintptr_t)address, &wide, sizeof (wide)) ||
+		    (uintptr_t)wide.data_ptr > UINT32_MAX ||
+		    (uintptr_t)wide.rbuf > UINT32_MAX)
+			return -EFAULT;
+		if (wide.data_size > UINT32_MAX || wide.rsize > UINT32_MAX)
+			return -E2BIG;
+		arg.data_ptr = (uintptr_t)wide.data_ptr;
+		arg.data_size = wide.data_size;
+		arg.desc_num = wide.desc_num;
+		arg.rbuf = (uintptr_t)wide.rbuf;
+		arg.rsize = wide.rsize;
+	} else if (address && copyin((void *)(uintptr_t)address, &arg, sizeof (arg))) {
 		return -EFAULT;
+	}
 	if (arg.desc_num)
 		return -ENOTSUP;
 	if (arg.data_size < d->params[DOOR_PARAM_DATA_MIN] ||
@@ -83,9 +99,26 @@ dispatch_call(uint32_t top, uint32_t space)
 	if (!rpc.client || curproc == rpc.client)
 		return -EINVAL;
 	unsigned n = rpc.arg.data_size;
-	if (space > top || space < n + 15 + sizeof (struct door_results32))
+	int wide = curproc->p_model == DATAMODEL_LP64;
+	unsigned size = wide ? sizeof (struct door_results) : sizeof (struct door_results32);
+	if (space > top || space < n + 15 + size)
 		return -E2BIG;
 	uint32_t data = (top - n) & ~15u;
+	uint32_t sp = data - size;
+	if (n && copyout(rpc.bytes, (void *)(uintptr_t)data, n))
+		return -EFAULT;
+	if (wide) {
+		struct door_results frame = {
+			.cookie = (void *)(uintptr_t)rpc.target->cookie,
+			.data_ptr = n ? (char *)(uintptr_t)data : NULL,
+			.data_size = n,
+			.pc = (void (*)())(uintptr_t)rpc.target->pc,
+			.nservers = door_waiters()
+		};
+		if (copyout(&frame, (void *)(uintptr_t)sp, sizeof (frame)))
+			return -EFAULT;
+		return sp;
+	}
 	struct door_results32 frame = {
 		.cookie = rpc.target->cookie,
 		.data_ptr = n ? data : 0,
@@ -93,9 +126,7 @@ dispatch_call(uint32_t top, uint32_t space)
 		.pc = rpc.target->pc,
 		.nservers = door_waiters()
 	};
-	uint32_t sp = data - sizeof (frame);
-	if ((n && copyout(rpc.bytes, (void *)(uintptr_t)data, n)) ||
-	    copyout(&frame, (void *)(uintptr_t)sp, sizeof (frame)))
+	if (copyout(&frame, (void *)(uintptr_t)sp, sizeof (frame)))
 		return -EFAULT;
 	return sp;
 }
@@ -142,8 +173,16 @@ save_reply(struct invocation *call, uint32_t data, uint32_t n, uint32_t desc)
 	if (!call->client || curproc == call->client)
 		return -EINVAL;
 	door_return_desc32_t list = {0};
-	if (desc && copyin((void *)(uintptr_t)desc, &list, sizeof (list)))
+	if (desc && curproc->p_model == DATAMODEL_LP64) {
+		door_return_desc_t wide;
+		if (copyin((void *)(uintptr_t)desc, &wide, sizeof (wide)) ||
+		    (uintptr_t)wide.desc_ptr > UINT32_MAX)
+			return -EFAULT;
+		list.desc_ptr = (uintptr_t)wide.desc_ptr;
+		list.desc_num = wide.desc_num;
+	} else if (desc && copyin((void *)(uintptr_t)desc, &list, sizeof (list))) {
 		return -EFAULT;
+	}
 	if (list.desc_num > 1)
 		return -ENOTSUP;
 	if (n > sizeof (call->bytes))
@@ -236,8 +275,22 @@ deliver_reply(struct invocation *call)
 				err = -EFAULT;
 		}
 	}
-	if (!err && call->address && copyout(arg, (void *)(uintptr_t)call->address, sizeof (*arg)))
-		err = -EFAULT;
+	if (!err && call->address) {
+		void *dst = (void *)(uintptr_t)call->address;
+		if (curproc->p_model == DATAMODEL_LP64) {
+			door_arg_t wide = {
+				.data_ptr = (char *)(uintptr_t)arg->data_ptr,
+				.data_size = arg->data_size,
+				.desc_ptr = (door_desc_t *)(uintptr_t)arg->desc_ptr,
+				.desc_num = arg->desc_num,
+				.rbuf = (char *)(uintptr_t)arg->rbuf,
+				.rsize = arg->rsize
+			};
+			err = copyout(&wide, dst, sizeof (wide));
+		} else {
+			err = copyout(arg, dst, sizeof (*arg));
+		}
+	}
 	if (err && fd >= 0)
 		(void) boot_close_fd(fd);
 	if (call->returned)

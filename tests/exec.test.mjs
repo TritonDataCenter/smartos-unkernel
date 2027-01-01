@@ -108,6 +108,18 @@ test('amd64 read rejects high buffer pointers and sizes while ignoring unused re
     assert.equal(amd64Args(vm), undefined);
 });
 
+test('amd64 door arguments check only fields used by the subcode', () => {
+    const regs = [3n, 4096n, -1n, -1n, -1n, 3n];
+    const vm = {ax: () => 201n, arg64: i => regs[i]};
+    assert.deepEqual(amd64Args(vm).slice(0, 2), [3, 4096]);
+    regs[1] += 1n << 32n;
+    assert.equal(amd64Args(vm), undefined);
+    regs.splice(0, 6, 0n, 0n, 0n, 65536n, 4096n, 10n);
+    assert.equal(amd64Args(vm)[3], 65536);
+    regs[3] += 1n << 32n;
+    assert.equal(amd64Args(vm), undefined);
+});
+
 test('amd64 faccessat validates the pathname but accepts sign-extended descriptors', () => {
     const regs = [-1n, 4096n, 1n, 4n, -1n, -1n];
     const vm = {ax: () => 45n, arg64: i => regs[i]};
