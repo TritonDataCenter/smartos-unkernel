@@ -293,6 +293,7 @@ test('stock init launches configd and checkpoints the archive repository byte fo
         'svcs -H -o state,fmri svc:/system/sysevent:default',
         'svcs -H -o state,fmri svc:/milestone/single-user:default',
         'svcs -H -o state,fmri svc:/system/cron:default',
+        'svcs -H -o state,fmri svc:/system/hotplug:default',
         'cat /var/cron/log',
         'svccfg -s system/filesystem/root:default setprop general/guestcheck = astring: foreground',
         'svcprop -c -p general/guestcheck system/filesystem/root:default',
@@ -382,6 +383,9 @@ test('stock init launches configd and checkpoints the archive repository byte fo
     assert.match(result.shell.output, /\nonline\s+svc:\/system\/cron:default/);
     const cron = result.shell.output.match(/cron started \*\*\*\s+pid = (\d+)/);
     assert.ok(cron && result.waiters.includes(Number(cron[1])));
+    const hotplug = result.attachments.find(e => e.path === '/var/run/hotplugd_door');
+    assert.ok(hotplug && result.servers.includes(hotplug.pid));
+    assert.match(result.shell.output, /\nonline\s+svc:\/system\/hotplug:default/);
     assert.match(result.shell.output, /127\.0\.0\.1\/8/);
     assert.match(result.shell.output, /::1\/128/);
     const explain = result.shell.execs.find(e => e.name === '/usr/bin/svcs' && e.argv.includes('-xv'));
@@ -1168,6 +1172,24 @@ test('stock syseventd notifies its launcher and retains its kernel door', pi, as
     assert.deepEqual(result.failures, []);
     const door = result.attachments.find(e => e.path === '/var/run/sysevent_door');
     assert.ok(door && result.servers.includes(door.pid));
+});
+
+test('stock hotplugd serves requests while its main LWP waits on a semaphore', pi, async () => {
+    const lines = ['export SMF_FMRI=svc:/system/filesystem/minimal:default; ' +
+        '/lib/svc/method/fs-minimal && export SMF_FMRI=svc:/system/hotplug:default && ' +
+        '/lib/svc/method/svc-hotplug || exit 1',
+        'hotplug list', 'hotplug list', 'ps -ef', 'exit'];
+    const runtime = guest(cpu, undefined, ['/sbin/sh', '-i', '-p'], () => lines.shift());
+    runtime.mountUsr = true;
+    const {result} = await run(runtime, 128);
+    assert.equal(result.exitCode, 0, result.output);
+    assert.deepEqual(result.failures, []);
+    const door = result.attachments.find(e => e.path === '/var/run/hotplugd_door');
+    assert.ok(door && result.servers.includes(door.pid));
+    assert.ok(result.doorCalls >= 2);
+    // The worker has no hotplug hardware. Both requests must reach the service.
+    assert.equal(result.output.match(/there are no connections to display/g)?.length, 2);
+    assert.match(result.output, new RegExp('\\n\\s*root\\s+' + door.pid + '\\s+1\\s+.* /usr/lib/hotplugd'));
 });
 
 test('door controls and namefs attachments share descriptor identity', pi, async () => {

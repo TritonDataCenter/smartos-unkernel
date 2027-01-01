@@ -931,6 +931,12 @@ foreground process or waits for shell input. The test sends two refresh
 records to the stock daemon and checks both log entries. This does not
 establish unattended job execution or a multi-user login.
 
+A door service can also leave its main thread waiting on a semaphore
+when a door-return thread is ready to serve clients. Check the service
+with `svcs -H -o state,fmri svc:/system/hotplug:default`. The stock
+`hotplug list` client reaches hotplugd and reports no connections.
+The worker has no emulated hotplug hardware.
+
 Named FIFOs use shared, bounded volatile pipe queues for /tmp, mounted
 /var/run and the root-only /etc/cron.d/FIFO. Unlink detaches a name
 without redirecting live descriptors. Opening both directions works.

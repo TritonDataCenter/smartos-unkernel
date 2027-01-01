@@ -157,6 +157,25 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
         else if (!retry) vm.pair32(BigInt(parent.pid));
         parent = parent.previous;
     }
+    // A server can block on a signal or semaphore after its last door
+    // thread goes idle. Keep the blocking LWP asleep and retain the
+    // door_return stack so a client can call the daemon after fork1.
+    function parkDoor() {
+        if (!parent || suspended.size || caller) return false;
+        let frame = args;
+        if (vm.ax() !== 201n) {
+            const from = Number(sys.identity(164));
+            const to = sys.reserveServer();
+            if (!to) return false;
+            vm.switchLwp(from, to);
+            frame = app.wide ? amd64Args(vm) :
+                Array.from({length: 6}, (_, i) => Number(vm.arg32(i)));
+        }
+        if (sys.parkServer()) return false;
+        servers.set(parent.pid, {vm, app, linker, fds, args: frame, mappings});
+        restoreParent();
+        return true;
+    }
     function runFifo() {
         const now = sys.monotonic();
         for (const [pid, job] of waiters) {
@@ -574,7 +593,10 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
             const from = Number(sys.identity(164));
             const to = await park(args[2], args[1], Boolean(caller));
             if (to === -11) {
-                if (!caller) break;
+                if (!caller) {
+                    if (!args[1] && parkDoor()) continue;
+                    break;
+                }
                 const serverTid = sys.deferCall();
                 if (!serverTid) break;
                 vm.result32(0);
@@ -648,22 +670,7 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
         } else if (parent && event === 256 && (vm.ax() === 29n ||
             (vm.ax() === 96n && args[0]) ||
             (vm.ax() === 201n && args[5] === 10 && !args[0] && !args[1] && !args[2]))) {
-            // A daemon can enter pause or sigsuspend after its last door
-            // thread goes idle. Leave the signal waiter asleep and select
-            // that thread's door_return stack for subsequent calls.
-            if (vm.ax() !== 201n) {
-                const from = Number(sys.identity(164));
-                const to = sys.reserveServer();
-                if (!to) break;
-                vm.switchLwp(from, to);
-                args = app.wide ? amd64Args(vm) :
-                    Array.from({length: 6}, (_, i) => Number(vm.arg32(i)));
-            }
-            // All server LWPs are waiting. Keep this process resident and
-            // resume its launcher at the original fork1 syscall.
-            if (suspended.size || sys.parkServer()) break;
-            servers.set(parent.pid, {vm, app, linker, fds, args, mappings});
-            restoreParent();
+            if (!parkDoor()) break;
         } else if (sys?.mapObject && event === 256 && vm.ax() === 127n) {
             const result = sys.mapObject(...args);
             if (!result) objects.push(fds.get(args[0]));

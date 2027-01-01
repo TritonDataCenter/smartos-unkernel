@@ -221,6 +221,7 @@ ping ::1</pre></section>
 <p><strong>Job control.</strong> Press Ctrl+Z while running <code>/usr/bin/sleep 30</code>. Use <code>jobs -l</code>, <code>bg %1</code> or <code>fg %1</code>.</p>
 <p><strong>Background jobs.</strong> Try <code>(sleep 2; print finished) &amp; print parent</code>. You can keep typing at the prompt while the job runs.</p>
 <p><strong>Volume details.</strong> On the ZFS disk, use <code>zfs list -r -t all zones/browser</code> to see a volume and its snapshots. Use the full dataset name on older volume disks.</p>
+<p><strong>Hotplug service.</strong> In the Run init inspection shell, try <code>svcs hotplug</code> and <code>hotplug list</code>. The guest has no physical connectors.</p>
 <p><strong>Cron service.</strong> Run init and open the inspection shell. Check <code>svcs cron</code> and <code>cat /var/cron/log</code>. The daemon responds to refreshes while the guest runs. Unattended job execution remains unverified.</p>
 <p><strong>Named pipes.</strong> Try <code>mkfifo /tmp/q</code> and <code>exec 4&lt;&gt;/tmp/q</code> in the shell. Cron now opens its queue and reads the root crontab.</p>
 <p><strong>Single-user milestone.</strong> Run init now reaches the single-user milestone on the reference image. Check <code>svcs -xv milestone/single-user</code> in the inspection shell. Some services still need attention.</p>
