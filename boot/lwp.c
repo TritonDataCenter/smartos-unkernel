@@ -392,14 +392,42 @@ departed_id(unsigned id, uint32_t addr)
 	return addr && copyout(&id, (void *)(uintptr_t)addr, sizeof (id)) ? -EFAULT : 0;
 }
 
-/* Join a specific secondary LWP. Like a port wait, a positive return
+/* Join a secondary LWP. Like a port wait, a positive return
  * names the runnable peer to switch to, not a user-space return value. */
 __attribute__((export_name("waitLwp")))
 int
 wait_lwp(unsigned id, uint32_t addr)
 {
 	struct group *g = &groups[boot_slot];
-	if (!id || id == 1)
+	if (!id && curthread->t_tid != 1)
+		return -ENOTSUP;
+	if (!id) {
+		/* thr_join(0) waits for any undetached peer. A pipe waiter
+		 * may need its parent process to produce data before it can exit. */
+		int pipe = 0, live = 0;
+		for (unsigned i = 2; i <= curproc->p_lwpid; ++i) {
+			if (g->zombie[i - 1]) {
+				g->zombie[i - 1] = 0;
+				return departed_id(i, addr);
+			}
+			struct context *peer = &g->slots[i - 1];
+			if (i != curthread->t_tid && peer->state != EMPTY &&
+			    !(peer->flags & LWP_DETACHED)) {
+				live++;
+				pipe |= peer->state == PIPE_WAIT;
+			}
+		}
+		if (!live)
+			return -ESRCH;
+		struct context *self = &g->slots[curthread->t_tid - 1];
+		int next = switch_lwp(8);
+		if (!next)
+			return pipe ? -EAGAIN : -EDEADLK;
+		self->join_id = 0;
+		self->departed = addr;
+		return next;
+	}
+	if (id == 1)
 		return -ENOTSUP;
 	if (id == curthread->t_tid)
 		return -EDEADLK;
@@ -433,6 +461,17 @@ wake_joiners(struct group *g, unsigned id, int detached)
 		c->state = READY;
 		sched_state(c, SC_RUN);
 		curproc->p_lwprcnt++;
+	}
+	if (!consumed) {
+		for (struct context *c = g->slots; c < g->slots + NLWP_BOOT; c++) {
+			if (c->state != JOIN_WAIT || c->join_id)
+				continue;
+			c->error = departed_id(id, c->departed);
+			c->state = READY;
+			sched_state(c, SC_RUN);
+			curproc->p_lwprcnt++;
+			return 1;
+		}
 	}
 	return consumed;
 }

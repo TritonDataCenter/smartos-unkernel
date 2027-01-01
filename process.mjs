@@ -69,6 +69,10 @@ export function processCall(vm, sys, args, top, size) {
         case 2: case 23: case 46: case 70: case 91: case 92: case 136: case 141: case 202: case 203:
             vm.result32(sys.methodCred(call, a, b, c));
             break;
+        case 207: // pset_info, pset_list
+            if (a !== 3 && a !== 6) return false;
+            vm.result32(sys.processInfo(call, ...args));
+            break;
         case 152:
         case 184:
         case 188: // processor_info
@@ -185,13 +189,6 @@ export function processCall(vm, sys, args, top, size) {
                 vm.initLwp(id, r[7], r[14], r[17], r[16], r[4], r[5], r[6], r[8], r[9], r[10], r[11]);
             }
             vm.result32(Math.min(0, id));
-            break;
-        }
-        case 167: {
-            const from = Number(sys.identity(164));
-            const to = sys.waitLwp(a, b);
-            vm.result32(Math.min(0, to));
-            if (to > 0) vm.switchLwp(from, to);
             break;
         }
         case 163: // libc probes a retired thread ID before reusing its stack

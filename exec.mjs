@@ -109,6 +109,7 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
     let {app, linker} = initialize(vm, executable, native ? runtime.linker64 : interpreter,
         argv[0], argv, initialEnvironment(argv[0], runtime?.network));
     if (sys && rootPid === 1 && !sys.initArenas()) throw Error('vmem_init failed');
+    if (rootPid === 1 && argv[0] === '/sbin/init') sys?.initServices?.();
     if (native) sys.commitExec(64);
     function recordArgs(vector) {
         if (!sys?.procArgs) return;
@@ -708,6 +709,12 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
             const result = sys.wait32(...args);
             if (result === -11 && await blockProcess()) continue;
             vm.result32(result);
+        } else if (sys?.waitLwp && event === 256 && vm.ax() === 167n) {
+            const from = Number(sys.identity(164));
+            const to = sys.waitLwp(args[0], args[1]);
+            if (to === -11 && !caller && parent && await blockProcess()) continue;
+            vm.result32(Math.min(0, to));
+            if (to > 0) vm.switchLwp(from, to);
         } else if (sys?.exitLwp && event === 256 && vm.ax() === 160n) {
             const from = Number(sys.identity(164));
             const to = sys.exitLwp();

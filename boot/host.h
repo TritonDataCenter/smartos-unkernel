@@ -3,7 +3,9 @@
 #include "limits.h"
 #define BOOT_RANDOM 7
 #define BOOT_NFDS 256
-#define BOOT_CHILDREN 12
+#define BOOT_SHELL_CHILDREN 12
+#define BOOT_CHILDREN (BOOT_SHELL_CHILDREN + 4)
+extern unsigned boot_child_limit;
 
 extern unsigned boot_slot;
 extern int signal_launcher(void);

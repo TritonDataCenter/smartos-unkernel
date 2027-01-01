@@ -21,7 +21,7 @@ config(int which)
 	case _CONFIG_XOPEN_VER:
 		return sysconfig(_CONFIG_XOPEN_VER);
 	case _CONFIG_CHILD_MAX:
-		return BOOT_CHILDREN + 1;
+		return boot_child_limit + 1;
 	case _CONFIG_OPEN_FILES:
 		return BOOT_NFDS;
 	case _CONFIG_PHYS_PAGES:

@@ -51,6 +51,7 @@ extern void unlock_file(const struct stat64_32 *, const struct description *);
 extern int lock_file(const struct stat64_32 *, int, int, uint32_t, const struct description *);
 extern int boot_walk(pathname_t *, pathname_t *, struct inode **, int);
 
+/* The extra init processes share the existing open-file pool. */
 static struct description {
 	char path[MAXPATHLEN];
 	ramfile_t *ram;
@@ -65,7 +66,7 @@ static struct description {
 	size_t offset, staged;
 	int access, refs, append, disk;
 	struct stat64_32 st;
-} pool[BOOT_NFDS * (BOOT_CHILDREN + 1)], *files[BOOT_NFDS];
+} pool[BOOT_NFDS * (BOOT_SHELL_CHILDREN + 1)], *files[BOOT_NFDS];
 static int fdflags[BOOT_NFDS];
 
 int
@@ -81,7 +82,7 @@ zpl_busy(const char *mount)
 static struct description *
 allocate_file(void)
 {
-	for (int i = 0; i < BOOT_NFDS * (BOOT_CHILDREN + 1); i++)
+	for (unsigned i = 0; i < sizeof (pool) / sizeof (*pool); i++)
 		if (!pool[i].refs) {
 			bzero(&pool[i], sizeof (pool[i]));
 			return &pool[i];

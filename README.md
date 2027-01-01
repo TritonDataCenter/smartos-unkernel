@@ -222,7 +222,7 @@ of 32 watches each. It handles level and edge notifications,
 descriptor duplication, close and timed waits across cooperative LWPs.
 Pipe watches track read and write edges independently. Sixteen pipe
 pairs allow four vminfod watchers to each open stdin, stdout and stderr.
-The service still needs /dev/sysevent and concurrent watcher lifetimes.
+The service still needs /dev/sysevent and event delivery.
 IPv4 TCP streams support read and write watches and vectored writes.
 Unbounded sleeps without a runnable peer remain unsupported.
 
@@ -625,7 +625,10 @@ Secondary LWPs can exit when a peer is runnable. If the last runnable
 secondary LWP tries to exit while a peer is waiting for a child to drain a
 pipe, the scheduler lets the child run and retries the exit. The waiting
 thread gets the result of its original write once. A wait for a specific
-joinable secondary LWP works before or after exit. The first waiter
+joinable secondary LWP works before or after exit. The main LWP can
+also wait for any joinable secondary with `_lwp_wait(0)`. A process
+waiting for a peer that needs pipe input can yield to its parent.
+The first waiter
 consumes the departed ID, and subsequent waits return ESRCH. Exit releases
 the active contract template and marks the schedctl slot free. The
 worker answers lwp_kill(id, 0) probes and reuses retired IDs after
@@ -817,7 +820,20 @@ actions return ENOTSUP.
 ### First child
 
 The bootstrap fork adapter supports one foreground child per parent and twelve
-child slots per worker, including waiting servers. At forksys, the
+child slots per worker, including waiting servers. The /sbin/init worker
+can use four additional slots for nested service programs. These share
+the same open-file pool. When several children have exited, waitid(P_ALL)
+selects the oldest completed one first. Otherwise a loop that starts
+new helpers can keep a dead background launcher visible to `kill -0`
+indefinitely.
+
+The SmartOS vminfod method starts the amd64 daemon through ctrun.
+Its fswatcher worker blocks on input and its main thread calls
+`thr_join(0)`. The scheduler lets vminfod run while the watcher waits.
+The daemon starts three sysevent subscribers for zone status, zone
+configuration and ZFS history. Opening /dev/sysevent fails, so the daemon
+stops the watcher and exits. This does not provide vminfod or a running
+zone. At forksys, the
 worker copies the stopped kwemu instance into a second instance. Like
 Unkernel's snapshot handling of free pages, it skips untouched RAM.
 Before resuming the child it clears private anonymous pages marked with
@@ -1219,9 +1235,12 @@ the processor type `i386` for both 32-bit and 64-bit processes. No fixed
 clock rate is available. CPU state changes are unsupported.
 
 `sysconfig` reports the kernel heap in physical pages, one supported
-kernel CPU and a maximum CPU ID of zero. The stock [ZFS label reader](ZFS.md)
+kernel CPU and a maximum CPU ID of zero. `pset_info(PS_MYID)` and
+`pset_info(PS_NONE)` read that CPU from the default partition. This lets
+the amd64 vminfod runtime start its file watcher. There are no private
+sets for `psrset -i` to enumerate. The stock [ZFS label reader](ZFS.md)
 can now inspect the attached disk. `iostat` and `vmstat` finish their
-resource probes and stop at `pset`. The bootstrap lacks full CPU and VM
+resource probes and stop at `pset_assign(PS_QUERY)`. The bootstrap lacks full CPU and VM
 statistics, per-zone resource counters and additional zones.
 
 ### Global zone CPU shares

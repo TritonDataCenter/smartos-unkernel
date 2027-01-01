@@ -295,6 +295,8 @@ test('stock init launches configd and checkpoints the archive repository byte fo
         'svcs -H -o state,fmri svc:/system/cron:default',
         'svcs -H -o state,fmri svc:/system/hotplug:default',
         'cat /var/cron/log',
+        'svcs -H -o state,fmri svc:/system/smartdc/vminfod:default',
+        'tail -20 /etc/svc/volatile/system-smartdc-vminfod:default.log',
         'svccfg -s system/filesystem/root:default setprop general/guestcheck = astring: foreground',
         'svcprop -c -p general/guestcheck system/filesystem/root:default',
         'svccfg -s system/filesystem/root:default delprop general/guestcheck',
@@ -383,6 +385,13 @@ test('stock init launches configd and checkpoints the archive repository byte fo
     assert.match(result.shell.output, /\nonline\s+svc:\/system\/cron:default/);
     const cron = result.shell.output.match(/cron started \*\*\*\s+pid = (\d+)/);
     assert.ok(cron && result.waiters.includes(Number(cron[1])));
+    assert.ok(result.execs.some(e => e.name === '/usr/vm/sbin/vminfod'));
+    const watchers = result.execs.filter(e => e.name === '/usr/vm/sbin/fswatcher');
+    assert.equal(watchers.length, 1);
+    assert.ok(result.opens.some(o => o.path === '/dev/sysevent'));
+    const feeds = result.execs.filter(e => e.name === '/usr/sbin/sysevent');
+    for (const feed of ['com.sun:zones:status', 'EC_zone', 'ESC_ZFS_history_event'])
+        assert.ok(feeds.some(e => e.argv.includes(feed)), feed);
     const hotplug = result.attachments.find(e => e.path === '/var/run/hotplugd_door');
     assert.ok(hotplug && result.servers.includes(hotplug.pid));
     assert.match(result.shell.output, /\nonline\s+svc:\/system\/hotplug:default/);
@@ -675,6 +684,19 @@ test('F_DUPFD shares the file offset but keeps independent descriptor flags', pi
         assert.equal(file(6, fd), 0);
         assert.equal(file(3, 10, 4353, 3), 3);
         assert.deepEqual([...bytes.slice(256, 260)], [127, 69, 76, 70]);
+    }});
+});
+
+test('only the init worker has four additional service child slots', pi, async () => {
+    const {vm} = guest(cpu);
+    await run({vm, enter(sys) {
+        assert.equal(sys.config(3), 13);
+        sys.initServices();
+        assert.equal(sys.config(3), 17);
+        for (let pid = 2; pid <= 17; pid++) assert.equal(sys.fork32(0, 0), pid);
+        assert.equal(sys.fork32(0, 0), -11);
+        for (let pid = 17; pid >= 2; pid--) sys.finishChild(-1);
+        assert.equal(sys.identity(20), 1n);
     }});
 });
 
@@ -1652,6 +1674,38 @@ test('a sleeping door call can reply while another LWP is using the server', pi,
     }});
 });
 
+test('the main LWP can join any undetached worker once', pi, async () => {
+    const {vm} = guest(cpu);
+    const data = new DataView(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
+    await run({vm, enter(sys) {
+        assert.equal(sys.context32(0, 4096, 0xdfff0000, 0xe0000000), 0);
+        data.setUint32(36, 56 * 8 + 3, true);
+        assert.equal(sys.waitLwp(0, 0), -3);
+        assert.equal(sys.fileCall(42, 4672, 0), 0);
+        const a = data.getUint32(576, true), b = data.getUint32(580, true);
+        assert.equal(sys.createLwp(4096, 0, 0), 2);
+        assert.equal(sys.switchLwp(0), 2);
+        assert.equal(sys.waitPipe(a, 0, 4704, 4), 1);
+        assert.equal(sys.waitLwp(0, 5120), -11); // allow the parent to run
+        data.setUint32(604, 42, true);
+        assert.equal(sys.fileCall(4, b, 4700, 4), 4);
+        assert.equal(sys.waitLwp(0, 5120), 2);
+        assert.equal(sys.parkError(), 5);
+        assert.equal(data.getUint32(608, true), 42);
+        assert.equal(sys.exitLwp(), 1);
+        assert.equal(sys.parkError(), 0);
+        assert.equal(data.getUint32(1024, true), 2);
+        assert.equal(sys.waitLwp(2, 0), -3);
+        assert.equal(sys.createLwp(4096, 0, 0), 3);
+        assert.equal(sys.switchLwp(0), 3);
+        assert.equal(sys.exitLwp(), 1);
+        assert.equal(sys.waitLwp(0, 5120), 0);
+        assert.equal(data.getUint32(1024, true), 3);
+        assert.equal(sys.createLwp(4096, 64, 0), 4);
+        assert.equal(sys.waitLwp(0, 0), -3);
+    }});
+});
+
 test('specific LWP joins handle both exit orders and consume an ID once', pi, async () => {
     const {vm} = guest(cpu);
     const data = new DataView(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
@@ -1955,6 +2009,25 @@ test('repeated /usr metadata queries preserve symlinks and the mount boundary', 
             assert.deepEqual(inspect('/usr/bin/i86/ksh93', false), [8, 0x8000]);
             assert.deepEqual(inspect('/usr/bin/i86/ksh93', true), [8, 0x8000]);
         }
+    }});
+});
+
+test('waitid(P_ALL) cannot starve an earlier exit behind fresh foreground helpers', pi, async () => {
+    const {vm} = guest(cpu);
+    const view = new DataView(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
+    await run({vm, enter(sys) {
+        for (const id of [2, 3]) {
+            assert.equal(sys.fork32(0, 0), id);
+            sys.finishChild(1);
+        }
+        assert.equal(sys.wait32(7, 0, 4096, 129), 0); // WNOWAIT
+        assert.equal(view.getUint32(12, true), 2);
+        assert.equal(sys.processInfo(37, 2, 0), 0);
+        assert.equal(sys.wait32(7, 0, 4096, 1), 0);
+        assert.equal(view.getUint32(12, true), 2);
+        assert.equal(sys.processInfo(37, 2, 0), -3); // kill -0
+        assert.equal(sys.wait32(7, 0, 4096, 1), 0);
+        assert.equal(view.getUint32(12, true), 3);
     }});
 });
 
@@ -2568,9 +2641,32 @@ test('sysconfig and processor queries reflect the boot heap and CPU', pi, async 
     }
 });
 
+test('processor set queries report the live default CPU partition', pi, async () => {
+    const {vm} = guest(cpu);
+    const data = new DataView(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
+    await run({vm, enter(sys) {
+        const pset = (...args) => sys.processInfo(207, ...args);
+        const type = 4096, count = 4100, list = 4104;
+        data.setUint32(8, 42, true);
+        assert.equal(pset(3, -3, type, count, list), 0); // PS_MYID, zero capacity
+        assert.equal(data.getInt32(0, true), -1); // PS_NONE
+        assert.equal(data.getUint32(4, true), sys.config(11));
+        assert.equal(data.getUint32(8, true), 42);
+        assert.equal(pset(3, -1, 0, count, list), 0);
+        assert.equal(data.getUint32(8, true), 0);
+        assert.equal(pset(3, 0, type, count, list), -22);
+        assert.equal(pset(3, -3, 0, count, 8192), -14);
+        assert.equal(pset(3, -3, 0, 8192, 0), -14);
+        assert.equal(pset(6, list, count), 0);
+        assert.equal(data.getUint32(4, true), 0); // no private sets
+        assert.equal(pset(6, list, 8192), -14);
+        assert.equal(pset(0, type), -48); // no private set creation
+    }});
+});
+
 test('stock psrinfo and getconf see the same online processor', pi, async () => {
     const runtime = guest(cpu, undefined, ['/sbin/sh', '-c',
-        'getconf NPROCESSORS_MAX && psrinfo -s 0 && psrinfo -v']);
+        'psrset -i && getconf NPROCESSORS_MAX && psrinfo -s 0 && psrinfo -v']);
     runtime.mountUsr = true;
     const {result} = await run(runtime);
     assert.equal(result.exitCode, 0);

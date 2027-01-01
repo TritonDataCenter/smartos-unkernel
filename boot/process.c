@@ -17,6 +17,8 @@
 #include <sys/tsol/tsyscall.h>
 #include <sys/modctl.h>
 #include <sys/cpuvar.h>
+#include <sys/cpupart.h>
+#include <sys/pset.h>
 #include <sys/zone.h>
 #include <sys/uadmin.h>
 #include <sys/swap.h>
@@ -128,6 +130,42 @@ extern int group_call(int, pid_t, pid_t);
 extern int umask(int);
 extern time_t gtime(void);
 
+/* cpu_list_init installs the boot CPU in the default partition. No
+ * private processor sets exist and the default set is not enumerable. */
+static int
+boot_pset(unsigned op, psetid_t id, uint32_t type, uint32_t count, uint32_t list)
+{
+	uint_t capacity = 0;
+	int unbound = PS_NONE;
+	if (op == PSET_LIST) {
+		/* The list length is the second argument for pset_list(2). */
+		uint_t empty = 0;
+		if (type && copyin((void *)(uintptr_t)type, &capacity, sizeof (capacity)))
+			return -EFAULT;
+		return type ? -copyout(&empty, (void *)(uintptr_t)type, sizeof (empty)) : 0;
+	}
+	if (op != PSET_INFO)
+		return -ENOTSUP;
+	if (count && copyin((void *)(uintptr_t)count, &capacity, sizeof (capacity)))
+		return -EFAULT;
+	if (id != PS_NONE && id != PS_MYID)
+		return -EINVAL;
+	mutex_enter(&cpu_lock);
+	cpupart_t *part = id == PS_MYID ? curthread->t_cpupart : &cp_default;
+	uint_t total = part->cp_ncpus;
+	if (total != 1) {
+		mutex_exit(&cpu_lock);
+		return -ENOTSUP;
+	}
+	processorid_t cpu_id = part->cp_cpulist->cpu_id;
+	mutex_exit(&cpu_lock);
+	if ((list && capacity && copyout(&cpu_id, (void *)(uintptr_t)list, sizeof (cpu_id))) ||
+	    (type && copyout(&unbound, (void *)(uintptr_t)type, sizeof (unbound))) ||
+	    (count && copyout(&total, (void *)(uintptr_t)count, sizeof (total))))
+		return -EFAULT;
+	return 0;
+}
+
 __attribute__((export_name("processInfo")))
 int
 process_info(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t e)
@@ -135,6 +173,8 @@ process_info(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t 
 	if (curproc->p_zone != &boot_zone)
 		__builtin_trap();
 	switch (call) {
+	case SYS_pset:
+		return boot_pset(a, b, c, d, e);
 	case SYS_processor_info:
 	case SYS_p_online: {
 		mutex_enter(&cpu_lock);

@@ -40,6 +40,7 @@ static struct child_slot {
 	klwp_t lwp;
 	unsigned parent, terminal;
 	int parked, notify_parent, yielded, niceness, shell, detached;
+	unsigned completion;
 	struct pipe_end *fifo;
 	k_sigset_t saved_mask;
 	short poll_events;
@@ -55,6 +56,17 @@ static struct activation {
 	char path[MAXPATHLEN], cwd[MAXPATHLEN];
 } suspended[BOOT_CHILDREN + 1];
 unsigned boot_slot;
+unsigned boot_child_limit = BOOT_SHELL_CHILDREN;
+
+/* Resident service processes use up the interactive fork budget.
+ * Reserve four more slots for the init worker's service descendants. */
+__attribute__((export_name("initServices")))
+void
+init_services(void)
+{
+	if (!boot_slot && curproc->p_pid == 1)
+		boot_child_limit = BOOT_CHILDREN;
+}
 static pid_t last_pid = 1;
 
 /* The initial process has no child_slot. A suspended process has no
@@ -242,12 +254,12 @@ fork32(int op, unsigned flags)
 	if (flags & ~(FORK_NOSIGCHLD | FORK_WAITPID))
 		return -EINVAL;
 	unsigned index = 1;
-	for (; index <= BOOT_CHILDREN; index++) {
+	for (; index <= boot_child_limit; index++) {
 		proc_t *child = &slots[index].process;
 		if (!child->p_stat)
 			break;
 	}
-	if (index > BOOT_CHILDREN || last_pid >= 32767 ||
+	if (index > boot_child_limit || last_pid >= 32767 ||
 	    (parent->p_child && parent->p_child->p_stat != SZOMB &&
 	    !yielded(parent->p_child)))
 		return -EAGAIN;
@@ -434,6 +446,8 @@ finish(int code, int reason)
 		p->p_stat = 0;
 		return;
 	}
+	static unsigned completion;
+	slot->completion = ++completion;
 	p->p_stat = SZOMB;
 	p->p_wdata = code & 255;
 	p->p_wcode = reason;
@@ -549,6 +563,7 @@ wait32(int type, int pid, uint32_t addr, int flags)
 	if ((flags & ~WOPTMASK) || !(flags & (WEXITED | WSTOPPED | WCONTINUED | WTRAPPED)))
 		return -EINVAL;
 	int pending = 0;
+	proc_t *first = NULL;
 	for (; p; p = p->p_sibling) {
 		/* Browser-owned shell sessions are reaped by their host only. */
 		if (process_slot(p)->shell)
@@ -557,8 +572,11 @@ wait32(int type, int pid, uint32_t addr, int flags)
 		    !(type == P_PGID && pid == p->p_pgrp))
 			continue;
 		if (p->p_stat == SZOMB) {
-			if (flags & WEXITED)
-				break;
+			/* A new foreground helper must not starve a finished
+			 * background child from a shell's waitid(P_ALL). */
+			if ((flags & WEXITED) && (!first || process_slot(p)->completion <
+			    process_slot(first)->completion))
+				first = p;
 			continue;
 		}
 		if ((p->p_wcode == CLD_STOPPED && (flags & WSTOPPED)) ||
@@ -566,6 +584,8 @@ wait32(int type, int pid, uint32_t addr, int flags)
 			break;
 		pending |= yielded(p);
 	}
+	if (!p)
+		p = first;
 	if (!p && !pending)
 		return -ECHILD;
 	if (!p && !(flags & WNOHANG))
