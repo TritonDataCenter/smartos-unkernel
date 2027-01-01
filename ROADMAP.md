@@ -48,6 +48,8 @@ test environment in [performance notes](PERFORMANCE.md).
 - [x] Create recursive filesystem snapshots with the stock `zfs snapshot`
   utility. Check transaction groups and list snapshots after restart.
 - [x] Verify independent writes to filesystem clones after a cold restart.
+- [x] Receive a [full filesystem stream](ZPL.md#receive-a-full-filesystem-stream) using the stock utility.
+  Check the snapshot GUID, clone contents and failure handling on a disposable pool.
 - [ ] Import the pool directly in the kernel.
 - [x] Expose quota, export, import and recovery controls. Test out-of-space
   errors, two tabs competing for one disk and interrupted writes.

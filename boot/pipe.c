@@ -117,8 +117,8 @@ pipe_close(struct pipe_end *end)
 	bzero(end, sizeof (*end));
 }
 
-int
-pipe_io(struct pipe_end *end, int write, uint32_t buf, unsigned n)
+static int
+transfer(struct pipe_end *end, int write, uint32_t buf, unsigned n, char *dst)
 {
 	struct pipe_end *peer = end->peer;
 	if (!n)
@@ -152,7 +152,9 @@ pipe_io(struct pipe_end *end, int write, uint32_t buf, unsigned n)
 				return -ENOMEM;
 		}
 		char *bytes = q->chunks[idx] + within;
-		if (write ? copyin(arg, bytes, count) : copyout(bytes, arg, count))
+		if (dst)
+			bcopy(bytes, dst + done, count);
+		else if (write ? copyin(arg, bytes, count) : copyout(bytes, arg, count))
 			return -EFAULT;
 		done += count;
 	}
@@ -165,4 +167,16 @@ pipe_io(struct pipe_end *end, int write, uint32_t buf, unsigned n)
 		q->head = q->used ? (q->head + n) % PIPE_CAPACITY : 0;
 	}
 	return n;
+}
+
+int
+pipe_io(struct pipe_end *end, int write, uint32_t buf, unsigned n)
+{
+	return transfer(end, write, buf, n, NULL);
+}
+
+int
+pipe_copy(struct pipe_end *end, void *dst, unsigned len)
+{
+	return transfer(end, 0, 0, len, dst);
 }

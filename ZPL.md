@@ -140,6 +140,40 @@ These views need no additional writable dataset or mount table entry.
 The browser test checks nested reads, rejected writes and a file restore
 after restarting with the same disk.
 
+## Receive a full filesystem stream
+
+With a mounted browser pool, a trusted ZFS send stream and a fresh
+destination, run the stock utility.
+
+    zfs receive -u zones/target </tmp/stream
+    gzip -dc /tmp/stream.gz | zfs receive -u zones/second
+    zfs list -rt all -o name,mounted,mountpoint zones
+
+The isolated writer uses the PI’s dmu_recv_begin, dmu_recv_stream and
+dmu_recv_end. Its input vnode requests up to 64 KiB at a time from a
+regular tmpfs file, pipe or local socket pair. The receive stays on the
+same writer across requests. A subsequent unrelated pool operation
+cancels an interrupted receive before it can reuse the writer.
+
+For a direct child the mountpoint is none. The snapshot keeps its name
+and GUID. A supported legacy ZPL v2 filesystem can be cloned from the
+snapshot to read its files. The only supported nested destination is
+zones/<uuid>-partial/image under a real quota-bearing imgadm holder with
+canmount=noauto. That child inherits its mountpoint and uses canmount=noauto.
+
+Use a single little-endian, full, uncompressed filesystem substream.
+Force, incremental and resumable receives and property overrides are
+unsupported. The guest execution limits still apply. Large base-image
+imports have not been verified. Use disposable test disks.
+
+Run ZFS_RECEIVE=1 PI=/path/to/boot_archive python3 tests/zones.py
+after make site. Both base64-encoded gzip fixtures are guest libzpool
+dmu_send streams from zones/source@before. The small one contains a file
+named test with the text “success” and a newline. The larger one contains
+a file generated with printf '%1212416s' success. Its 1,268,920-byte
+stream exceeds the 1 MiB pipe. After browser restart the test compares
+the checksum and byte count on a clone and checks the nested mountpoint.
+
 ### Guest allocation checks
 
 The release image’s libzpool duplicates empty receive-resume tokens with

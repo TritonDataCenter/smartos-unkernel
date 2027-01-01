@@ -167,13 +167,18 @@ inspect(void)
 			continue;
 		}
 		nvlist_t *out = 0;
-		if (q.op == ZQ_STAT || q.op == ZQ_READ || q.op == ZQ_READDIR) {
+		if (q.op == ZQ_RECEIVE) {
+			q.error = writable ? receive_request(&q, fd) : ENOTSUP;
+			if (!q.error)
+				q.error = nvlist_alloc(&out, 1, 0);
+		} else if (q.op == ZQ_STAT || q.op == ZQ_READ || q.op == ZQ_READDIR) {
 			extern int zpl_query(struct zvol_query *);
 			q.error = zpl_query(&q);
 			continue;
+		} else {
+			q.error = query_pool(&q, &out);
 		}
 		q.size = 0;
-		q.error = query_pool(&q, &out);
 		if (q.error && out) {
 			nvlist_free(out);
 			out = 0;

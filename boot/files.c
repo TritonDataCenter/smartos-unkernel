@@ -179,6 +179,24 @@ valid(unsigned fd)
 	return fd < BOOT_NFDS && files[fd] != NULL;
 }
 
+/* The writer owns the pool while receiving. Never recurse through
+ * mounted ZPL. An empty pipe returns EAGAIN to the scheduler. */
+int
+boot_zfs_input(uint64_t fd, void *dst, size_t limit)
+{
+	if (fd >= BOOT_NFDS || !valid(fd))
+		return -EBADF;
+	struct description *file = files[fd];
+	if ((file->access & O_ACCMODE) == O_WRONLY)
+		return -EBADF;
+	if (file->pipe)
+		return pipe_copy(file->pipe, dst, limit);
+	struct stat64_32 st;
+	if (!file->ram || ram_stat(NULL, file->ram, &st) || !S_ISREG(st.st_mode))
+		return -ENOTSUP;
+	return ram_copy(file->ram, &file->offset, dst, limit);
+}
+
 struct devpoll *
 fd_devpoll(unsigned fd)
 {

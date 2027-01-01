@@ -36,7 +36,7 @@ export async function start(module, mib = 128, read, {clock = realtime, guest} =
         // The mounted pool has one reader/writer. Export it before any
         // direct disk access (including zvolctl reading import labels).
         if (inspector && ((op === 0 && inspector.writer) || op === 1 || op === 5 ||
-            ((op === 3 || op === 6) && (inspector.writer !== (op === 6) || inspector.needsExport())))) {
+            ((op === 3 || op === 6) && (inspector.writer !== (op === 6) || inspector.needsExport(view))))) {
             await inspector.close();
             inspector = undefined;
         }

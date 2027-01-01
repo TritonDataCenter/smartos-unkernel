@@ -241,7 +241,7 @@ These manifests are volatile and cannot establish an installed dataset.
 TCP keepalive and TCP_NODELAY are unavailable through Wisp and the
 Rust client logs both warnings. Staging under /var/tmp can use up
 to 512 MiB per file as the selected heap allows. Large images require a
-larger heap. Image installation still needs ZFS stream reception.
+larger heap. Image installation still needs the Rust client and receiver to run concurrently.
 
 The standalone browser console mounts tmpfs on /var/run before opening
 shells. This is the same mount as `mount -F tmpfs swap /var/run` in a

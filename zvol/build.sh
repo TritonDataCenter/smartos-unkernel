@@ -29,11 +29,13 @@ native() {
         "$cc" "$@" -MMD -MF "build/zvol-$obj.d" -MT build/zvolctl -c "$src" -o "$out/$obj.o"
     fi
 }
+native zvol/receive.c receive
 native zvol/root.c root
 native zvol/write.c write
 native zvol/read.c read
 [ "$mode" = "build" ] || exit 0
-stub libzpool spa_strdup dmu_objset_is_snapshot dmu_objset_id dmu_objset_snap_cmtime dsl_dataset_snapshot dmu_objset_ds dmu_free_range dmu_object_free dmu_object_alloc dmu_tx_hold_bonus dmu_tx_hold_zap dmu_tx_hold_free zap_add \
+stub libzpool dmu_recv_begin dmu_recv_stream dmu_recv_end dsl_prop_set_string dsl_prop_set_int \
+    spa_strdup dmu_objset_is_snapshot dmu_objset_id dmu_objset_snap_cmtime dsl_dataset_snapshot dmu_objset_ds dmu_free_range dmu_object_free dmu_object_alloc dmu_tx_hold_bonus dmu_tx_hold_zap dmu_tx_hold_free zap_add \
     dsl_dir_set_quota dsl_destroy_head dmu_objset_space dsl_prop_get zap_cursor_advance zap_cursor_fini \
     zap_cursor_init_serialized zap_cursor_retrieve zap_cursor_serialize \
     dmu_bonus_hold dmu_buf_rele dmu_buf_will_dirty dmu_objset_create_impl \
@@ -56,7 +58,7 @@ stub libzutil zpool_read_label
 "$cc" --target=x86_64-unknown-illumos -Wall -Wextra -Werror -O2 -ffreestanding \
     -fno-stack-protector -c zvol/main.c -o "$out/main.o"
 native "$UTS/../common/acl/acl_common.c" acl
-"$ld" --gc-sections -z interpose --export-dynamic-symbol=strdup --export-dynamic-symbol=taskq_create_proc --export-dynamic-symbol=thr_create \
+"$ld" --gc-sections -z interpose --export-dynamic-symbol=vn_rdwr --export-dynamic-symbol=strdup --export-dynamic-symbol=taskq_create_proc --export-dynamic-symbol=thr_create \
     --hash-style=sysv --dynamic-linker=/lib/amd64/ld.so.1 -z now -z max-page-size=4096 \
-    --image-base=0x400000 -o build/zvolctl "$out/main.o" "$out/root.o" "$out/write.o" "$out/read.o" "$out/acl.o" "$out/libzpool.so.1" \
+    --image-base=0x400000 -o build/zvolctl "$out/main.o" "$out/receive.o" "$out/root.o" "$out/write.o" "$out/read.o" "$out/acl.o" "$out/libzpool.so.1" \
     "$out/libnvpair.so.1" "$out/libc.so.1" "$out/libzutil.so.1"

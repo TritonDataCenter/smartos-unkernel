@@ -7,7 +7,10 @@ export function inspectPool(owner, run, writer = false) {
     // Bound a single libzpool import. Leave execution headroom for
     // spa_export and never restart in the middle of an operation.
     let queries = 0;
-    let wrote = false;
+    let wrote = false, receiving = false, closing = false;
+    // ZQ_MORE is a continuation of one native dmu_recv_stream call.
+    const more = bytes => bytes.length >= 8 && (new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+        .getUint32(0, true) & 0x7fffffff) === 52;
     let reply = Promise.withResolvers();
     const reader = guest(owner.create, undefined, ['/sbin/sh', '-c', '/sbin/zvolctl --inspect']);
     reader.mountUsr = true;
@@ -23,6 +26,7 @@ export function inspectPool(owner, run, writer = false) {
         reader.disk.flush = () => owner.disk.flush();
     }
     reader.exchange = async view => {
+        if (closing) return -5;
         const next = Promise.withResolvers();
         reply.resolve({data: view().slice(), send: next.resolve});
         const data = await next.promise;
@@ -36,19 +40,24 @@ export function inspectPool(owner, run, writer = false) {
     return {
         writer,
         wrote: () => wrote,
-        needsExport: () => queries >= 256 || reader.vm.count() >= 1_000_000_000n,
+        // An interrupted receive must unwind before another pool operation.
+        needsExport: view => receiving ? !view || !more(view()) :
+            queries >= 256 || reader.vm.count() >= 1_000_000_000n,
         async query(view) {
+            if (more(view()) !== receiving) return -5;
             const current = await reply.promise;
             if (!current) return -5;
             reply = Promise.withResolvers();
             current.send(view().slice());
             const response = await reply.promise;
             if (!response) return -5;
+            receiving = more(response.data);
             queries++;
             view().set(response.data);
             return 0;
         },
         async close() {
+            closing = true;
             (await reply.promise)?.send(null);
             await done;
         }

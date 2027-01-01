@@ -175,6 +175,68 @@ drop_holder(zfs_cmd_t *zc)
 	return zvol_mutate(&q);
 }
 
+/* libzfs_core consumes DRR_BEGIN before handing us the open stream.
+ * Transfer a single full filesystem stream in bounded requests. */
+static int
+receive_dataset(zfs_cmd_t *zc)
+{
+	static struct zvol_query q;
+	if (curproc->p_cred->cr_uid != 0)
+		return EPERM;
+	if (!zvol_active())
+		return ENOENT;
+	if (zc->zc_guid || zc->zc_resumable || zc->zc_string[0] ||
+	    zc->zc_nvlist_src_size || zc->zc_nvlist_conf_size ||
+	    zc->zc_history_len || zc->zc_action_handle)
+		return ENOTSUP;
+	if (strnlen(zc->zc_value, sizeof (q.name)) >= sizeof (q.name) ||
+	    strncmp(zc->zc_value, "zones/", 6))
+		return EINVAL;
+	static pid_t waiting;
+	static uint64_t input;
+	static char target[sizeof (q.name)];
+	int error = 0;
+	if (waiting == curproc->p_pid && input == zc->zc_cookie &&
+	    !strcmp(target, zc->zc_value)) {
+		waiting = 0;
+	} else {
+		waiting = 0;
+		input = zc->zc_cookie;
+		strlcpy(target, zc->zc_value, sizeof (target));
+		bzero(&q, sizeof (q));
+		strlcpy(q.name, target, sizeof (q.name));
+		q.op = ZQ_RECEIVE;
+		q.size = sizeof (zc->zc_begin_record);
+		bcopy(&zc->zc_begin_record, q.packed, q.size);
+		error = zvol_mutate(&q);
+	}
+	while (!error && q.op == ZQ_MORE) {
+		int bytes = boot_zfs_input(input, q.packed, sizeof (q.packed));
+		if (bytes == -EAGAIN) {
+			waiting = curproc->p_pid;
+			return EAGAIN;
+		}
+		q.size = bytes < 0 ? 0 : bytes;
+		q.error = bytes < 0 ? -bytes : 0;
+		error = zvol_mutate(&q);
+		if (bytes < 0)
+			return -bytes;
+	}
+	if (error)
+		return error;
+	zc->zc_cookie = q.cookie;
+	zc->zc_obj = 0;
+	if (zc->zc_nvlist_dst_size) {
+		if (q.size > sizeof (q.packed) || q.size > zc->zc_nvlist_dst_size)
+			return EINVAL;
+		if (ddi_copyout(q.packed, (void *)(uintptr_t)zc->zc_nvlist_dst, q.size, 0))
+			return EFAULT;
+		zc->zc_nvlist_dst_filled = B_TRUE;
+		zc->zc_nvlist_dst_size = q.size;
+	}
+	return 0;
+}
+
 int
 boot_zfs_ioctl(unsigned cmd, uint32_t addr)
 {
@@ -183,7 +245,7 @@ boot_zfs_ioctl(unsigned cmd, uint32_t addr)
 	static zfs_cmd_t zc;
 	static int initialized;
 
-	if (cmd != ZFS_IOC_DESTROY && cmd != ZFS_IOC_CLONE && cmd != ZFS_IOC_SNAPSHOT &&
+	if (cmd != ZFS_IOC_RECV && cmd != ZFS_IOC_DESTROY && cmd != ZFS_IOC_CLONE && cmd != ZFS_IOC_SNAPSHOT &&
 	    cmd != ZFS_IOC_CREATE && cmd != ZFS_IOC_POOL_CREATE &&
 	    cmd != ZFS_IOC_POOL_CONFIGS && cmd != ZFS_IOC_POOL_STATS &&
 	    cmd != ZFS_IOC_DATASET_LIST_NEXT && cmd != ZFS_IOC_SNAPSHOT_LIST_NEXT &&
@@ -194,6 +256,12 @@ boot_zfs_ioctl(unsigned cmd, uint32_t addr)
 	    copyin(user, &zc, sizeof (zc)))
 		return -EFAULT;
 
+	if (cmd == ZFS_IOC_RECV) {
+		int error = receive_dataset(&zc);
+		if (!error && copyout(&zc, user, sizeof (zc)))
+			return -EFAULT;
+		return -error;
+	}
 	if (cmd == ZFS_IOC_DESTROY)
 		return -drop_holder(&zc);
 	if (cmd == ZFS_IOC_CLONE || cmd == ZFS_IOC_CREATE || cmd == ZFS_IOC_SNAPSHOT) {

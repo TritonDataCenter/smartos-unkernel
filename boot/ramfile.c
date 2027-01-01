@@ -605,8 +605,8 @@ ram_remove(const char *path, const char *dest)
 	return 0;
 }
 
-int
-ram_io(ramfile_t *f, int writing, size_t *off, uint32_t ptr, size_t len)
+static int
+transfer(ramfile_t *f, int writing, size_t *off, uint32_t ptr, size_t len, char *dst)
 {
 	static const uint8_t zero[CHUNK_SIZE];
 	if (!len || (!writing && *off >= f->size))
@@ -647,13 +647,27 @@ ram_io(ramfile_t *f, int writing, size_t *off, uint32_t ptr, size_t len)
 			}
 		} else {
 			const uint8_t *src = chunk ? chunk : zero;
-			if (copyout(src + within, (void *)(uintptr_t)(ptr + done), n))
+			if (dst)
+				bcopy(src + within, dst + done, n);
+			else if (copyout(src + within, (void *)(uintptr_t)(ptr + done), n))
 				return done ? (int)done : -EFAULT;
 			done += n;
 			*off += n;
 		}
 	}
 	return done;
+}
+
+int
+ram_io(ramfile_t *f, int writing, size_t *off, uint32_t ptr, size_t len)
+{
+	return transfer(f, writing, off, ptr, len, NULL);
+}
+
+int
+ram_copy(ramfile_t *f, size_t *off, void *dst, size_t len)
+{
+	return transfer(f, 0, off, 0, len, dst);
 }
 
 int

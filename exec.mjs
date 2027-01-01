@@ -710,7 +710,10 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
             }
             if (diskCall && ((call === 54 && (args[1] >>> 8) === 0x5a) ||
                 ([3, 4, 54, 58, 173, 174, 222, 223].includes(call) && sys.diskFd(params[0])))) {
-                vm.result32(await diskCall(call, ...params));
+                const response = await diskCall(call, ...params);
+                if (response === -11 && call === 54 && args[1] === 0x5a1b &&
+                    !caller && await blockProcess()) continue;
+                vm.result32(response);
                 continue;
             }
             if (call === 183 && args[3] && sys.fifoPoll(args[0], args[1])) {

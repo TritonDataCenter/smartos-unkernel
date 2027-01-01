@@ -1,6 +1,7 @@
 """Run with PI set to the trusted public release after make site.
 Use a disposable browser profile and never operate on a populated disk.
 """
+import base64
 import os
 import re
 from functools import partial
@@ -28,12 +29,13 @@ def boot(context, url):
 def command(page, line, success=True):
     entry = page.locator('#command')
     out = page.locator('#output')
-    start = len(out.text_content())
-    entry.fill(line + '; print result=$?')
+    # The 64 KiB console may roll over while loading a fixture.
+    sent = line + '; print result=$?'
+    entry.fill(sent)
     entry.press('Enter')
     expect(entry).to_be_enabled(timeout=120000)
-    data = out.text_content()[start:].split('\n', 1)[1]
-    print(line, data[:420])
+    data = out.text_content().rsplit(sent + '\n', 1)[1]
+    print(line[:150], data[:420])
     result = data.split('result=')[-1].splitlines()[0]
     assert result.isdigit() and ((int(result) == 0) == success), data[-500:]
     return data
@@ -77,10 +79,60 @@ def check_child(page):
     assert 'note' in listing and 'Invalid argument' not in listing
 
 
-def check_snapshots(page):
+holder = 'zones/3ddca7c5-69f6-4de7-9a5d-b280954bfa19-partial'
+
+
+def receive_image(page):
+    # Guest libzpool dmu_send("zones/source@before") with one "test"
+    # file containing "success\n". Transport the real stream via ksh.
+    fixture = Path(__file__).with_name('source-before.zfs.gz.b64')
+    data = base64.b64decode(fixture.read_bytes())
+    for i in range(0, len(data), 150):
+        octets = ''.join(f'\\0{v:03o}' for v in data[i:i + 150])
+        command(page, f"printf '%b' '{octets}' >> /tmp/fixture.gz")
+    command(page, 'gzip -dc /tmp/fixture.gz >/tmp/stream')
+    command(page, 'zfs receive -u zones/target </tmp/stream')
+    command(page, 'zfs receive -u zones/target </tmp/stream', success=False)
+    command(page, 'zfs receive -Fu zones/test </tmp/stream', success=False)
+    command(page, 'cp /tmp/stream /tmp/bad && printf x | dd of=/tmp/bad bs=1 seek=2700 conv=notrunc')
+    failure = command(page, 'zfs receive -u zones/bad </tmp/bad', success=False)
+    assert 'checksum mismatch' in failure
+    command(page, 'zfs list zones/bad', success=False)
+    # Even a short producer must release the helper on failure.
+    command(page, 'dd if=/tmp/stream bs=1024 count=2 2>/dev/null | zfs receive -u zones/short', success=False)
+    command(page, 'zfs list zones/short', success=False)
+    command(page, 'cat /tmp/stream | zfs receive -u zones/test/image', success=False)
+    command(page, f'zfs create -o canmount=noauto -o quota=3697202791 {holder}')
+    command(page, f'cat /tmp/stream | zfs receive -u {holder}/image')
+    # dmu_send on a file produced by printf '%1212416s' success.
+    # Its stream crosses the 1 MiB pipe and the 64 KiB helper buffer.
+    data = base64.b64decode(Path(__file__).with_name('large.zfs.gz.b64').read_bytes())
+    for i in range(0, len(data), 300):
+        octets = ''.join(f'\\0{v:03o}' for v in data[i:i + 300])
+        command(page, f"printf '%b' '{octets}' >> /tmp/large.gz")
+    command(page, 'gzip -dc /tmp/large.gz | zfs receive -u zones/large')
+
+
+def check_received(page):
+    staged = command(page, f'zfs list -H -o name,canmount,mounted,mountpoint {holder}/image')
+    assert f'{holder}/image\tnoauto\tno\t/{holder}/image' in staged
+    command(page, 'zfs clone zones/large@before zones/expanded')
+    assert '52193529 1212416 ' in command(page, 'cksum /zones/expanded/test')
+    rows = command(page, 'zfs list -H -o name,mounted,mountpoint zones/target')
+    assert 'zones/target\tno\tnone' in rows
+    guid = command(page, 'zfs get -Hp -o value guid zones/target@before')
+    assert '4431355090979149383\n' in guid
+    command(page, 'zfs clone zones/target@before zones/extracted')
+    assert 'success\nresult=0' in command(page, 'cat /zones/extracted/test')
+
+
+def check_snapshots(page, received=False):
     snaps = command(page, 'zfs list -H -t snapshot -o name')
-    assert set(snaps.split('result=')[0].splitlines()) == {
+    expected = {
         'zones@tree', 'zones/test@first', 'zones/test@tree', 'zones/unmounted@tree'}
+    if received:
+        expected.update({'zones/target@before', f'{holder}/image@before', 'zones/large@before'})
+    assert set(snaps.split('result=')[0].splitlines()) == expected
     values = command(page, 'zfs get -Hp -o value createtxg zones@tree zones/test@tree zones/unmounted@tree')
     groups = values.split('result=')[0].splitlines()
     assert len(groups) == 3 and len(set(groups)) == 1 and int(groups[0]) > 0
@@ -174,6 +226,9 @@ with TemporaryDirectory() as profile, ThreadingHTTPServer(('127.0.0.1', 0), hand
         command(page, 'print independent > /zones/recovered/sample')
         command(page, 'zfs clone zones/test@first zones/recovered', success=False)
         check_clone(page)
+        receive = bool(os.environ.get('ZFS_RECEIVE'))
+        if receive:
+            receive_image(page)
         command(page, 'zpool create zones c0t0d0', success=False)
         context.close()
         context = engine.launch_persistent_context(profile)
@@ -185,7 +240,9 @@ with TemporaryDirectory() as profile, ThreadingHTTPServer(('127.0.0.1', 0), hand
         assert 'binary' in command(page, 'ls -la /zones')
         command(page, 'cmp /zones/binary /usr/bin/cmp')
         check_child(page)
-        check_snapshots(page)
+        check_snapshots(page, receive)
+        if receive:
+            check_received(page)
         check_snapshot_views(page)
         command(page, 'cp /zones/test/.zfs/snapshot/first/sub/deep/sample /zones/test/sub/deep/sample')
         assert 'before\nresult=0' in command(page, 'cat /zones/test/sub/deep/sample')

@@ -37,3 +37,25 @@ test('a busy import reserves enough instructions to export', async () => {
     await pool.close();
     assert.equal(requests(), 1);
 });
+
+test('a receive stays on its writer until the last chunk or cancellation', async () => {
+    const owner = {create: () => ({count: () => 1_000_000_000n}), disk: {size: 2 ** 32}};
+    let closed = false;
+    const pool = inspectPool(owner, async reader => {
+        const buffer = new Uint8Array(8);
+        while (await reader.exchange(() => buffer) === 0) {
+            buffer[0] = 52; // ZQ_MORE
+        }
+        // A cancelled stream must be able to report the abort and exit.
+        assert.equal(await reader.exchange(() => buffer), -5);
+        closed = true;
+        return {result: {exitCode: 0}};
+    }, true);
+    const request = Uint8Array.of(51, 0, 0, 128, 0, 0, 0, 0); // ZQ_RECEIVE | ZQ_RW
+    assert.equal(await pool.query(() => request), 0);
+    assert.equal(pool.needsExport(() => request), false);
+    assert.equal(await pool.query(() => request), 0);
+    assert.equal(pool.needsExport(() => new Uint8Array(8)), true);
+    await pool.close();
+    assert.equal(closed, true);
+});
