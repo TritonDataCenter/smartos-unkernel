@@ -816,6 +816,13 @@ test('image metadata is session local and standard input follows guest pipes', p
         assert.ok(fd >= 3);
         assert.equal(file(4, fd, 4096, 3), 3);
         assert.equal(file(5, 4096, search), -20);
+        const reader = file(5, 4096, 0x800080, 0);
+        assert.ok(reader >= 3);
+        assert.equal(file(62, reader, 3), 0x80);
+        assert.equal(file(4, reader, 4096, 3), -9);
+        assert.equal(file(3, reader, 4608, 3), 3);
+        assert.deepEqual(page.slice(512, 515), page.slice(0, 3));
+        assert.equal(file(6, reader), 0);
         assert.equal(file(93, fd, 0o644), 0);
         assert.equal(file(93, fd, 0o4755), -48);
         assert.equal(file(6, fd), 0);

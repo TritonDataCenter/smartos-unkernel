@@ -724,7 +724,7 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t hig
 		}
 		files[fd] = f;
 		f->refs = 1;
-		f->access = b & O_ACCMODE;
+		f->access = b & (O_ACCMODE | (f->ram ? O_NONBLOCK : 0));
 		f->append = b & O_APPEND;
 		fdflags[fd] = b & O_CLOEXEC ? FD_CLOEXEC : 0;
 		files[fd]->offset = 0;
@@ -892,8 +892,8 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t hig
 	}
 	case SYS_write:
 	case SYS_read:
-		if (!valid(a) || files[a]->port || (call == SYS_write && files[a]->access == O_RDONLY) ||
-		    (call == SYS_read && files[a]->access == O_WRONLY))
+		if (!valid(a) || files[a]->port ||
+		    (files[a]->access & O_ACCMODE) == (call == SYS_write ? O_RDONLY : O_WRONLY))
 			return -EBADF;
 		if (files[a]->tcp.peer.sin_family)
 			return tcp_call(&files[a]->tcp, &files[a]->access, call, b, c, 0, 0);

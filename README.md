@@ -727,7 +727,9 @@ configuration written by imgadm. They leave the shared offset unchanged
 and enforce the same per-file limit. Volatile files also support fchmod
 for setting permissions before an atomic rename. Root can open a volatile
 directory with O_SEARCH for a subsequent sync. Such descriptors cannot
-read or write data. Boot UFS stays read-only. Try file /sbin/ifconfig /usr/bin/ps to compare executable formats.
+read or write data. Regular volatile files accept O_NONBLOCK on reopen
+without changing access rights, so imgadm can reload its configuration.
+Boot UFS stays read-only. Try file /sbin/ifconfig /usr/bin/ps to compare executable formats.
 sync has no pending writes on these volumes. getrlimit64 reports the stack, descriptor and core limits.
 corectl returns ENOTSUP. Reaching the repository executable does not
 indicate a working repository or managed services.

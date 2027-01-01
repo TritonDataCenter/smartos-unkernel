@@ -135,7 +135,7 @@ ram_open(const char *name, int flags, int mode, ramfile_t **handle)
 		return 0;
 	}
 	if (flags & ~(O_CREAT | O_EXCL | O_TRUNC | O_WRONLY | O_RDWR |
-	    O_LARGEFILE | O_CLOEXEC | O_NOFOLLOW | O_APPEND) || (flags & O_ACCMODE) == 3 ||
+	    O_LARGEFILE | O_CLOEXEC | O_NOFOLLOW | O_APPEND | O_NONBLOCK) || (flags & O_ACCMODE) == 3 ||
 	    ((flags & O_TRUNC) && !(flags & O_ACCMODE)))
 		return EINVAL;
 	ramfile_t *f = find_node(name);
