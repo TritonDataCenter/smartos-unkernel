@@ -8,7 +8,10 @@ The ordinary i386 signal frame restores the interrupted call with EINTR.
 The timer is private to the process and cleared on exec. Cancelling
 ITIMER_REAL with alarm(0) leaves the independent POSIX timer alone.
 
-A nanosleep with another runnable LWP yields immediately. At the next
+Both i386 and amd64 nanosleep yield immediately to another runnable LWP.
+The worker reads a pair of 32-bit or 64-bit fields respectively. This lets
+the periodic name service warning thread in `netstat` sleep while the
+main thread queries the guest network stack. At the next
 cooperative scheduling point after the deadline, the sleeping LWP is
 eligible to run. Without a runnable peer, the worker idles as before.
 

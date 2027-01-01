@@ -72,3 +72,43 @@ test('nanosleep yields to a runnable LWP without consuming its unpark permit', p
         assert.equal(words[0], 1);
     }}, clock);
 });
+
+test('amd64 nanosleep validates both 64-bit fields and yields until its deadline', pi, async () => {
+    const {vm} = guest(cpu);
+    const words = new BigInt64Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 512);
+    let ms = 0;
+    const clock = {now: () => ms, async idle(ns) { ms += Number(ns) / 1e6; }};
+    await run({vm, enter(sys) {
+        sys.commitExec(64);
+        words[0] = 4n; // UC_CPU, zeroed native context for this scheduler-only test
+        assert.equal(sys.createLwp(4096, 0, 0), 2);
+        assert.equal(sys.sleepLwp(8184), -14);
+        for (const pair of [[-1n, 0n], [1n << 32n, 0n], [0n, -1n], [0n, 1000000000n]]) {
+            words.set(pair);
+            assert.equal(sys.sleepLwp(4096), -22);
+        }
+        words.set([1n, 250000000n]);
+        assert.equal(sys.sleepLwp(4096), 2);
+        ms += 1249;
+        assert.equal(sys.switchLwp(0), 0);
+        ms++;
+        assert.equal(sys.switchLwp(0), 1);
+        assert.deepEqual([...words.slice(0, 2)], [1n, 250000000n]);
+    }}, clock);
+});
+
+test('netstat warning thread sleeps without blocking its caller', pi, async () => {
+    let ms = 0, slept = false;
+    const runtime = guest(cpu, (event, call, args, vm) => {
+        if (event === 256 && call === 199 && vm.bits() === 64) slept = true;
+    }, ['/sbin/sh', '-c', 'netstat -rn; print finished']);
+    runtime.mountUsr = true;
+    const clock = {now: () => ms, async idle(ns) {
+        ms += Number(ns) / 1e6;
+        if (ms >= 2000) throw Error('netstat blocked the whole worker');
+    }};
+    const {result} = await run(runtime, clock);
+    assert.ok(slept);
+    assert.deepEqual(result.failures, []);
+    assert.match(result.output, /finished\n/);
+});

@@ -438,6 +438,7 @@ unpark(unsigned id, int cancel)
 
 __attribute__((import_module("host"), import_name("idle")))
 extern int idle_ns(hrtime_t);
+extern hrtime_t boot_sleep_ns(uint32_t);
 
 /* nanosleep has no unpark permit and never writes the request back.
  * If no peer can run, the caller uses clockCall's normal idle path. */
@@ -445,13 +446,11 @@ __attribute__((export_name("sleepLwp")))
 int
 sleep_lwp(uint32_t addr)
 {
-	timespec32_t ts;
-	if (copyin((void *)(uintptr_t)addr, &ts, sizeof (ts)))
-		return -EFAULT;
-	if (ts.tv_sec < 0 || (unsigned)ts.tv_nsec >= NANOSEC)
-		return -EINVAL;
+	hrtime_t ns = boot_sleep_ns(addr);
+	if (ns < 0)
+		return (int)ns;
 	struct context *self = &groups[boot_slot].slots[curthread->t_tid - 1];
-	self->deadline = gethrtime() + (hrtime_t)ts.tv_sec * NANOSEC + ts.tv_nsec;
+	self->deadline = gethrtime() + ns;
 	return switch_lwp(9);
 }
 

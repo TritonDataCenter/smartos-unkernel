@@ -89,6 +89,27 @@ extern time_t wall_seconds(void);
 time_t gethrestime_sec(void) { return wall_seconds(); }
 
 
+/* Both cooperative sleep and idle sleep consume the caller's timespec. */
+hrtime_t
+boot_sleep_ns(uint32_t addr)
+{
+	timespec_t ts;
+	if (curproc->p_model == DATAMODEL_LP64) {
+		if (copyin((void *)(uintptr_t)addr, &ts, sizeof (ts)))
+			return -EFAULT;
+	} else {
+		timespec32_t small;
+		if (copyin((void *)(uintptr_t)addr, &small, sizeof (small)))
+			return -EFAULT;
+		ts.tv_sec = small.tv_sec;
+		ts.tv_nsec = small.tv_nsec;
+	}
+	if (ts.tv_sec < 0 || ts.tv_sec > INT32_MAX ||
+	    ts.tv_nsec < 0 || ts.tv_nsec >= NANOSEC)
+		return -EINVAL;
+	return (hrtime_t)ts.tv_sec * NANOSEC + ts.tv_nsec;
+}
+
 /* Native LP64 and compat i386 timespec/timeval. JSPI suspends just this
  * worker for the interval, as it does for the boot idle timer. */
 __attribute__((export_name("clockCall")))
@@ -99,18 +120,9 @@ clock_call(int op, uint32_t a, uint32_t b, int64_t wall_ms)
 	int32_t small[2];
 	int64_t pair[2];
 	if (op == SYS_nanosleep) {
-		if (wide) {
-			if (copyin((void *)(uintptr_t)a, pair, sizeof (pair)))
-				return -EFAULT;
-		} else {
-			if (copyin((void *)(uintptr_t)a, small, sizeof (small)))
-				return -EFAULT;
-			pair[0] = small[0];
-			pair[1] = small[1];
-		}
-		if (pair[0] < 0 || pair[0] > INT32_MAX || pair[1] < 0 || pair[1] >= NANOSEC)
-			return -EINVAL;
-		hrtime_t left = (hrtime_t)pair[0] * NANOSEC + pair[1];
+		hrtime_t left = boot_sleep_ns(a);
+		if (left < 0)
+			return (int)left;
 		hrtime_t deadline = gethrtime() + left;
 		while (left > 0) {
 			if (idle_ns(left > 60LL * NANOSEC ? 60LL * NANOSEC : left))

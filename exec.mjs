@@ -400,7 +400,7 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
         } else if (sys?.timerCall && !app.wide && event === 256 &&
             (vm.ax() === 27n || (vm.ax() >= 194n && vm.ax() <= 198n))) {
             vm.result32(sys.timerCall(Number(vm.ax()), ...args));
-        } else if (clockCall && sys?.sleepLwp && !app.wide && event === 256 && vm.ax() === 199n) {
+        } else if (clockCall && sys?.sleepLwp && event === 256 && vm.ax() === 199n) {
             const from = Number(sys.identity(164));
             const to = sys.sleepLwp(args[0]);
             vm.result32(to ? Math.min(0, to) : await clockCall(199, args[0], args[1], 0n));
