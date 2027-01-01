@@ -1034,6 +1034,19 @@ test('whole-file locks are process-owned and close releases the lock', pi, async
     }});
 });
 
+test('imgadm can atomically replace, list and remove volatile image manifests', pi, async () => {
+    const runtime = guest(cpu, undefined, ['/sbin/sh', '-c',
+        'mkdir /var/imgadm && mkdir /var/imgadm/images && cd /var/imgadm/images && ' +
+        'print original >zones-id.json && print newer >.tmp && mv .tmp zones-id.json && ' +
+        'ls -la /var/imgadm/images && cat zones-id.json && rm zones-id.json && ' +
+        'cd / && rmdir /var/imgadm/images']);
+    runtime.mountUsr = true;
+    const {result} = await run(runtime, 128);
+    assert.equal(result.exitCode, 0, result.output);
+    assert.match(result.output, / zones-id\.json\nnewer\n$/);
+    assert.deepEqual(result.failures, []);
+});
+
 test('image metadata is session local and standard input follows guest pipes', pi, async () => {
     const {vm} = guest(cpu);
     const page = new Uint8Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
@@ -1053,6 +1066,14 @@ test('image metadata is session local and standard input follows guest pipes', p
         assert.equal(file(4, dir, 4608, 1), -9);
         assert.equal(file(58, dir, 2), 0);
         assert.equal(file(6, dir), 0);
+        path('/var/imgadm/images');
+        assert.equal(file(80, 4096, 0o755), 0);
+        for (const name of ['images/x/y', 'images/../outside', 'imagesX/file']) {
+            path('/var/imgadm/' + name);
+            assert.equal(file(5, 4096, 0x102, 0o600), -30);
+        }
+        path('/var/imgadm/images/unsupported');
+        assert.equal(file(80, 4096, 0o755), -48);
         path('/var/imgadm/../escape');
         assert.equal(file(5, 4096, 0x102, 0o600), -30);
         path('/var/imgadm/imgadm.conf');

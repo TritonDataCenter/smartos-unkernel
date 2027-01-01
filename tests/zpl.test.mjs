@@ -31,7 +31,7 @@ test('stock zpool mounts a writable root that survives a new kernel',
             async flush() {}
         };
         ftruncateSync(fd, disk.size);
-        async function run(command, network) {
+        async function run(command, network, inspect) {
             const shell = guest(cpu, undefined, ['/sbin/sh', '-c', command]);
             shell.zvol = shell.mountUsr = true;
             shell.disk = disk;
@@ -41,6 +41,7 @@ test('stock zpool mounts a writable root that survives a new kernel',
                 (off, dst) => readSync(image, dst, 0, dst.length, off), {guest: shell});
             assert.deepEqual(result.failures, []);
             assert.equal(result.exitCode, 0, result.output);
+            inspect?.(result);
             return result.output;
         }
         const initial = await run('zpool create zones c0t0d0 && cat /etc/mnttab && ' +
@@ -84,7 +85,11 @@ test('stock zpool mounts a writable root that survives a new kernel',
                 }, 20);
             };
             const online = await run('cat /etc/mnttab && imgadm import -S http://images.example.test:8080 ' +
-                uuid + '; print import-status=$?', client);
+                uuid + '; print import-status=$?; test -d /var/imgadm/images && ' +
+                'test ! -e /var/imgadm/images/zones-' + uuid + '.json && print metadata-clean', client,
+                ({execs}) => assert.ok(execs.some(({name, argv}) => name === '/usr/sbin/zfs' &&
+                    argv[1] === 'create' && argv.includes('canmount=noauto') &&
+                    argv.some(arg => /^quota=\d+$/.test(arg)) && argv.at(-1) === 'zones/' + uuid + '-partial')));
             assert.match(online, /zones\t\/zones\tzfs\trw\t/);
             assert.deepEqual([...ws.frames[0].slice(0, 8)], [1, 1, 0, 0, 0, 1, 144, 31]);
             assert.equal(new TextDecoder().decode(ws.frames[0].slice(8)), 'images.example.test');
@@ -93,8 +98,8 @@ test('stock zpool mounts a writable root that survives a new kernel',
                 'GET /images/' + uuid + '/file HTTP/1.1'], online);
             assert.ok(online.includes('Importing ' + uuid + ' (fixture@1.0.0)'), online);
             assert.ok(online.includes('Downloaded image ' + uuid + ' (1.0 B)'), online);
-            assert.match(online, /error saving image manifest\nimport-status=1\n/);
-            assert.doesNotMatch(online, /panicked|command stopped|error acquiring lock/);
+            assert.match(online, /import-status=1\nmetadata-clean\n/);
+            assert.doesNotMatch(online, /panicked|command stopped|error acquiring lock|error saving image manifest/);
         }
         // Force libumem to check frees immediately. The stock libzpool
         // releases empty receive-resume tokens with strfree, so a normal

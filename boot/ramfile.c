@@ -244,6 +244,13 @@ runtime_file(const char *path)
 #define CRON_LOG "/var/cron/log"
 #define CRON_FIFO "/etc/cron.d/FIFO"
 #define IMGADM "/var/imgadm"
+#define IMAGES IMGADM "/images"
+
+static int
+image_path(const char *path)
+{
+	return !strcmp(path, IMGADM) || !strncmp(path, IMGADM "/", sizeof (IMGADM));
+}
 
 /* rctladm saves its complete configuration after listing controls.
  * Reads still see the archive until this session writes a replacement. */
@@ -271,7 +278,9 @@ ram_path(const char *path)
 		leaf = path + sizeof (VOLATILE) - 1;
 	else if (tmp)
 		leaf = path + strlen(tmp);
-	else if (!strcmp(path, IMGADM) || !strncmp(path, IMGADM "/", sizeof (IMGADM)))
+	else if (!strncmp(path, IMAGES "/", sizeof (IMAGES)))
+		leaf = path + sizeof (IMGADM); /* require the images directory below */
+	else if (image_path(path))
 		leaf = path + sizeof ("/var/") - 1;
 	else
 		return 0;
@@ -349,11 +358,12 @@ ram_open(const char *name, int flags, int mode, ramfile_t **handle)
 {
 	if (curproc->p_cred->cr_uid && (repository_path(name) || !strcmp(name, RCTL_CONFIG) ||
 	    !strcmp(name, CRON_LOG) ||
-	    (runtime_file(name) && (flags & (O_CREAT | O_TRUNC | O_ACCMODE)))))
+	    ((runtime_file(name) || image_path(name)) &&
+	    (flags & (O_CREAT | O_TRUNC | O_ACCMODE)))))
 		return EACCES;
 	ramfile_t *f = find_node(name);
 	if ((flags & O_SEARCH) || (f && S_ISDIR(f->mode) &&
-	    !(flags & ~(O_DIRECTORY | O_CLOEXEC | O_LARGEFILE | O_NONBLOCK)))) {
+	    !(flags & ~(O_DIRECTORY | O_CLOEXEC | O_LARGEFILE | O_NDELAY | O_NONBLOCK)))) {
 		if ((flags & O_SEARCH) &&
 		    (flags & ~(O_SEARCH | O_CLOEXEC | O_DIRECTORY | O_LARGEFILE)))
 			return EINVAL;
@@ -461,7 +471,8 @@ ram_setattr(const char *name, int call, uint32_t a, uint32_t b)
 		const char *base = temp_prefix(name);
 		if (!base)
 			base = runtime_file(name) ? RUNDIR : VOLATILE;
-		if (strcmp(name, IMGADM) && (strncmp(name, base, strlen(base)) ||
+		if (strcmp(name, IMGADM) && strcmp(name, IMAGES) &&
+		    (strncmp(name, base, strlen(base)) ||
 		    strchr(name + strlen(base), '/')))
 			return ENOTSUP;
 		ramfile_t *dir;
@@ -516,7 +527,7 @@ ram_rmdir(const char *path)
 		return EROFS;
 	if (ram_mounted(path))
 		return EBUSY;
-	if (runtime_file(path) && curproc->p_cred->cr_uid)
+	if ((runtime_file(path) || image_path(path)) && curproc->p_cred->cr_uid)
 		return EACCES;
 	ramfile_t *dir = find_node(path);
 	if (!dir)
@@ -568,7 +579,8 @@ ram_remove(const char *path, const char *dest)
 		return EROFS;
 	if (!strcmp(path, RCTL_CONFIG) || (dest && !strcmp(dest, RCTL_CONFIG)))
 		return EROFS;
-	if ((runtime_file(path) || repository_path(path) || (dest && repository_path(dest))) &&
+	if ((runtime_file(path) || repository_path(path) || image_path(path) ||
+	    (dest && (repository_path(dest) || image_path(dest)))) &&
 	    curproc->p_cred->cr_uid)
 		return EACCES;
 	ramfile_t *f = find_node(path);

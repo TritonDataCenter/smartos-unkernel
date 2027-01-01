@@ -230,7 +230,10 @@ The test serves a manifest and a one-byte file to the Rust client.
 The WebSocket double never opens an external connection. The guest
 checks ancestry, locks /var/run/img.<uuid>.import.lock and verifies the
 download in /var/tmp/.imgadm-downloads. This fixture is not a ZFS stream.
-The import stops when saving its manifest under /var/imgadm/images.
+The guest replaces its manifest under /var/imgadm/images and requests
+a temporary dataset with `canmount=noauto` and a quota. The current ZFS
+adapter rejects that request and imgadm removes the manifest on failure.
+These manifests are volatile and cannot establish an installed dataset.
 TCP keepalive and TCP_NODELAY are unavailable through Wisp and the
 Rust client logs both warnings. Staging under /var/tmp can use up
 to 512 MiB per file as the selected heap allows. Large images require a
@@ -452,7 +455,8 @@ one read each.
 Opening /dev/stdin or /dev/fd/N for reading duplicates a readable
 descriptor, including pipes from Bash process substitution. Volatile files
 are limited to /tmp, /var/tmp, /etc/svc/volatile, /var/run after its mount and one
-level of subdirectories in each, direct children of /var/imgadm and the
+level of subdirectories in each, direct children of /var/imgadm and
+/var/imgadm/images, and the
 [SMF repository](#writable-smf-repository) during init. These files do not persist across
 reboots. The guest has no image dataset store. boot/ramfile.c
 supports 256 private files so SMF logs can coexist with SQLite journals
