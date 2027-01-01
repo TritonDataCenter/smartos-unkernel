@@ -532,35 +532,20 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
             const invoke = () => sys.socketCall(call, ...args);
             const rc = invoke();
             vm.result32(rc === tcpWait ? await retryStream(runtime, invoke, false) : rc);
-        } else if (sys?.fileCall && event === 256 && [3, 4, 5, 6, 10, 12, 15, 16, 18, 28, 33, 41, 42, 45, 54, 58, 62, 65, 66, 67, 68, 69, 79, 80, 81, 88, 90, 93, 103, 104, 110, 113, 118, 120, 134, 173, 174, 183, 185, 200, 213, 215, 216, 217, 218, 219, 222, 223, 225, 255].includes(Number(vm.ax()))) {
+        } else if (sys?.fileCall && event === 256 && [3, 4, 5, 6, 10, 12, 15, 16, 18, 28, 33, 41, 42, 45, 54, 56, 58, 62, 65, 66, 67, 68, 69, 79, 80, 81, 88, 90, 93, 101, 103, 104, 110, 113, 118, 120, 134, 173, 174, 183, 185, 200, 213, 215, 216, 217, 218, 219, 222, 223, 225, 255].includes(Number(vm.ax()))) {
             const call = Number(vm.ax());
-            const at = call >= 66 && call <= 69;
-            const relative = at && args[0] !== 0xffd19553 && vm.load8(args[1]) !== 47;
-            if (relative && call < 68) {
-                vm.result32(-48); // relative lookup requires AT_FDCWD
-                continue;
-            }
-            const statAt = call === 66 || call === 67;
-            // _AT_TRIGGER requests an autofs mount. Both UFS volumes are already local.
-            const noFollow = args[3] & 0x1000;
-            if (statAt && (args[3] & ~(0x1000 | 2))) {
-                vm.result32(-22);
-                continue;
-            }
-            const fdCall = relative ? call : statAt ? (call === 66 ? (noFollow ? 88 : 18) : (noFollow ? 216 : 215)) :
-                at ? (call === 68 ? 5 : 225) : call;
-            const params = relative ? [...args.slice(1, 4), args[0]] : at ? args.slice(1, 5) : args.slice(0, 5);
+            const params = args.slice(0, 5);
             if (app.wide && (call === 173 || call === 174)) {
                 params[4] = Number(vm.arg64(3) >> 32n);
             }
-            if (diskCall && [3, 4, 54, 58, 173, 174, 222, 223].includes(fdCall) && sys.diskFd(params[0])) {
-                vm.result32(await diskCall(fdCall, ...params));
+            if (diskCall && [3, 4, 54, 58, 173, 174, 222, 223].includes(call) && sys.diskFd(params[0])) {
+                vm.result32(await diskCall(call, ...params));
                 continue;
             }
             const timedBySignal = call === 183 && !args[2] && waitTimer && sys.timerArmed();
             const invoke = () => call === 183 ?
                 (args[3] ? -48 : sys.pollFiles(args[0], args[1], Boolean(args[2] || timedBySignal))) :
-                sys.fileCall(fdCall, ...params);
+                sys.fileCall(call, ...params);
             let result = invoke();
             if (result === -11 && !caller && (call === 3 || call === 4) &&
                 (runtime?.mountUsr || readLine) && sys.blockingPipe(args[0]) && blockProcess())
@@ -612,8 +597,8 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
                 nextProgress = progressInterval;
                 result = invoke();
             }
-            if (fdCall === 5 || fdCall === 225) {
-                const path = readPath(vm, params[0]);
+            if (call === 5 || call === 225 || call === 68 || call === 69) {
+                const path = readPath(vm, params[call === 68 || call === 69 ? 1 : 0]);
                 opens.push({path, result});
                 if (result >= 0) {
                     fds.set(result, path);

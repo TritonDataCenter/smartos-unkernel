@@ -104,8 +104,23 @@ ram_touch(ramfile_t *f, uint32_t addr)
 {
 	timespec32_t stamp = now();
 	timespec32_t times[2] = { stamp, stamp };
-	if (addr && copyin((void *)(uintptr_t)addr, times, sizeof (times)))
+	if (addr && curproc->p_model == DATAMODEL_LP64) {
+		timespec_t wide[2];
+		if (copyin((void *)(uintptr_t)addr, wide, sizeof (wide)))
+			return EFAULT;
+		for (unsigned i = 0; i < 2; i++) {
+			long ns = wide[i].tv_nsec;
+			if (ns != UTIME_OMIT && ns != UTIME_NOW) {
+				if (ns < 0 || ns >= NANOSEC)
+					return EINVAL;
+				if (wide[i].tv_sec < INT32_MIN || wide[i].tv_sec > INT32_MAX)
+					return EOVERFLOW;
+			}
+			times[i] = (timespec32_t){ wide[i].tv_sec, ns };
+		}
+	} else if (addr && copyin((void *)(uintptr_t)addr, times, sizeof (times))) {
 		return EFAULT;
+	}
 	for (unsigned i = 0; i < 2; i++) {
 		long ns = times[i].tv_nsec;
 		if (ns == UTIME_NOW)
@@ -216,6 +231,8 @@ ram_setattr(const char *name, int call, uint32_t a, uint32_t b)
 	ramfile_t *f = find_node(name);
 	if (!f)
 		return ENOENT;
+	if (call == SYS_utimesys)
+		return ram_touch(f, a);
 	if (call == SYS_chmod)
 		return ram_chmod(f, a);
 	if ((a != UINT32_MAX && a > MAXUID) || (b != UINT32_MAX && b > MAXUID))

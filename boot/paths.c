@@ -129,16 +129,23 @@ char boot_cwd[MAXPATHLEN] = "/";
 int
 boot_absolute(char *path)
 {
+	return boot_relative(path, boot_cwd);
+}
+
+int
+boot_relative(char *path, const char *directory)
+{
 	if (*path == '/')
 		return 0;
 	if (!*path)
 		return ENOENT;
-	size_t prefix = strlen(boot_cwd), len = strlen(path);
-	int slash = prefix > 1;
+	size_t prefix = strlen(directory), len = strlen(path);
+	/* Synthetic device directories can retain a trailing slash. */
+	int slash = prefix && directory[prefix - 1] != '/';
 	if (prefix + slash + len >= MAXPATHLEN)
 		return ENAMETOOLONG;
 	ovbcopy(path, path + prefix + slash, len + 1);
-	bcopy(boot_cwd, path, prefix);
+	bcopy(directory, path, prefix);
 	if (slash)
 		path[prefix] = '/';
 	return 0;

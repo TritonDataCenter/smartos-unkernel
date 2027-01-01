@@ -170,6 +170,7 @@ ping ::1</pre></section>
 </section>
 <section id="changes" hidden><h2>What’s new</h2>
 <h3>January 1, 2027</h3>
+<p><strong>Guest archives.</strong> Save and restore regular files with <code>tar</code> or <code>pax</code> in <code>/tmp</code>. Use a ZFS volume to keep an archive across restarts.</p>
 <p><strong>Quick start.</strong> Try the January image with a 5.6 MiB initial download. Additional reads fetch verified blocks on demand. The full download still supports saved images.</p>
 <p><strong>Binary volume transfers.</strong> Use <code>zvolctl load OFFSET FILE</code> to write up to 1 MiB. Save the offset and file size for <code>zvolctl read OFFSET SIZE &gt; /tmp/restored</code>. This replaces bytes at the selected offset.</p>
 <p><strong>Streaming pipelines.</strong> Commands now take turns reading and writing when a pipe fills. Try <code>cat /lib/libc.so.1 | wc -c</code>. Stop or Ctrl+C interrupts the foreground pipeline.</p>

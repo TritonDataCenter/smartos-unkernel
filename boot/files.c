@@ -116,18 +116,20 @@ console_init(void)
 }
 
 static int
-lookup(uint32_t path, char *name, struct stat64_32 *st, int follow)
+lookup(char *name, struct stat64_32 *st, int follow)
 {
 	if (procfs_path(name))
 		return procfs_stat(name, st);
-	pathname_t in;
-	int error = pn_get((char *)(uintptr_t)path, UIO_USERSPACE, &in);
-	if (error)
-		return error;
+	/* Walk the resolved *at input, keeping scratch space for symlinks. */
+	char input[MAXPATHLEN];
+	size_t len = strlcpy(input, name, sizeof (input));
+	if (len >= sizeof (input))
+		return ENAMETOOLONG;
+	pathname_t in = { .pn_path = input, .pn_buf = input,
+	    .pn_bufsize = sizeof (input), .pn_pathlen = len };
 	pathname_t out = { .pn_buf = name, .pn_bufsize = MAXPATHLEN };
 	struct inode *ip;
-	error = boot_walk(&in, &out, &ip, follow);
-	pn_free(&in);
+	int error = boot_walk(&in, &out, &ip, follow);
 	if (error)
 		return error;
 	bzero(st, sizeof (*st));
@@ -486,7 +488,7 @@ read_ufs(unsigned fd, uint32_t buf, size_t count, size_t *position)
 /* svc.startd joins a directory ending in / with /<service>.log.
  * Normalize separators before dispatch to the volatile tree. */
 static int
-copy_path(uint32_t addr, char *path)
+copy_path(unsigned dir, uint32_t addr, char *path)
 {
 	int error = copyinstr((char *)(uintptr_t)addr, path, MAXPATHLEN, NULL);
 	if (error)
@@ -496,7 +498,20 @@ copy_path(uint32_t addr, char *path)
 		if (*src != '/' || dst == path || dst[-1] != '/')
 			*dst++ = *src;
 	*dst = 0;
-	return boot_absolute(path);
+	if (*path == '/' || dir == AT_FDCWD)
+		return boot_absolute(path);
+	if (!valid(dir))
+		return EBADF;
+	struct description *base = files[dir];
+	if (!S_ISDIR(base->st.st_mode))
+		return ENOTDIR;
+	if (base->ram) {
+		/* An unlinked directory can be replaced at the same path. */
+		struct stat64_32 st;
+		if (ram_stat(base->path, NULL, &st) || st.st_ino != base->st.st_ino)
+			return ENOENT;
+	}
+	return boot_relative(path, base->path);
 }
 
 int
@@ -513,17 +528,17 @@ boot_close_fd(unsigned fd)
  * same immutable /usr files. Never cache a mutable or synthetic device,
  * an unresolved lookup, or an entry before /usr has mounted. */
 static int
-metadata(uint32_t addr, char *name, struct stat64_32 *st, int follow)
+metadata(char *name, struct stat64_32 *st, int follow)
 {
 	if (boot_volume(name) != USR_FS)
-		return lookup(addr, name, st, follow);
+		return lookup(name, st, follow);
 	static struct entry {
 		char path[128];
 		struct stat64_32 st;
 	} cache[1024];
 	size_t len = strlen(name);
 	if (len >= sizeof (cache[0].path))
-		return lookup(addr, name, st, follow);
+		return lookup(name, st, follow);
 	unsigned hash = 0;
 	for (size_t i = 0; i < len; i++)
 		hash = hash * 33 + (unsigned char)name[i];
@@ -535,7 +550,7 @@ metadata(uint32_t addr, char *name, struct stat64_32 *st, int follow)
 	}
 	char path[sizeof (e->path)];
 	bcopy(name, path, len + 1);
-	int error = lookup(addr, name, st, follow);
+	int error = lookup(name, st, follow);
 	if (!error && st->st_dev == USR_FS && !strcmp(name, path)) {
 		bcopy(path, e->path, len + 1);
 		e->st = *st;
@@ -575,64 +590,56 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t hig
 	char name[MAXPATHLEN], dest[MAXPATHLEN];
 	struct stat64_32 st;
 	int error;
-	if (call == SYS_unlinkat) {
+	unsigned dir = AT_FDCWD;
+	/* Translate the *at ABI once, before path resolution. Immutable
+	 * mounts are already local (_AT_TRIGGER). Volatile entries have
+	 * no symlinks. Only fstatat needs a different no-follow lookup. */
+	switch (call) {
+	case SYS_openat:
+	case SYS_openat64:
+		call = call == SYS_openat ? SYS_open : SYS_open64;
+		break;
+	case SYS_fstatat:
+	case SYS_fstatat64:
+		if (d & ~(AT_SYMLINK_NOFOLLOW | _AT_TRIGGER))
+			return -EINVAL;
+		if (call == SYS_fstatat)
+			call = d & AT_SYMLINK_NOFOLLOW ? SYS_lstat : SYS_stat;
+		else
+			call = d & AT_SYMLINK_NOFOLLOW ? SYS_lstat64 : SYS_stat64;
+		break;
+	case SYS_unlinkat:
 		if (c & ~AT_REMOVEDIR)
 			return -EINVAL;
-		if (a != AT_FDCWD) {
-			char first;
-			if (copyin((void *)(uintptr_t)b, &first, 1))
-				return -EFAULT;
-			if (first != '/')
-				return valid(a) ? -ENOTSUP : -EBADF;
-		}
 		call = c ? SYS_rmdir : SYS_unlink;
-		a = b;
-	}
-	if (call == SYS_faccessat) {
-		/* As in illumos access.c, only AT_EACCESS selects effective
-		 * IDs. The bootstrap access checks use mode bits for both. */
+		break;
+	case SYS_faccessat:
+		/* The bootstrap uses mode bits for both real and effective IDs. */
 		if (d & ~AT_EACCESS)
 			return -EINVAL;
-		if (!b)
-			return -EFAULT;
-		if (a != AT_FDCWD) {
-			char first;
-			if (copyin((void *)(uintptr_t)b, &first, 1))
-				return -EFAULT;
-			if (first != '/') {
-				if (!valid(a))
-					return -EBADF;
-				return S_ISDIR(files[a]->st.st_mode) ? -ENOTSUP : -ENOTDIR;
-			}
-		}
-		a = b;
-		b = c & ~010; /* clear legacy E_OK */
+		c &= ~010; /* clear legacy E_OK */
 		call = SYS_access;
+		break;
+	case SYS_fchownat:
+	case SYS_fchmodat:
+		if ((call == SYS_fchownat ? high : d) & ~AT_SYMLINK_NOFOLLOW)
+			return -EINVAL;
+		call = call == SYS_fchownat ? SYS_chown : SYS_chmod;
+		break;
+	default:
+		goto ordinary;
 	}
-	if (call == SYS_openat || call == SYS_openat64) {
-		/* Relative openat from w's /proc directory descriptor. */
-		if (!valid(d))
-			return -EBADF;
-		if (!S_ISDIR(files[d]->st.st_mode))
-			return -ENOTDIR;
-		if (files[d]->st.st_dev != BOOT_PROCFS && files[d]->st.st_dev != DISK_DIR)
-			return -ENOTSUP;
-		error = copyinstr((char *)(uintptr_t)a, dest, sizeof (dest), NULL);
-		if (error)
-			return -error;
-		(void) strlcpy(name, files[d]->path, sizeof (name));
-		size_t len = strlen(name);
-		if ((len && name[len - 1] != '/' &&
-		    strlcat(name, "/", sizeof (name)) >= sizeof (name)) ||
-		    strlcat(name, dest, sizeof (name)) >= sizeof (name))
-			return -ENAMETOOLONG;
-		call = SYS_open;
-	} else if (call == SYS_pathconf || call == SYS_acl ||
+	dir = a;
+	a = b;
+	b = c;
+	c = d;
+ordinary:
+	if (call == SYS_pathconf || call == SYS_acl ||
 	    call == SYS_statvfs || call == SYS_statvfs64 || call == SYS_chdir || call == SYS_open || call == SYS_open64 || call == SYS_stat64 || call == SYS_stat ||
 	    call == SYS_lstat || call == SYS_lstat64 || call == SYS_access ||
 	    call == SYS_umount2 || call == SYS_chmod || call == SYS_chown || call == SYS_mkdir || call == SYS_rmdir ||
 	    call == SYS_readlink || call == SYS_unlink || call == SYS_rename) {
-		error = copy_path(a, name);
+		error = copy_path(dir, a, name);
 		if (error)
 			return -error;
 	}
@@ -642,8 +649,14 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t hig
 		return -EBADF;
 	switch (call) {
 	case SYS_utimesys:
+		if (a == 1) { /* utimensat */
+			if (high & ~AT_SYMLINK_NOFOLLOW)
+				return -EINVAL;
+			error = copy_path(b, c, name);
+			return error ? -error : -ram_setattr(name, call, d, 0);
+		}
 		if (a)
-			return -ENOTSUP;
+			return -EINVAL;
 		if (!valid(b))
 			return -EBADF;
 		return files[b]->ram ? -ram_touch(files[b]->ram, c) : -EROFS;
@@ -683,11 +696,11 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t hig
 		return 0;
 	case SYS_statvfs:
 	case SYS_statvfs64:
-		if ((error = lookup(a, name, &st, 1)) != 0)
+		if ((error = lookup(name, &st, 1)) != 0)
 			return -error;
 		return boot_statfs(b, st.st_dev, call == SYS_statvfs64);
 	case SYS_chdir:
-		if (!disk_stat(name, &st) && (error = lookup(a, name, &st, 1)) != 0)
+		if (!disk_stat(name, &st) && (error = lookup(name, &st, 1)) != 0)
 			return -error;
 		if (!S_ISDIR(st.st_mode))
 			return -ENOTDIR;
@@ -778,7 +791,7 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t hig
 		} else {
 			if (b & ~(O_LARGEFILE | O_CLOEXEC | O_NDELAY | O_NONBLOCK | O_DIRECTORY))
 				return -EROFS;
-			if ((error = lookup(a, name, &f->st, 1)) != 0)
+			if ((error = lookup(name, &f->st, 1)) != 0)
 				return -error;
 			if ((b & O_DIRECTORY) && !S_ISDIR(f->st.st_mode))
 				return -ENOTDIR;
@@ -808,7 +821,7 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t hig
 		if (ram_path(name))
 			error = ram_stat(name, NULL, &st);
 		else
-			error = lookup(a, name, &st, 1);
+			error = lookup(name, &st, 1);
 		if (error)
 			return -error;
 		if (S_ISDIR(st.st_mode) && (!strcmp(name, "/etc/svc/volatile") ||
@@ -822,7 +835,7 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t hig
 		return 0;
 	case SYS_readlink: {
 		if (strcmp(name, "/proc/self/path/a.out")) {
-			if ((error = lookup(a, name, &st, 0)) != 0)
+			if ((error = lookup(name, &st, 0)) != 0)
 				return -error;
 			return boot_readlink(st.st_ino, st.st_dev, b, c);
 		}
@@ -838,7 +851,7 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t hig
 		if (named_door(name)) return -EBUSY;
 		return -ram_remove(name, NULL);
 	case SYS_rename:
-		error = copy_path(b, dest);
+		error = copy_path(AT_FDCWD, b, dest);
 		if (!error && (named_door(name) || named_door(dest))) return -EBUSY;
 		return error ? -error : -ram_remove(name, dest);
 	case SYS_fcntl:
@@ -1026,7 +1039,7 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t hig
 			door_stat(named_door(name), &st);
 			break;
 		}
-		error = ram_path(name) ? ram_stat(name, NULL, &st) : metadata(a, name, &st,
+		error = ram_path(name) ? ram_stat(name, NULL, &st) : metadata(name, &st,
 		    call != SYS_lstat && call != SYS_lstat64);
 		if (error)
 			return -error;

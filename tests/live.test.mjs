@@ -74,11 +74,73 @@ test('faccessat shares access checks for absolute and working-directory paths', 
         assert.equal(check('/sbin', 8, 0), 0); // legacy E_OK is ignored
         const dir = sys.fileCall(5, 4096, 0);
         assert.ok(dir >= 3);
-        assert.equal(check('init', 1, 4, dir), -48);
+        assert.equal(check('init', 1, 4, dir), 0);
         assert.equal(sys.fileCall(6, dir), 0);
         assert.equal(sys.fileCall(45, cwd, 0, 1, 4), -14);
         assert.equal(sys.fileCall(45, cwd, 8192, 1, 4), -14);
     }});
+});
+
+test('directory-relative calls use the descriptor, reject stale directories and respect read-only UFS', pi, async () => {
+    const {vm} = guest(cpu);
+    const page = new Uint8Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
+    const words = new Int32Array(page.buffer, page.byteOffset, 1024);
+    const path = name => page.set(new TextEncoder().encode(name + '\0'));
+    await run({vm, enter({fileCall: f}) {
+        path('/sbin');
+        const sbin = f(5, 4096, 0);
+        assert.ok(sbin >= 3);
+        path('sh');
+        assert.equal(f(67, sbin, 4096, 4608, 0x1000), 0);
+        assert.equal(words[128 + 6] & 0o170000, 0o120000);
+        assert.equal(f(67, sbin, 4096, 4608, 2), 0);
+        assert.equal(words[128 + 6] & 0o170000, 0o100000);
+        assert.equal(f(67, sbin, 4096, 4608, 1), -22);
+        assert.equal(f(101, sbin, 4096, 0o644, 0), -30);
+        assert.equal(f(68, sbin, 4096, 1, 0), -30);
+        const executable = f(69, sbin, 4096, 0, 0);
+        assert.ok(executable > sbin);
+        assert.equal(f(68, executable, 4096, 0, 0), -20);
+        assert.equal(f(68, -1, 4096, 0, 0), -9);
+        path('/tmp/work');
+        assert.equal(f(80, 4096, 0o755), 0);
+        const dir = f(68, -1, 4096, 0, 0);
+        assert.ok(dir > executable);
+        path('hello');
+        const fd = f(68, dir, 4096, 0x101, 0o644);
+        assert.ok(fd > dir);
+        assert.equal(f(6, fd), 0);
+        assert.equal(f(101, dir, 4096, 0o600, 0), 0);
+        assert.equal(f(56, dir, 4096, 42, 43, 0x1000), 0);
+        assert.equal(f(56, dir, 4096, 1, 2, 1), -22);
+        words.set([100, 1, 200, 2], 64);
+        assert.equal(f(110, 1, dir, 4096, 4352, 0), 0);
+        assert.equal(f(67, dir, 4096, 4608, 0), 0);
+        assert.equal(words[128 + 6] & 0o777, 0o600);
+        assert.deepEqual([...words.slice(136, 138)], [42, 43]);
+        assert.deepEqual([...words.slice(143, 147)], [100, 1, 200, 2]);
+        assert.equal(f(65, dir, 4096, 0), 0);
+        assert.equal(f(67, dir, 4096, 4608, 0), -2);
+        path('/tmp/work');
+        assert.equal(f(79, 4096), 0);
+        assert.equal(f(80, 4096, 0o755), 0);
+        path('hello');
+        assert.equal(f(68, dir, 4096, 0x101, 0o644), -2);
+        assert.equal(f(6, dir), 0);
+    }});
+});
+
+test('stock tar and pax round-trip regular files in the guest', pi, async () => {
+    const runtime = guest(cpu, undefined, ['/sbin/sh', '-c',
+        'cd /tmp && print hi > note && cp /usr/bin/cmp bin && ' +
+        'tar cf a.tar note bin && rm note bin && tar xf a.tar && ' +
+        'cmp /usr/bin/cmp bin && cat note && pax -wf b.tar note && ' +
+        'rm note && pax -rf b.tar && cat note']);
+    runtime.mountUsr = true;
+    const {result} = await run(runtime, 128);
+    assert.deepEqual(result.failures, []);
+    assert.equal(result.exitCode, 0, result.output);
+    assert.equal(result.output, 'hi\nhi\n');
 });
 
 test('stock which resolves an executable through faccessat and skips missing names', pi, async () => {

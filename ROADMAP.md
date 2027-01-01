@@ -36,6 +36,8 @@ test environment in [performance notes](PERFORMANCE.md).
 - [x] Create independent [writable clones](ZFS.md#writable-volume-clones) of volume snapshots and verify after restart.
 - [x] Copy binary files up to 1 MiB into a volume and compare restored
   bytes after a cold restart. The caller tracks the offset and length.
+- [x] Create and extract regular file archives in guest temporary storage
+  using stock [tar and pax](sessions.md#regular-file-archives).
 - [ ] Import a pool in the kernel, mount a filesystem at `/zones` and
   exercise `zpool status`, `zfs list` and `zfs create zones/test`.
   Confirm ordinary file writes, snapshots and clones after a cold restart.

@@ -33,6 +33,39 @@ After building, run the PI tests with
 PI=/path/to/boot_archive node --experimental-wasm-jspi --test tests/sessions.test.mjs
 ```
 
+## Regular file archives
+
+The guest's `tar` and `pax` can archive and extract regular files in
+`/tmp`. These commands round-trip a binary and a text file. Use fresh
+names in an empty session.
+
+```sh
+cd /tmp
+print hello > note
+cp /usr/bin/cmp tool
+tar cf backup.tar note tool && tar tf backup.tar
+pax -rf backup.tar
+cmp tool /usr/bin/cmp && cat note
+```
+
+To keep the archive across restarts, [save the tar file to a disposable
+ZFS volume](ZFS.md#saving-guest-files). Restore it into `/tmp` before
+running `tar xf backup.tar`. Only extract archives you trust.
+
+The worker resolves `openat`, `fstatat`, `faccessat`, `unlinkat`,
+`fchmodat`, `fchownat` and `utimensat` against the supplied directory.
+The boot filesystems stay read-only. Volatile files support one level
+of subdirectories, ordinary permission bits and timestamps with signed
+32-bit seconds. This example covers flat archives of regular files.
+Special files, hard links and general recursive extraction remain outside
+that support.
+
+After building, run the guest tests with
+
+```sh
+PI=/path/to/boot_archive node --experimental-wasm-jspi --test --test-name-pattern='directory-relative|stock tar|faccessat|futimens' tests/live.test.mjs
+```
+
 ## Shell pipelines
 
 The shell worker runs one process at a time. A child that fills a pipe can
