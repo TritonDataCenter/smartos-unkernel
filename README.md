@@ -319,8 +319,16 @@ the zones pool once on a blank disk. Adjust the names as needed.
     imgadm install -m /var/tmp/base-64-lts.json -f /var/tmp/base-64-lts.zfs.gz
     imgadm list
 
+Save the [base-64-lts manifest](https://images.smartos.org/images/2f1dc911-6401-4fa4-8e9d-67ea2e39c271)
+and [compressed dataset](https://images.smartos.org/images/2f1dc911-6401-4fa4-8e9d-67ea2e39c271/file)
+using Save Link As or use the links in Storage. The expected dataset is
+248,683,168 bytes with SHA-256
+`4e4bd73f41ec214bd36b44455c1785a540a434fa9a4679f0de889bfdcb24296c`.
+The guest checks the size and SHA-1 recorded in the manifest during install.
+
 With exactly one .json and one .gz file selected, Storage shows the
-command for those names before and after the file-copy reboot. The page never
+command for those names before and after the file-copy reboot. The
+linked release's UUID and literal `file` also work as names. The page never
 executes it automatically. The Chromium preview installed base-64-lts
 24.4.1 and a fresh browser process verified the saved manifest digest,
 snapshot GUID and the release file on a read-only clone.

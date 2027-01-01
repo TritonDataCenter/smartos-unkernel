@@ -42,8 +42,10 @@ let selected = [];
 const install = $('installCommand'), example = install.textContent;
 let sessionExample = example;
 function installExample(files) {
-    const manifest = files.find(f => /\.json$/i.test(f.name));
-    const dataset = files.find(f => /\.gz$/i.test(f.name));
+    // IMGAPI also serves the two files under literal UUID and "file" names.
+    const id = $('baseManifest').pathname.split('/').pop();
+    const manifest = files.find(f => f.name === id || /\.json$/i.test(f.name));
+    const dataset = files.find(f => f.name === 'file' || /\.gz$/i.test(f.name));
     if (files.length !== 2 || !manifest || !dataset) return example;
     // Only interpolate portable file names accepted by the worker.
     try { validateFiles(files, heapSize()); } catch { return example; }

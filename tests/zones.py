@@ -105,14 +105,21 @@ def install_image(page):
         'files': [{'sha1': hashlib.sha1(data).hexdigest(), 'size': len(data), 'compression': 'gzip'}]
     })
     page.locator('#storage').click()
-    with page.expect_file_chooser() as picker:
-        page.locator('#pickFiles').click()
-    picker.value.set_files([
-        {'name': 'fixture.gz', 'mimeType': 'application/gzip', 'buffer': data},
-        {'name': 'image.json', 'mimeType': 'application/json', 'buffer': manifest.encode()}
-    ])
-    line = page.locator('#installCommand').text_content().splitlines()[0]
-    assert line == 'imgadm install -m /var/tmp/image.json -f /var/tmp/fixture.gz'
+    base = '2f1dc911-6401-4fa4-8e9d-67ea2e39c271'
+    url = 'https://images.smartos.org/images/' + base
+    expect(page.locator('#baseManifest')).to_have_attribute('href', url)
+    expect(page.locator('#baseDataset')).to_have_attribute('href', url + '/file')
+    # Confirm both conventional and default browser names, then install
+    # the small fixture under the extensionless names used by IMGAPI.
+    for meta, payload in [('image.json', 'fixture.gz'), (base, 'file')]:
+        with page.expect_file_chooser() as picker:
+            page.locator('#pickFiles').click()
+        picker.value.set_files([
+            {'name': payload, 'mimeType': 'application/gzip', 'buffer': data},
+            {'name': meta, 'mimeType': 'application/json', 'buffer': manifest.encode()}
+        ])
+        line = page.locator('#installCommand').text_content().splitlines()[0]
+        assert line == f'imgadm install -m /var/tmp/{meta} -f /var/tmp/{payload}'
     page.locator('#copyFiles').click()
     expect(page.locator('#steps')).to_contain_text('Copied to /var/tmp', timeout=90000)
     expect(page.locator('#command')).to_be_focused(timeout=90000)
