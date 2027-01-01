@@ -16,6 +16,32 @@ static char volume[] = VOLUME;
 __asm__(".globl _start\n_start:\n movq (%rsp),%rdi\n leaq 8(%rsp),%rsi\n"
     " andq $-16,%rsp\n call run\n ud2");
 
+/* The guest libzpool's empty receive-resume strings are allocated via
+ * strdup but released with libfakekernel strfree (kmem_free). Keep
+ * these allocations in the matching kmem cache. Other DSOs, including
+ * libc itself, retain their normal libc strdup/free contract. */
+char *
+strdup(const char *s)
+{
+	struct dl_info {
+		const char *fname;
+		void *base;
+		const char *sname;
+		void *addr;
+	} caller;
+	extern int dladdr(void *, struct dl_info *);
+	extern char *_strdup(const char *);
+	extern char *spa_strdup(const char *);
+	extern char *strrchr(const char *, int);
+
+	if (!*s && dladdr(__builtin_return_address(0), &caller) && caller.fname) {
+		const char *slash = strrchr(caller.fname, '/');
+		if (!strcmp(slash ? slash + 1 : caller.fname, "libzpool.so.1"))
+			return spa_strdup(s);
+	}
+	return _strdup(s);
+}
+
 /* Bound libfakekernel's worker queues to fit the guest process. */
 int
 thr_create(void *stack, u64 size, void *(*fn)(void *), void *arg,

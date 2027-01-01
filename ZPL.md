@@ -127,3 +127,22 @@ Reading a file opens the corresponding snapshot object set directly.
 These views need no additional writable dataset or mount table entry.
 The browser test checks nested reads, rejected writes and a file restore
 after restarting with the same disk.
+
+### Guest allocation checks
+
+The release image’s libzpool duplicates empty receive-resume tokens with
+libc `strdup`, then releases them through libfakekernel `strfree`. That
+release expects a kmem allocation. The zvolctl helper redirects empty
+strings requested by libzpool to its own `spa_strdup`. All other callers
+use libc. This preserves the native resume-token logic and keeps cache
+ownership consistent when libumem reclaims magazines.
+
+Run the opt-in ZPL test with `PI` pointing to the unpacked browser image.
+
+```sh
+ZPL=1 node --experimental-wasm-jspi --test tests/zpl.test.mjs
+```
+
+The test requests dataset properties on a disposable pool with guest
+`UMEM_OPTIONS=nomagazines`, making wrong-cache frees fail immediately.
+The regular browser sessions use the stock allocator settings.

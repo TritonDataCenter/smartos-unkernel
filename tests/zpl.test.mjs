@@ -44,6 +44,32 @@ test('stock zpool mounts a writable root that survives a new kernel',
             'cd /zones && umask 077 && print first >file && print second >>./file && ls -la');
         assert.match(initial, /zones\t\/zones\tzfs\trw\t/);
         assert.match(initial, /-rw-------\s+1 root\s+root\s+13 .* file\n/);
+        // Force libumem to check frees immediately. The stock libzpool
+        // releases empty receive-resume tokens with strfree, so a normal
+        // libc strdup here corrupts the allocator on the first stats call.
+        const inspector = guest(cpu, undefined, ['/sbin/sh', '-c',
+            'UMEM_OPTIONS=nomagazines /sbin/zvolctl --inspect']);
+        inspector.zvol = inspector.mountUsr = true;
+        inspector.disk = {size: disk.size, read: disk.read};
+        let exchanges = 0;
+        inspector.exchange = async view => {
+            const bytes = view();
+            const q = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
+            if (exchanges++ === 0) {
+                q.setUint32(0, 4, true); // ZQ_OBJSET, zvol/device.h
+                q.setUint32(36, 1, true); // include properties
+                bytes.set(new TextEncoder().encode('zones\0'), 40);
+                return 0;
+            }
+            assert.equal(q.getUint32(4, true), 0);
+            assert.ok(q.getBigUint64(16, true) > 0n);
+            return -5; // end the helper exchange
+        };
+        const checked = await start(boot, 32, (off, dst) =>
+            readSync(image, dst, 0, dst.length, off), {guest: inspector});
+        assert.deepEqual(checked.result.failures, []);
+        assert.equal(checked.result.exitCode, 0, checked.result.output);
+        assert.equal(exchanges, 2);
         const restored = await run('cat /zones/file && df -k /zones && cd /zones && ' +
             'zfs unmount zones 2>/dev/null; print busy=$?; cd / && zfs unmount zones && ' +
             'print detached && cat /etc/mnttab && print remount && zfs mount -o ro zones && ' +
