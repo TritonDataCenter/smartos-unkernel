@@ -1,4 +1,6 @@
 import test from 'node:test';
+import {createHash} from 'node:crypto';
+import {createReadStream} from 'node:fs';
 import assert from 'node:assert/strict';
 import {downloadRelease, url} from '../release.mjs';
 
@@ -7,7 +9,7 @@ test('public SmartOS download uses a pinned HTTPS release and rejects unexpected
     const get = response => downloadRelease(signal, () => {}, (path, options) => {
         assert.equal(path, url);
         assert.match(path, /^https:\/\/us-central\.manta\.mnx\.io\/.*20261207T202507Z\.tgz$/);
-        assert.deepEqual(options, {credentials:'omit', referrerPolicy:'no-referrer',
+        assert.deepEqual(options, {credentials:'omit', cache:'no-store', referrerPolicy:'no-referrer',
             redirect:'error', signal});
         return response;
     });
@@ -18,4 +20,48 @@ test('public SmartOS download uses a pinned HTTPS release and rejects unexpected
     Object.defineProperty(short.body, Symbol.asyncIterator, {value: undefined});
     await assert.rejects(get(short), /Incomplete/);
     assert.equal(short.body.locked, false);
+});
+
+test('reject a corrupt block before unpacking it or waiting for EOF', async () => {
+    const source = new ReadableStream({
+        start(controller) {
+            controller.enqueue(new Uint8Array(4095));
+            controller.enqueue(new Uint8Array(4 * 1024 * 1024));
+        }
+    });
+    const {signal} = new AbortController();
+    await assert.rejects(downloadRelease(signal, assert.fail, () => new Response(source)), /checksum/);
+});
+
+test('cancelling a stalled download propagates to the response stream', async () => {
+    const abort = new AbortController();
+    const cancelled = Promise.withResolvers();
+    const source = new ReadableStream({
+        pull() { abort.abort(); },
+        cancel: cancelled.resolve
+    });
+    await assert.rejects(downloadRelease(abort.signal, assert.fail, () => new Response(source)),
+        {name: 'AbortError'});
+    await cancelled.promise;
+});
+
+const archive = process.env.SMARTOS_TGZ;
+test('extract the exact UFS image across uneven network chunks', {skip: !archive}, async () => {
+    const gzip = createHash('sha256'), ufs = createHash('sha256');
+    const source = createReadStream(archive, {highWaterMark: 131071});
+    const {signal} = new AbortController();
+    let blocks = 0;
+    const image = await downloadRelease(signal, message => {
+        if (message.startsWith('Downloading')) blocks++;
+    }, () => new Response((async function* () {
+        for await (const bytes of source) {
+            gzip.update(bytes);
+            yield bytes;
+        }
+    })()));
+    assert.equal(blocks, 53);
+    assert.equal(gzip.digest('hex'), '8308a72c2730c7dd90201e756c271d68c3d4ff1b6d11098871f2151a97d82e80');
+    assert.equal(image.size, 368640000);
+    for await (const bytes of image.stream()) ufs.update(bytes);
+    assert.equal(ufs.digest('hex'), '3292fc25b91a38ed27bac0ed00c16268ee897413f5c73fd64c33127c9aef20dc');
 });

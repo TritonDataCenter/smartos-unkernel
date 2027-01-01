@@ -8,6 +8,20 @@ const command = $('command'), form = command.form;
 const screen = $('screen');
 let stop, file, transfer;
 
+// A browser can discard the whole page during startup without delivering
+// a worker or fetch error. Keep only a flag, scoped to this tab.
+function markStartup(active) {
+    const key = 'try-smartos.starting';
+    try {
+        const previous = sessionStorage.getItem(key);
+        if (active) sessionStorage.setItem(key, '1');
+        else sessionStorage.removeItem(key);
+        return previous;
+    } catch {
+        // Storage is optional, including in private browsing.
+    }
+}
+
 new ResizeObserver(() => {
     if (!form.hidden && !screen.hidden) screen.scrollTop = screen.scrollHeight;
 }).observe(screen);
@@ -75,6 +89,7 @@ function run(interactive = false) {
     }
     function finish(status) {
         clearTimeout(timer);
+        if (file && status) markStartup(false);
         worker.onmessage = worker.onerror = form.onsubmit = command.onkeydown = null;
         document.removeEventListener('keydown', onInterrupt);
         interrupt.hidden = true;
@@ -225,6 +240,7 @@ function run(interactive = false) {
             commandDeadline = 0;
             clearTimeout(timer);
             if (form.hidden) {
+                markStartup(false);
                 const mode = diagnostic ? 'boot diagnostics' : 'standalone session';
                 const isa = data.bits === 64 ? 'amd64' : 'i386';
                 step('Korn shell · ' + isa + ' · ' + mode);
@@ -242,6 +258,9 @@ function run(interactive = false) {
 }
 
 function cancelTransfer(message = '') {
+    // Reloading can reject fetch before pagehide. Keep the flag on
+    // failure, but clear it for explicit cancellation or a local image.
+    if (transfer && !message) markStartup(false);
     transfer?.abort();
     transfer = undefined;
     $('download').textContent = message;
@@ -257,15 +276,18 @@ $('demo').onclick = async () => {
     };
     $('demo').disabled = true;
     $('cancel').hidden = false;
+    markStartup(true);
     report('Connecting to SmartOS…');
     try {
         const image = await downloadRelease(controller.signal, report);
         if (controller !== transfer) return;
+        transfer = undefined;
         file = image;
-        run(true);
     } catch (error) {
         if (controller === transfer) cancelTransfer(error.message + '. Retry or use a local image.');
+        return;
     }
+    run(true);
 };
 
 function load(image) {
@@ -289,3 +311,6 @@ window.ondrop = event => {
     if (!document.querySelector('dialog').open) load(event.dataTransfer.files[0]);
 };
 run();
+if (markStartup(false)) {
+    $('download').textContent = 'Startup was interrupted. Check your connection, close other tabs to free memory, and try again.';
+}

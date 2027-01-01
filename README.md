@@ -230,11 +230,19 @@ distributing a combined build.
 Go to http://127.0.0.1:8048/ to run early startup in a fresh worker.
 Choose **Download and start shell** for the standalone Korn shell.
 This fetches the [official 20261207T202507Z release](https://us-central.manta.mnx.io/Joyent_Dev/public/SmartOS/20261207T202507Z/index.html)
-directly from SmartOS over HTTPS (210 MiB). The app verifies the pinned
-SHA-256 before decompressing the platform tar in memory and selecting
-only the boot_archive. The hash and tar member offset in release.mjs
-belong to this single build. Updating them requires testing the new PI.
+directly from SmartOS over HTTPS (210 MiB). To limit startup memory on
+mobile Safari, the app checks each successive 4 MiB block against its
+pinned SHA-256 before streaming it into the gzip decoder. Only the boot
+archive is retained. The app waits for the entire verified stream before
+starting the shell. The block hashes and tar offset in release.mjs are
+specific to this PI. To check them against the original release and the
+expected UFS image, run `SMARTOS_TGZ=build/public-platform.tgz node --test
+tests/release.test.mjs` with a local copy of the official download.
+
 The transfer is opt-in and cancellable. No PI is bundled in build/site.
+Where session storage is available, a flag lets the tab explain a reload
+during startup. No image bytes are stored there. If the page reloads,
+close other tabs to free memory or choose an unpacked local archive.
 Use Restart with Run init selected to try service startup with that image.
 Run `python3 tests/demo.py` after `make site` for the optional network
 and browser check. The regular tests do not download the image.
