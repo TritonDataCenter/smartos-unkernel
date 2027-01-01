@@ -24,7 +24,7 @@ can get a local address. AAAA queries return no data. The standalone shell
 sets CURL_CA_BUNDLE to the guest's /usr/share/ca-certificates/cacert.pem.
 TLS runs in the guest. The browser supplies no host CA files.
 
-This is a socket transport for outbound TCP, without inbound listeners,
+Wisp carries outbound TCP only. It does not expose guest listeners,
 external UDP, external ICMP, or Tailscale. The relay controls which hosts
 and ports are reachable. Wisp v1 has no connect acknowledgement or TCP
 half-close. Refusals arrive as socket errors after connect. The client
@@ -39,6 +39,32 @@ test transport and require no relay.
 make site
 node --experimental-wasm-jspi --test tests/{network,dns,wisp}.test.mjs
 ```
+
+## Guest-only IPv4 TCP
+
+The worker can pair IPv4 TCP sockets on 127.0.0.1 with or without Wisp.
+A listener can bind to 127.0.0.1 or 0.0.0.0, but only clients in that
+worker can connect. Port zero chooses an ephemeral port. No host or
+browser port is opened. A connection to a missing listener returns
+ECONNREFUSED. An off-link connection without Wisp returns ENETUNREACH.
+
+The adapter supports bind, listen, connect, accept, peer and local
+addresses, poll readiness, full-duplex read/write and send/recv, peek
+and shutdown. All 32 local endpoints share the worker lifetime. A listener
+queues up to eight unaccepted connections. Each endpoint holds up to
+16 KiB of unread data. A full backlog refuses new connections. The last
+listener close drops pending connections and leaves accepted streams open.
+There is no TCP TIME_WAIT state and live binds remain exclusive even with
+SO_REUSEADDR.
+
+Independent background processes and blocking local waits are still
+pending. Empty accept/read and full writes return EAGAIN even on blocking
+descriptors. An idle local-only poll with a timeout returns zero immediately.
+The netcat test in tests/network.test.mjs runs the PI's own
+`nc -4 -d -l 127.0.0.1 8080` and inserts a guest client at the accept
+syscall boundary. It verifies a request survives client close before
+accept. Running a background web server and opening a browser preview
+still require scheduling and a separate preview bridge.
 
 ## Guest loopback
 

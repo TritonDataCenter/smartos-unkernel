@@ -194,7 +194,7 @@ poll_files(uint32_t addr, unsigned count, int timed)
 			if (f->pipe) {
 				events = pipe_ready(f->pipe);
 			} else if (f->tcp.peer.sin_family) {
-				stream = 1;
+				stream |= f->tcp.id != 0;
 				events = tcp_events(&f->tcp);
 			} else if (f->udp) {
 				if (!udp_ready(f->udp))
@@ -300,6 +300,17 @@ socket_call(int op, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t e, 
 	if (op != SYS_so_socket) {
 		if (!valid(a))
 			return -EBADF;
+		if (op == SYS_accept && files[a]->tcp.peer.sin_family) {
+			if (e & ~(SOCK_NONBLOCK | SOCK_NDELAY | SOCK_CLOEXEC | SOCK_CLOFORK))
+				return -EINVAL;
+			int fd = socket_call(SYS_so_socket, AF_INET, SOCK_STREAM | e, 0, 0, 0, 0);
+			if (fd < 0)
+				return fd;
+			int err = local_tcp_accept(&files[a]->tcp, &files[fd]->tcp, b, c);
+			if (err)
+				close_file(fd);
+			return err ? err : fd;
+		}
 		if (files[a]->tcp.peer.sin_family)
 			return tcp_call(&files[a]->tcp, &files[a]->access, op, b, c, d, e);
 		if (local_stream(files[a])) {
@@ -320,7 +331,7 @@ socket_call(int op, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t e, 
 		    (a == AF_INET6 && c == IPPROTO_ICMPV6)))
 			return -EPROTONOSUPPORT;
 	} else if (tcp) {
-		if (d || (c && c != IPPROTO_TCP) || !tcp_enabled())
+		if (d || (c && c != IPPROTO_TCP))
 			return -EPROTONOSUPPORT;
 	} else if (a == AF_UNIX) {
 		if ((b & SOCK_TYPE_MASK) != SOCK_STREAM || c || d)

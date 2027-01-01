@@ -607,8 +607,9 @@ Unix sockets and ancillary data are unavailable.
 Each kernel instance owns its lo0 interface and up to 32 IPv4 or IPv6
 UDP or raw ICMP echo sockets. The read-only interface ioctls serve ifconfig and ipadm.
 These datagrams stay local. Each socket holds one datagram up to 8192
-bytes. Empty reads and full queues return EAGAIN. For outbound IPv4 TCP
-and hostname resolution, configure a trusted Wisp relay and reboot.
+bytes. Empty reads and full queues return EAGAIN. Local IPv4 TCP listeners work on 127.0.0.1
+without a relay. Empty accepts and reads return EAGAIN while background
+process scheduling is pending. For outbound IPv4 TCP and hostname resolution, configure a trusted Wisp relay and reboot.
 See [guest networking](NETWORK.md) for setup, limits and tests.
 
 Restart discards this worker and uses the selected startup mode. The shell

@@ -1,0 +1,200 @@
+/* Guest-only IPv4 streams. A pending accept owns its endpoint even if
+ * the client has already closed. No loopback data reaches the relay. */
+#include <sys/param.h>
+#include <sys/sysmacros.h>
+#include <sys/systm.h>
+#include <sys/socket.h>
+#include <sys/errno.h>
+#include <sys/poll.h>
+#include "tcp.h"
+
+#define LOCAL_IP __builtin_bswap32(0x7f000001U)
+#define BACKLOG 8
+
+static struct local_tcp {
+	struct sockaddr_in name;
+	uint16_t remote;
+	unsigned backlog, pending, used;
+	int accepted, rd_closed, wr_closed;
+	struct local_tcp *queue[BACKLOG], *peer;
+	unsigned char data[16384];
+} pool[32];
+
+static struct local_tcp *
+find(uint16_t port)
+{
+	for (unsigned i = 0; i < ARRAY_SIZE(pool); i++)
+		if (pool[i].name.sin_port == port && !pool[i].accepted)
+			return &pool[i];
+	return NULL;
+}
+
+static struct sockaddr_in
+endpoint(uint16_t port)
+{
+	struct sockaddr_in a = { .sin_family = AF_INET, .sin_port = port };
+	a.sin_addr.s_addr = LOCAL_IP;
+	return a;
+}
+
+int
+local_tcp_bind(struct tcp_stream *s, const struct sockaddr_in *a)
+{
+	if (s->local || s->id)
+		return -EINVAL;
+	if (a->sin_addr.s_addr && a->sin_addr.s_addr != LOCAL_IP)
+		return -EADDRNOTAVAIL;
+	uint16_t port = a->sin_port;
+	if (port && find(port))
+		return -EADDRINUSE;
+	/* The pool is much smaller than the ephemeral range. */
+	for (unsigned p = 49152; !port; p++)
+		if (!find(__builtin_bswap16(p)))
+			port = __builtin_bswap16(p);
+	struct local_tcp *l = find(0);
+	if (!l)
+		return -ENOBUFS;
+	l->name = endpoint(port);
+	l->name.sin_addr = a->sin_addr;
+	s->local = l;
+	return 0;
+}
+
+int
+local_tcp_listen(struct tcp_stream *s, int backlog)
+{
+	if (s->id || (s->local && s->local->remote))
+		return -EINVAL;
+	if (!s->local) {
+		int rc = local_tcp_bind(s, &(struct sockaddr_in){0});
+		if (rc)
+			return rc;
+	}
+	s->local->backlog = MIN(MAX(backlog, 1), BACKLOG);
+	return 0;
+}
+
+int
+local_tcp_connect(struct tcp_stream *s, uint16_t port)
+{
+	struct local_tcp *listener = find(port);
+	if (!listener || !listener->backlog || listener->pending >= listener->backlog)
+		return -ECONNREFUSED;
+	if (!s->local) {
+		int rc = local_tcp_bind(s, &(struct sockaddr_in){0});
+		if (rc)
+			return rc;
+	}
+	struct local_tcp *server = find(0), *client = s->local;
+	if (!server)
+		return -ENOBUFS;
+	server->accepted = 1;
+	server->name = endpoint(port);
+	server->remote = client->name.sin_port;
+	server->peer = client;
+	client->name.sin_addr.s_addr = LOCAL_IP;
+	client->remote = port;
+	client->peer = server;
+	s->peer = server->name;
+	listener->queue[listener->pending++] = server;
+	return 0;
+}
+
+int
+local_tcp_accept(struct tcp_stream *s, struct tcp_stream *out,
+    uint32_t addr, uint32_t len)
+{
+	struct local_tcp *l = s->local;
+	if (!l || !l->backlog)
+		return -EINVAL;
+	if (!l->pending)
+		return -EAGAIN;
+	struct local_tcp *server = l->queue[0];
+	struct sockaddr_in peer = endpoint(server->remote);
+	if (addr && tcp_result(&peer, sizeof (peer), addr, len))
+		return -EFAULT;
+	out->local = server;
+	out->peer = peer;
+	l->pending--;
+	for (unsigned i = 0; i < l->pending; i++)
+		l->queue[i] = l->queue[i + 1];
+	return 0;
+}
+
+void
+local_tcp_close(struct local_tcp *l)
+{
+	while (l->pending)
+		local_tcp_close(l->queue[--l->pending]);
+	if (l->peer)
+		l->peer->peer = NULL;
+	bzero(l, sizeof (*l));
+}
+
+int
+local_tcp_events(struct local_tcp *l)
+{
+	if (l->backlog)
+		return l->pending ? POLLIN | POLLRDNORM : 0;
+	if (!l->remote)
+		return POLLHUP;
+	int events = l->used || l->rd_closed || !l->peer || l->peer->wr_closed ?
+	    POLLIN | POLLRDNORM : 0;
+	if (!l->peer)
+		return events | POLLHUP;
+	if (!l->wr_closed && !l->peer->rd_closed && l->peer->used < sizeof (l->data))
+		events |= POLLOUT;
+	return events;
+}
+
+int
+local_tcp_shutdown(struct local_tcp *l, unsigned how)
+{
+	if (!l || !l->remote)
+		return -ENOTCONN;
+	if (how > SHUT_RDWR)
+		return -EINVAL;
+	if (how != SHUT_WR) {
+		l->rd_closed = 1;
+		l->used = 0;
+	}
+	if (how != SHUT_RD)
+		l->wr_closed = 1;
+	return 0;
+}
+
+int
+local_tcp_io(struct local_tcp *l, int send, void *ptr, unsigned len, int peek)
+{
+	struct local_tcp *peer = l->peer;
+	if (send) {
+		if (l->wr_closed || !peer || peer->rd_closed)
+			return -EPIPE;
+		len = MIN(len, sizeof (peer->data) - peer->used);
+		if (!len)
+			return -EAGAIN;
+		if (copyin(ptr, peer->data + peer->used, len))
+			return -EFAULT;
+		peer->used += len;
+	} else {
+		if (!l->used)
+			return l->rd_closed || !peer || peer->wr_closed ? 0 : -EAGAIN;
+		len = MIN(len, l->used);
+		if (copyout(l->data, ptr, len))
+			return -EFAULT;
+		if (!peek) {
+			l->used -= len;
+			for (unsigned i = 0; i < l->used; i++)
+				l->data[i] = l->data[i + len];
+		}
+	}
+	return len;
+}
+
+int
+local_tcp_name(struct local_tcp *l, uint32_t buf, uint32_t len)
+{
+	return tcp_result(&l->name, sizeof (l->name), buf, len);
+}
+
+int local_tcp_listener(struct local_tcp *l) { return l && l->backlog; }

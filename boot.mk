@@ -10,7 +10,7 @@ build/boot/ufs.o audit: build/zvolctl
 
 BOOT_LOCAL = boot/entry.c boot/platform.c boot/heap.c boot/cache.c \
     boot/procfs.c boot/sessions.c boot/zfs.c boot/spa.c \
-    boot/threads.c boot/switch.c boot/sched_support.c boot/clock.c boot/timers.c boot/ufs.c boot/lofi.c boot/datalink.c boot/loopback.c boot/tcp.c boot/dns.c boot/udp.c boot/icmp.c boot/counter.c boot/kstats.c \
+    boot/threads.c boot/switch.c boot/sched_support.c boot/clock.c boot/timers.c boot/ufs.c boot/lofi.c boot/datalink.c boot/loopback.c boot/tcp.c boot/tcp_local.c boot/dns.c boot/udp.c boot/icmp.c boot/counter.c boot/kstats.c \
     boot/support.c boot/signals.c boot/fork.c boot/lwp.c boot/credentials.c boot/process.c boot/config.c boot/context32.c boot/console.c boot/contracts.c boot/events.c boot/ports.c boot/doors.c boot/rpc.c boot/pipe.c boot/locks.c boot/mounts.c boot/files.c boot/disk.c boot/ramfile.c boot/object.c boot/paths.c kernel.c arena.c early.c
 build/priv_impl_info.c: $(PRIV)/privs.awk $(PRIV)/priv_defs
 	mkdir -p $(@D)

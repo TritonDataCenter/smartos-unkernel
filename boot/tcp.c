@@ -1,4 +1,4 @@
-/* Outbound IPv4 streams. The worker owns transport queues. Only kernel
+/* IPv4 streams. The worker owns nonlocal transport queues. Only kernel
  * buffers, never guest pointers, cross the synchronous host boundary. */
 #include <sys/param.h>
 #include <sys/sysmacros.h>
@@ -23,6 +23,8 @@ int tcp_enabled(void) { return transport(ENABLED, 0, NULL, 0); }
 int
 tcp_events(struct tcp_stream *s)
 {
+	if (s->local)
+		return local_tcp_events(s->local);
 	if (!s->id)
 		return POLLHUP;
 	int ev = transport(EVENTS, s->id, NULL, 0);
@@ -32,15 +34,17 @@ tcp_events(struct tcp_stream *s)
 void
 tcp_close(struct tcp_stream *s)
 {
+	if (s->local)
+		local_tcp_close(s->local);
 	if (s->id)
 		(void) transport(CLOSE, s->id, NULL, 0);
 }
 
 static int
-connect_stream(struct tcp_stream *s, uint32_t ptr, unsigned len)
+address_call(struct tcp_stream *s, int op, uint32_t ptr, unsigned len)
 {
 	struct sockaddr_in a;
-	if (s->id)
+	if (s->peer.sin_port || local_tcp_listener(s->local))
 		return -EISCONN;
 	if (len < sizeof (a))
 		return -EINVAL;
@@ -48,7 +52,13 @@ connect_stream(struct tcp_stream *s, uint32_t ptr, unsigned len)
 		return -EFAULT;
 	if (a.sin_family != AF_INET)
 		return -EAFNOSUPPORT;
+	if (op == SYS_bind)
+		return local_tcp_bind(s, &a);
 	uint32_t ip = __builtin_bswap32(a.sin_addr.s_addr);
+	if (ip == 0x7f000001 && a.sin_port)
+		return local_tcp_connect(s, a.sin_port);
+	if (s->local || !tcp_enabled())
+		return -ENETUNREACH;
 	if (!a.sin_port || !(ip >> 24) || ip >> 24 == 127 || ip >> 24 >= 224 ||
 	    (ip >> 16) == 0xa9fe)
 		return -ENETUNREACH;
@@ -67,8 +77,8 @@ connect_stream(struct tcp_stream *s, uint32_t ptr, unsigned len)
 	return 0;
 }
 
-static int
-copy_result(const void *src, unsigned size, uint32_t ptr, uint32_t lenptr)
+int
+tcp_result(const void *src, unsigned size, uint32_t ptr, uint32_t lenptr)
 {
 	unsigned cap;
 	void *length = (void *)(uintptr_t)lenptr;
@@ -85,27 +95,46 @@ tcp_call(struct tcp_stream *s, int *access, int op, uint32_t buf, uint32_t len,
 {
 	int value;
 	switch (op) {
+	case SYS_bind:
 	case SYS_connect:
-		return connect_stream(s, buf, len);
+		return address_call(s, op, buf, len);
+	case SYS_listen:
+		return local_tcp_listen(s, (int)buf);
+	case SYS_shutdown:
+		return s->id ? -ENOTSUP : local_tcp_shutdown(s->local, buf);
 	case SYS_getpeername:
-		return s->id ? copy_result(&s->peer, sizeof (s->peer), buf, len) : -ENOTCONN;
+		return s->peer.sin_port ? tcp_result(&s->peer, sizeof (s->peer), buf, len) : -ENOTCONN;
 	case SYS_getsockname: {
+		if (s->local)
+			return local_tcp_name(s->local, buf, len);
 		/* The relay does not report its source endpoint. */
 		struct sockaddr_in local = { .sin_family = AF_INET };
-		return copy_result(&local, sizeof (local), buf, len);
+		return tcp_result(&local, sizeof (local), buf, len);
 	}
 	case SYS_getsockopt:
 		if (buf != SOL_SOCKET)
 			return -ENOPROTOOPT;
 		if (len == SO_TYPE)
 			value = SOCK_STREAM;
+		else if (len == SO_REUSEADDR)
+			value = s->reuse;
+		else if (len == SO_ACCEPTCONN)
+			value = local_tcp_listener(s->local);
 		else if (len == SO_ERROR)
 			value = s->id ? transport(ERROR_STATUS, s->id, NULL, 0) : 0;
 		else
 			return -ENOPROTOOPT;
-		return copy_result(&value, sizeof (value), flags, arg);
+		return tcp_result(&value, sizeof (value), flags, arg);
 	case SYS_setsockopt:
-		return -ENOPROTOOPT;
+		/* There is no TIME_WAIT state. Live binds remain exclusive. */
+		if (buf != SOL_SOCKET || len != SO_REUSEADDR)
+			return -ENOPROTOOPT;
+		if (arg < sizeof (value))
+			return -EINVAL;
+		if (copyin((void *)(uintptr_t)flags, &value, sizeof (value)))
+			return -EFAULT;
+		s->reuse = value != 0;
+		return 0;
 	case SYS_ioctl:
 		if (buf != FIONBIO)
 			return -ENOTTY;
@@ -121,7 +150,7 @@ tcp_call(struct tcp_stream *s, int *access, int op, uint32_t buf, uint32_t len,
 	default:
 		return -ENOTSUP;
 	}
-	if (!s->id)
+	if (!s->peer.sin_port)
 		return -ENOTCONN;
 	int send = op == SYS_send || op == SYS_write;
 	if (flags & ~(MSG_DONTWAIT | MSG_XPG4_2 | (send ? MSG_NOSIGNAL : MSG_PEEK)))
@@ -129,6 +158,8 @@ tcp_call(struct tcp_stream *s, int *access, int op, uint32_t buf, uint32_t len,
 	if (!len)
 		return 0;
 	void *ptr = (void *)(uintptr_t)buf;
+	if (s->local)
+		return local_tcp_io(s->local, send, ptr, len, flags & MSG_PEEK);
 	len = MIN(len, sizeof (data));
 	if (send && copyin(ptr, data, len))
 		return -EFAULT;

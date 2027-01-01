@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {closeSync, openSync, readSync, readFileSync} from 'node:fs';
 import {start} from '../boot/start.mjs';
 import {guest} from '../exec.mjs';
+import {amd64Args} from '../process.mjs';
 
 const wasm = name => new WebAssembly.Module(readFileSync('build/' + name + '.wasm'));
 const boot = wasm('boot'), cpu = wasm('cpu');
@@ -131,12 +132,16 @@ test('guest curl resolves through Wisp and waits for a delayed response', pi, as
     assert.ok(waits);
 });
 
-test('TCP is opt-in and a failed copyout preserves queued bytes across dup', pi, async () => {
+test('External TCP is opt-in and a failed copyout preserves queued bytes across dup', pi, async () => {
     const {vm} = guest(cpu);
     const bytes = new Uint8Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
     let consumed = false, closed = 0;
     const runtime = {vm, enter({socketCall: sock, fileCall: file}) {
-        assert.equal(sock(230, 2, 2, 6), -120);
+        const offline = sock(230, 2, 2, 6);
+        assert.ok(offline >= 3);
+        bytes.set([2, 0, 1, 187, 192, 0, 2, 7]);
+        assert.equal(sock(235, offline, 4096, 16), -128);
+        assert.equal(file(6, offline), 0);
         runtime.network = {
             open(id, host, port) {
                 assert.deepEqual([host, port], ['192.0.2.7', 443]);
@@ -153,7 +158,7 @@ test('TCP is opt-in and a failed copyout preserves queued bytes across dup', pi,
         const fd = sock(230, 2, 0x100002, 6);
         assert.ok(fd >= 3);
         bytes.set([2, 0, 1, 187, 127, 0, 0, 1]);
-        assert.equal(sock(235, fd, 4096, 16), -128);
+        assert.equal(sock(235, fd, 4096, 16), -146);
         bytes.set([192, 0, 2, 7], 4);
         assert.equal(sock(235, fd, 4096, 16), 0);
         const dup = file(62, fd, 0, 12);
@@ -169,4 +174,149 @@ test('TCP is opt-in and a failed copyout preserves queued bytes across dup', pi,
         assert.equal(closed, 1);
     }};
     await run(runtime);
+});
+
+test('amd64 TCP bind and accept reject high pointers before narrowing', () => {
+    for (const [op, ptr] of [[232, 1], [234, 1], [234, 2]]) {
+        const vm = {ax: () => BigInt(op), arg64: i => i === ptr ? 0x100001000n : 0n};
+        assert.equal(amd64Args(vm), undefined);
+    }
+});
+
+test('offline TCP listener accepts a queued request, half-close and reply', pi, async () => {
+    const {vm} = guest(cpu);
+    const bytes = new Uint8Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
+    const words = new Uint32Array(bytes.buffer, bytes.byteOffset, 1024);
+    await run({vm, enter({socketCall: sock, fileCall: file, pollFiles}) {
+        const open = () => sock(230, 2, 0x100002, 6);
+        const listener = open(), client = open(), other = open();
+        const ready = fd => {
+            words.set([fd, 1], 20);
+            return pollFiles(4176, 1, 1);
+        };
+        bytes.set([2, 0, 31, 144, 192, 0, 2, 7]);
+        assert.equal(sock(232, listener, 4096, 16), -126);
+        bytes.set([127, 0, 0, 1], 4);
+        assert.equal(sock(232, listener, 4096, 16), 0);
+        assert.equal(sock(232, other, 4096, 16), -125);
+        assert.equal(sock(235, client, 4096, 16), -146);
+        assert.equal(sock(233, listener, 1), 0);
+        assert.equal(ready(listener), 0);
+        assert.equal(sock(234, listener), -11);
+        assert.equal(sock(235, client, 4096, 16), 0);
+        assert.equal(ready(listener), 1);
+        assert.equal(sock(235, other, 4096, 16), -146); // full backlog
+        bytes.set([1, 2, 3], 96);
+        assert.equal(sock(240, client, 4192, 3), 3);
+        assert.equal(sock(236, client, 1), 0);
+        assert.equal(file(4, client, 4192, 3), -32);
+        words[16] = 16;
+        assert.equal(sock(234, listener, 8192, 4160), -14); // do not lose request
+        const server = sock(234, listener, 4128, 4160, 0, 0x100000);
+        assert.ok(server >= 3);
+        assert.equal(ready(listener), 0);
+        assert.equal(ready(server), 1);
+        assert.equal(sock(244, client, 4144, 4160), 0);
+        assert.deepEqual(bytes.slice(32, 48), bytes.slice(48, 64));
+        assert.equal(sock(243, client, 4144, 4160), 0);
+        assert.deepEqual(bytes.slice(0, 16), bytes.slice(48, 64));
+        assert.equal(file(6, listener), 0);
+        assert.equal(file(3, server, 8192, 3), -14);
+        assert.equal(sock(237, server, 4224, 3, 2), 3); // MSG_PEEK
+        assert.deepEqual([...bytes.slice(128, 131)], [1, 2, 3]);
+        assert.equal(file(3, server, 4224, 1), 1);
+        assert.equal(file(3, server, 4224, 3), 2);
+        assert.deepEqual([...bytes.slice(128, 130)], [2, 3]);
+        assert.equal(file(3, server, 4224, 3), 0); // EOF after SHUT_WR
+        assert.equal(file(4, server, 4224, 2), 2);
+        assert.equal(file(6, server), 0);
+        assert.equal(file(3, client, 4192, 3), 2);
+        assert.deepEqual([...bytes.slice(96, 98)], [2, 3]);
+        assert.equal(file(3, client, 4192, 3), 0);
+        assert.equal(file(6, client), 0);
+        assert.equal(file(6, other), 0);
+    }});
+});
+
+test('closing the last reference to a listener drops only unaccepted peers', pi, async () => {
+    const {vm} = guest(cpu);
+    const bytes = new Uint8Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
+    const words = new Uint32Array(bytes.buffer, bytes.byteOffset, 1024);
+    const network = {open() { assert.fail('loopback reached Wisp'); }};
+    await run({vm, network, enter({socketCall: sock, fileCall: file}) {
+        for (let i = 0; i < 40; i++) {
+            const open = () => sock(230, 2, 2, 6);
+            const listener = open(), first = open(), second = open();
+            bytes.set([2, 0, 0, 0, 0, 0, 0, 0]);
+            assert.equal(sock(232, listener, 4096, 16), 0);
+            assert.equal(sock(233, listener, 2), 0);
+            words[16] = 16;
+            assert.equal(sock(244, listener, 4096, 4160), 0);
+            assert.ok(bytes[2] >= 192);
+            bytes.set([127, 0, 0, 1], 4);
+            const dup = file(62, listener, 0, 15);
+            assert.equal(file(6, listener), 0);
+            assert.equal(sock(235, first, 4096, 16), 0);
+            assert.equal(sock(235, second, 4096, 16), 0);
+            const accepted = sock(234, dup);
+            assert.ok(accepted >= 3);
+            assert.equal(file(6, dup), 0);
+            assert.equal(file(4, first, 4096, 1), 1);
+            assert.equal(file(4, second, 4096, 1), -32);
+            for (const fd of [first, second, accepted]) assert.equal(file(6, fd), 0);
+        }
+    }});
+});
+
+test('the PI netcat server reads a request queued before accept', pi, async () => {
+    let sent = false;
+    const shell = guest(cpu, (event, call, args, vm) => {
+        if (event !== 256 || call !== 234 || sent) return;
+        // Run the client synchronously at the accept syscall boundary.
+        // There is no background scheduler. Use an independent scratch page.
+        const {socketCall: sock, fileCall: file} = shell.kernel;
+        const address = Number(vm.map(4096n, 6));
+        const bytes = new Uint8Array(vm.memory.buffer, address, 4096);
+        bytes.set([2, 0, 31, 144, 127, 0, 0, 1]);
+        bytes.set(new TextEncoder().encode('hello\n'), 16);
+        const fd = sock(230, 2, 2, 6);
+        assert.ok(fd >= 3);
+        assert.equal(sock(235, fd, 4096, 16), 0);
+        assert.equal(file(4, fd, 4112, 6), 6);
+        assert.equal(file(6, fd), 0);
+        sent = true;
+    }, ['/sbin/sh', '-c', 'nc -4 -d -l 127.0.0.1 8080']);
+    shell.mountUsr = true;
+    const {result} = await run(shell);
+    assert.ok(sent, result.output);
+    assert.equal(result.exitCode, 0, result.output);
+    assert.equal(result.output, 'hello\n');
+});
+
+test('local TCP applies backpressure and discards unread bytes on SHUT_RD', pi, async () => {
+    const {vm} = guest(cpu);
+    const bytes = new Uint8Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
+    const words = new Uint32Array(bytes.buffer, bytes.byteOffset, 1024);
+    await run({vm, enter({socketCall: sock, fileCall: file, pollFiles}) {
+        const listener = sock(230, 2, 2, 6), client = sock(230, 2, 2, 6);
+        bytes.set([2, 0, 31, 144, 127, 0, 0, 1]);
+        assert.equal(sock(232, listener, 4096, 16), 0);
+        assert.equal(sock(233, listener, 8), 0);
+        assert.equal(sock(235, client, 4096, 16), 0);
+        const server = sock(234, listener);
+        assert.ok(server >= 3);
+        for (let i = 0; i < 4; i++)
+            assert.equal(file(4, client, 4096, 4096), 4096);
+        assert.equal(file(4, client, 4096, 1), -11);
+        words.set([client, 4], 20); // POLLOUT
+        assert.equal(pollFiles(4176, 1, 1), 0);
+        assert.equal(file(3, server, 4160, 1), 1);
+        assert.equal(bytes[64], 2);
+        assert.equal(pollFiles(4176, 1, 1), 1);
+        assert.equal(file(4, client, 4096, 2), 1);
+        assert.equal(sock(236, server, 0), 0);
+        assert.equal(file(3, server, 4160, 1), 0);
+        assert.equal(file(4, client, 4096, 1), -32);
+        for (const fd of [listener, server, client]) assert.equal(file(6, fd), 0);
+    }});
 });
