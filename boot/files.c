@@ -104,7 +104,7 @@ close_file(unsigned fd)
 	if (--f->refs == 0) {
 		if (S_ISREG(f->st.st_mode))
 			unlock_file(&f->st, f);
-		evchannel_close(f->channel);
+		evchannel_close(&f->channel);
 		if (f->devpoll)
 			devpoll_close(f->devpoll);
 		if (is_counter(&f->st) || f->pipe || f->tcp.peer.sin_family)

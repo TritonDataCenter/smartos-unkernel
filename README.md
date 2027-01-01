@@ -918,8 +918,9 @@ The SmartOS vminfod method starts the amd64 daemon through ctrun.
 Its fswatcher worker blocks on input and its main thread calls
 `thr_join(0)`. The scheduler lets vminfod run while the watcher waits.
 The daemon starts three sysevent subscribers for zone status, zone
-configuration and ZFS history. The zone subscriber binds the channel but
-cannot register its callback. The daemon stops the watcher and exits.
+configuration and ZFS history. The zone status subscriber can register a callback.
+The legacy configuration and ZFS feeds still need class registration
+and delivery.
 VM management remains unavailable. At forksys, the worker copies the stopped kwemu instance into a second instance. Like
 Unkernel's snapshot handling of free pages, it skips untouched RAM.
 Before resuming the child it clears private anonymous pages marked with
@@ -1083,13 +1084,24 @@ The separate /dev/sysevent interface lets root open the global zone's
 `com.sun:zones:status` channel and create up to 15 temporary names with
 EVCH_CREAT. Bindings follow the open file description through dup and
 fork. The last close removes a temporary channel. SEV_CHANNAMES returns
-the live names and SEV_CHANDATA reports binding counts, creation time
-and zero queue and subscription capacity.
+the live names and SEV_CHANDATA reports binding counts, creation
+time and the active subscriber, if any.
 
-Run `/usr/sbin/sysevent -rj -c com.sun:zones:status` to exercise the
-stock library. It creates a callback door, receives ENOTSUP from
-SEV_SUBSCRIBE and revokes the door without printing a ready event.
-Publication, persistent channels, delivery and replay are unavailable.
+Run `/usr/sbin/sysevent -rj -c com.sun:zones:status` in a disposable
+shell. It prints a ready record and waits as a door server. Run
+`ps -ef` to see the process. The worker supports one subscriber per
+channel, matching all classes or one exact class. SEV_PUBLISH checks
+the event layout and unpacks any attributes before switching to the
+subscriber's door. The publisher waits for the callback to return.
+An unavailable server returns EAGAIN. Events without a matching
+subscriber are discarded. Unsubscribe, door revocation or last close
+of the subscribing file description releases the subscription.
+
+`tests/evchannel.test.mjs` issues two test publications through the
+ioctl interface and verifies JSON emitted by the stock guest command.
+There are no native zone lifecycle events yet. Class patterns,
+persistent subscriptions, queued delivery and replay remain unsupported.
+Restart the session to clear a parked watcher.
 
 On the reference PI, Run init reaches the online single-user milestone.
 Use `svcs -xv svc:/milestone/single-user:default` in the inspection shell.

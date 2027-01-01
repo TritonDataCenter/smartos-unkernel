@@ -8,6 +8,10 @@
 #include <vm/seg_kmem.h>
 #include <vm/seg.h>
 
+/* WebAssembly memory is little endian. XDR uses network byte order. */
+uint32_t htonl(uint32_t n) { return __builtin_bswap32(n); }
+uint32_t ntohl(uint32_t n) { return __builtin_bswap32(n); }
+
 int boothowto;
 struct seg kvseg;
 char *volatile panicstr;

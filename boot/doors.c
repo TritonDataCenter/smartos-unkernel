@@ -8,6 +8,7 @@
 #include <sys/mount.h>
 #include <sys/modctl.h>
 #include "doors.h"
+#include "evchannel.h"
 #include "datalink.h"
 #include "ramfile.h"
 
@@ -31,6 +32,9 @@ boot_doors_exit(void)
 		if (!d->refs || d->owner != curproc->p_pid)
 			continue;
 		d->flags |= DOOR_REVOKED;
+		evchannel_revoke(d);
+		if (!d->refs)
+			continue;
 		d->owner = -1;
 		if (d->path[0]) {
 			d->path[0] = 0;
@@ -148,6 +152,7 @@ door_control(unsigned op, unsigned a, uint32_t b, uint32_t c)
 		return -EPERM;
 	if (op == DOOR_REVOKE) {
 		d->flags |= DOOR_REVOKED;
+		evchannel_revoke(d);
 		return boot_close_fd(a);
 	}
 	if (b < DOOR_PARAM_DESC_MAX || b > DOOR_PARAM_DATA_MIN)

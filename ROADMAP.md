@@ -88,7 +88,9 @@ test environment in [performance notes](PERFORMANCE.md).
   Verify channel names, binding counts and cleanup after the last close.
 - [x] Bind the legacy zone and ZFS watchers to process-owned subscriber
   IDs. Verify both attach callback doors before requesting event classes.
-- [ ] Deliver zone status callbacks and the legacy zone and ZFS events
+- [x] Deliver test publications to a zone status callback through the stock
+  subscriber door. Check two JSON responses and a subsequent shell command.
+- [ ] Produce native zone status changes and deliver the legacy zone and ZFS events
   used by vminfod. Its service status alone cannot prove readiness.
 - [ ] Complete startup, restart a service and verify a local vminfod endpoint.
 

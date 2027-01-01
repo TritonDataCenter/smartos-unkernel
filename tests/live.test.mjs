@@ -402,6 +402,8 @@ test('stock init launches configd and checkpoints the archive repository byte fo
     const feeds = result.execs.filter(e => e.name === '/usr/sbin/sysevent');
     for (const feed of ['com.sun:zones:status', 'EC_zone', 'ESC_ZFS_history_event'])
         assert.ok(feeds.some(e => e.argv.includes(feed)), feed);
+    const statusFeed = feeds.find(e => e.argv.includes('com.sun:zones:status'));
+    assert.ok(result.servers.includes(statusFeed.pid), 'zone callback server parked');
     const hotplug = result.attachments.find(e => e.path === '/var/run/hotplugd_door');
     assert.ok(hotplug && result.servers.includes(hotplug.pid));
     assert.match(result.shell.output, /\nonline\s+svc:\/system\/hotplug:default/);

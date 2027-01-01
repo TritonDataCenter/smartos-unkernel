@@ -13,7 +13,7 @@
 static struct invocation {
 	id_t client_tid, server_tid;
 	pid_t server_pid, client_pid;
-	int replied;
+	int replied, event;
 	struct boot_door *target, *returned;
 	proc_t *client;
 	door_arg32_t arg;
@@ -28,7 +28,7 @@ __attribute__((export_name("deferCall")))
 int
 defer_call(void)
 {
-	if (!rpc.client || pending.client || curproc == rpc.client)
+	if (rpc.event || !rpc.client || pending.client || curproc == rpc.client)
 		return 0;
 	int next = reserve_server();
 	if (!next)
@@ -37,6 +37,43 @@ defer_call(void)
 	rpc.client = NULL;
 	leave_server();
 	return next;
+}
+
+static int
+invoke(struct boot_door *d, door_arg32_t arg, uint32_t address, int event)
+{
+	proc_t *client = curproc;
+	id_t tid = curthread->t_tid;
+	int err = enter_server(d->owner);
+	if (err)
+		return err;
+	rpc.client_tid = tid;
+	rpc.server_pid = d->owner;
+	rpc.server_tid = curthread->t_tid;
+	rpc.target = d;
+	rpc.client = client;
+	rpc.client_pid = client->p_pid;
+	rpc.event = event;
+	rpc.arg = arg;
+	rpc.address = address;
+	return d->owner;
+}
+
+/* A kernel upcall has no guest client buffer. The server returns a
+ * single status word, consumed in the kernel before resuming ioctl. */
+int
+begin_event(struct boot_door *d, const void *bytes, unsigned n)
+{
+	if (rpc.client)
+		return -EBUSY;
+	if (d->flags & DOOR_REVOKED)
+		return -EBADF;
+	if (n > sizeof (rpc.bytes) || n < d->params[DOOR_PARAM_DATA_MIN] ||
+	    n > d->params[DOOR_PARAM_DATA_MAX])
+		return -ENOBUFS;
+	bcopy(bytes, rpc.bytes, n);
+	door_arg32_t arg = { .data_size = n, .rsize = sizeof (int) };
+	return invoke(d, arg, 0, 1);
 }
 
 __attribute__((export_name("beginCall")))
@@ -76,20 +113,7 @@ begin_call(unsigned fd, uint32_t address)
 		return -E2BIG;
 	if (arg.data_size && copyin((void *)(uintptr_t)arg.data_ptr, rpc.bytes, arg.data_size))
 		return -EFAULT;
-	proc_t *client = curproc;
-	id_t tid = curthread->t_tid;
-	int err = enter_server(d->owner);
-	if (err)
-		return err;
-	rpc.client_tid = tid;
-	rpc.server_pid = d->owner;
-	rpc.server_tid = curthread->t_tid;
-	rpc.target = d;
-	rpc.client = client;
-	rpc.client_pid = client->p_pid;
-	rpc.arg = arg;
-	rpc.address = address;
-	return d->owner;
+	return invoke(d, arg, address, 0);
 }
 
 __attribute__((export_name("dispatchCall")))
@@ -252,6 +276,15 @@ deliver_reply(struct invocation *call)
 {
 	if (!call->client || curproc != call->client)
 		return -EINVAL;
+	if (call->event) {
+		int status;
+		call->client = NULL;
+		call->event = 0;
+		if (call->size != sizeof (status))
+			return -EPROTO;
+		bcopy(call->bytes, &status, sizeof (status));
+		return status == 0 ? 0 : -EAGAIN;
+	}
 	door_arg32_t *arg = &call->arg;
 	arg->data_size = call->size;
 	arg->data_ptr = call->size ? arg->rbuf : 0;

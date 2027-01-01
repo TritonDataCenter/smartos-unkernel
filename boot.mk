@@ -12,7 +12,7 @@ build/zvolctl: zvol/build.sh zvol/main.c zvol/abi.h zvol/device.h zvol/create.h 
 build/boot/ufs.o audit: build/zvolctl
 
 BOOT_LOCAL = boot/entry.c boot/platform.c boot/heap.c boot/cache.c \
-    boot/procfs.c boot/sessions.c boot/evchannel.c boot/legacy_events.c boot/zfs.c boot/spa.c \
+    boot/procfs.c boot/sessions.c boot/evchannel.c boot/evpublish.c boot/legacy_events.c boot/zfs.c boot/spa.c \
     boot/threads.c boot/switch.c boot/sched_support.c boot/clock.c boot/timers.c boot/ufs.c boot/lofi.c boot/datalink.c boot/loopback.c boot/tcp.c boot/tcp_local.c boot/dns.c boot/udp.c boot/icmp.c boot/counter.c boot/devpoll.c boot/kstats.c \
     boot/support.c boot/signals.c boot/fork.c boot/lwp.c boot/credentials.c boot/process.c boot/rctl.c boot/config.c boot/context32.c boot/signal64.c boot/console.c boot/contracts.c boot/events.c boot/ports.c boot/doors.c boot/rpc.c boot/pipe.c boot/locks.c boot/mounts.c boot/files.c boot/disk.c boot/zpl.c boot/zpl_children.c boot/ramfile.c boot/object.c boot/paths.c kernel.c arena.c early.c
 build/priv_impl_info.c: $(PRIV)/privs.awk $(PRIV)/priv_defs
@@ -26,6 +26,7 @@ BOOT_SRC = $(BOOT_LOCAL) build/priv_impl_info.c \
     $(addprefix $(UTS)/common/syscall/,getpid.c uid.c gid.c sigpending.c sigprocmask.c umask.c time.c times.c) \
     $(UTS)/common/fs/zfs/spa_config.c $(UTS)/common/os/nvpair_alloc_system.c \
     $(UTS)/../common/nvpair/nvpair.c $(UTS)/../common/nvpair/fnvpair.c \
+    $(addprefix $(UTS)/common/rpc/,xdr.c xdr_array.c xdr_mem.c) \
     $(UTS)/common/fs/pathname.c \
     $(UTS)/common/disp/disp.c $(UTS)/common/disp/disp_lock.c $(UTS)/common/disp/sysclass.c \
     $(addprefix $(ZLIB)/,adler32.c crc32.c inffast.c inflate.c inftrees.c zutil.c) \

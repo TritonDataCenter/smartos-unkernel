@@ -261,7 +261,8 @@ fork32(int op, unsigned flags)
 	}
 	if (index > boot_child_limit || last_pid >= 32767 ||
 	    (parent->p_child && parent->p_child->p_stat != SZOMB &&
-	    !yielded(parent->p_child)))
+	    !yielded(parent->p_child) &&
+	    process_slot(parent->p_child)->parked != PARK_DOOR))
 		return -EAGAIN;
 	struct child_slot *slot = &slots[index];
 	bzero(slot, sizeof (*slot));
@@ -470,8 +471,13 @@ finish(int code, int reason)
 		session_end();
 	}
 	exit_files();
-	/* A waiting daemon outlives the process that launched it. */
-	if (p->p_child && p->p_child->p_stat == SRUN) {
+	/* Multiple parked door subscribers can outlive their launcher.
+	 * Reap completed siblings even if they precede a live server. */
+	while (p->p_child) {
+		if (p->p_child->p_stat != SRUN) {
+			freeproc(p->p_child);
+			continue;
+		}
 		proc_t *daemon = p->p_child;
 		struct child_slot *child = process_slot(daemon);
 		child->detached = child->parked == PARK_FIFO || child->parked == PARK_ALARM;
@@ -482,8 +488,6 @@ finish(int code, int reason)
 		if (p->p_child)
 			p->p_child->p_psibling = NULL;
 	}
-	while (p->p_child)
-		freeproc(p->p_child);
 	resume_process(slot->parent);
 	p->p_tlist = NULL;
 	if (slot->detached) {

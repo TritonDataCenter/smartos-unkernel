@@ -203,7 +203,11 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
     // thread goes idle. Keep the blocking LWP asleep and retain the
     // door_return stack so a client can call the daemon after fork1.
     function parkDoor() {
-        if (!parent || suspended.size || caller) return false;
+        if (!parent || caller) return false;
+        // A watcher can have sleeping siblings (for example fswatcher).
+        // Its own children still need a scheduler, so only park a leaf.
+        for (const job of suspended.values())
+            if (job.owner === parent.pid) return false;
         let frame = args;
         if (vm.ax() !== 201n) {
             const from = Number(sys.identity(164));
@@ -217,6 +221,21 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
         servers.set(parent.pid, {vm, app, linker, fds, args: frame, mappings});
         restoreParent();
         return true;
+    }
+    function dispatchDoor(pid) {
+        const server = servers.get(pid);
+        if (!server) throw Error('Missing door server address space');
+        caller = {vm, app, linker, fds, mappings, server, pid, tid: sys.identity(164)};
+        ({vm, app, linker, fds, mappings} = server);
+        runtime.vm = vm;
+        const sp = Number(sys.dispatchCall(server.args[3], server.args[4]));
+        if (sp < 0) {
+            sys.abortCall();
+            ({vm, app, linker, fds, mappings} = caller);
+            runtime.vm = vm;
+            caller = undefined;
+            vm.result32(sp);
+        } else vm.doorFrame(sp);
     }
     function runWaiter() {
         const now = sys.monotonic();
@@ -464,19 +483,7 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
                     vm.result32(pid);
                     continue;
                 }
-                const server = servers.get(pid);
-                if (!server) throw Error('Missing door server address space');
-                caller = {vm, app, linker, fds, mappings, server, pid, tid: sys.identity(164)};
-                ({vm, app, linker, fds, mappings} = server);
-                runtime.vm = vm;
-                const sp = Number(sys.dispatchCall(server.args[3], server.args[4]));
-                if (sp < 0) {
-                    sys.abortCall();
-                    ({vm, app, linker, fds, mappings} = caller);
-                    runtime.vm = vm;
-                    caller = undefined;
-                    vm.result32(sp);
-                } else vm.doorFrame(sp);
+                dispatchDoor(pid);
                 continue;
             }
             if (op === 9) {
@@ -842,6 +849,11 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
             // A mounted dataset may suspend for path or descriptor I/O.
             // Retain the usual fd bookkeeping and pipe/console handling.
             let result = call !== 183 && mounted() ? await diskCall(call, ...params) : invoke();
+            // A synchronous SEV_PUBLISH returns the parked subscriber PID.
+            if (call === 54 && args[1] === 0x53455601 && result > 0) {
+                dispatchDoor(result);
+                continue;
+            }
             if (result === -11 && !caller && (call === 3 || call === 4) &&
                 sys.blockingPipe(args[0]) && await blockPipe(args, call === 4))
                 continue;
