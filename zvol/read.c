@@ -237,7 +237,7 @@ zpl_query(struct zvol_query *q)
 			if (!error && version == ZPL_VERSION_SA) {
 				q->zp.nomount |= ZPL_IMAGE;
 				if (writable_clone(os))
-					q->zp.nomount |= ZPL_CAN_APPEND;
+					q->zp.nomount |= ZPL_CAN_EDIT;
 			}
 		}
 	} else if (!error && q->op == ZQ_READLINK) {

@@ -96,15 +96,15 @@ child_mount(const char *src, const char *dst, unsigned flags, int automatic, int
 		return -EIO;
 	if (q.error)
 		return -q.error;
-	unsigned policy = q.zp.nomount & ~(ZPL_IMAGE | ZPL_CAN_APPEND);
+	unsigned policy = q.zp.nomount & ~(ZPL_IMAGE | ZPL_CAN_EDIT);
 	if (!S_ISDIR(q.zp.mode) || policy == ZPL_NEVER ||
 	    (automatic && policy == ZPL_MANUAL))
 		return -EINVAL;
 	/* A received image stays read-only on auto and default mounts.
-	 * Only explicit -o rw may opt a writable clone into SA append. */
+	 * Only explicit -o rw may opt a writable clone into SA edits. */
 	int image = q.zp.nomount & ZPL_IMAGE;
 	int ro = zpl_readonly() || (flags & MS_RDONLY);
-	if (image && rw && (ro || !(q.zp.nomount & ZPL_CAN_APPEND)))
+	if (image && rw && (ro || !(q.zp.nomount & ZPL_CAN_EDIT)))
 		return -EROFS;
 	struct child_mount *m = children;
 	while (m->len)

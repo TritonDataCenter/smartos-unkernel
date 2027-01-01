@@ -143,6 +143,14 @@ test('receive a full SmartOS base image on a disposable pool', {
     assert.match(refused, /Operation not supported/);
     assert.match(refused, /File too large/);
     assert.equal(await shell('cat ' + file), saved);
+    // A positioned write preserves the following bytes and the file length.
+    const offset = Buffer.byteLength(hosts) + entry.indexOf('11');
+    const patch = 'printf 99 | dd of=' + file + ' bs=1 conv=notrunc seek=';
+    await shell(mount + patch + offset);
+    const edited = hosts + entry.replace('11', '99') + '\n';
+    assert.equal(await shell('cat ' + file), edited);
+    assert.match(await shell(mount + patch + Buffer.byteLength(edited) + ' || echo refused'), /refused/);
+    assert.equal(await shell('cat ' + file), edited);
     assert.equal(await shell('cat ' + before), hosts);
     await shell('zfs clone zones/base@snap89562 zones/original');
     assert.equal(await shell('cat /zones/original/root/etc/hosts'), hosts);

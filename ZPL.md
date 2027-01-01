@@ -205,12 +205,25 @@ To append to the hosts file on this disposable clone, run
     echo '192.0.2.11 testclone' >>/zones/readback/root/etc/hosts
     cat /zones/readback/root/etc/hosts
 
-The record survives restart. The clone returns to a read-only mount at
-restart. Only root may append, and only to a nonempty, single-link SA
+Root can also overwrite a range of existing bytes. For example, after
+the append above, update the last octet of the new IPv4 address in place.
+Check the offset against your file before writing. The line above has
+21 bytes including the newline, with the last octet 13 bytes from EOF.
+
+    file=/zones/readback/root/etc/hosts
+    bytes=$(wc -c < "$file")
+    printf 99 | dd of="$file" bs=1 conv=notrunc seek=$((bytes - 13))
+    cat "$file"
+
+The change survives restart. The clone returns to a read-only mount at
+restart. Only root may write, and only to a nonempty, single-link SA
 regular file owned by root with mode 0644, a trivial ACL and ordinary
 file flags. The write must fit in its existing data block and one 64 KiB
-request. The helper updates bytes, size, modification and change times,
-and archive flags in one transaction and waits for sync. File creation,
+request. Only appends extend the file. A positional write that crosses
+EOF fails before changing any bytes in that write. Programs like dd may
+issue several writes. The helper updates bytes, modification and change
+times, archive flags and (on append) size in one transaction per write,
+then waits for sync. File creation,
 replacement, truncation, deletion, ACL changes and zone boot remain
 unsupported on these images. Source images and snapshots stay read-only.
 The helper refuses a read-only dataset and cannot update a dataset with

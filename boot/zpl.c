@@ -187,7 +187,7 @@ request(unsigned op, const char *name, uint64_t object, uint64_t off, uint64_t s
 	q.cookie = off;
 	q.size = size;
 	q.zp = (struct zvol_stat){ .mtime = gethrestime_sec() };
-	if (op == ZQ_APPEND_SA)
+	if (op == ZQ_APPEND_SA || op == ZQ_PATCH_SA)
 		return zvol_mutate(&q);
 	if (op == ZQ_LINK || op == ZQ_UNLINK || op == ZQ_RMDIR || op == ZQ_RENAME ||
 	    op == ZQ_CHMOD || op == ZQ_MKDIR || op == ZQ_OPEN || op == ZQ_WRITE || op == ZQ_TRUNCATE)
@@ -451,9 +451,10 @@ zpl_open(const char *name, unsigned flags, unsigned mode, struct stat64_32 *st)
 	if ((flags & O_TRUNC) && acc == O_RDONLY)
 		return EINVAL;
 	if (zpl_image_prefix(name) && (err || acc != O_RDONLY)) {
-		if (err || !(flags & O_APPEND) || (flags & O_TRUNC) || curproc->p_cred->cr_uid)
+		if (err || (flags & O_TRUNC) || curproc->p_cred->cr_uid)
 			return EROFS;
-		return request(ZQ_APPEND_SA, name, st->st_ino, st->st_size, 0);
+		return request(flags & O_APPEND ? ZQ_APPEND_SA : ZQ_PATCH_SA,
+		    name, st->st_ino, st->st_size, 0);
 	}
 	if (!err && !(flags & O_TRUNC))
 		return S_ISREG(st->st_mode) ? 0 : ENOTSUP;
@@ -479,7 +480,7 @@ zpl_io(const char *name, ino_t ino, int write, int append, size_t *pos,
 	if ((uint64_t)buf + n > 1ULL << 32)
 		return -EFAULT;
 	int image = write && zpl_image_prefix(name);
-	if (image && (!append || curproc->p_cred->cr_uid))
+	if (image && curproc->p_cred->cr_uid)
 		return -EROFS;
 	if (image && n > sizeof (q.packed))
 		return -EFBIG;
@@ -490,13 +491,16 @@ zpl_io(const char *name, ino_t ino, int write, int append, size_t *pos,
 			return -err;
 		off = q.zp.size;
 	}
+	unsigned op = write ? ZQ_WRITE : ZQ_READ;
+	if (image)
+		op = append ? ZQ_APPEND_SA : ZQ_PATCH_SA;
 	unsigned done = 0;
 	while (done < n) {
 		unsigned chunk = MIN(n - done, sizeof (q.packed));
 		void *addr = (void *)(uintptr_t)(buf + done);
 		if (write && copyin(addr, q.packed, chunk))
 			return done ? (int)done : -EFAULT;
-		int err = request(image ? ZQ_APPEND_SA : write ? ZQ_WRITE : ZQ_READ, name, ino, off, chunk);
+		int err = request(op, name, ino, off, chunk);
 		if (!err && (q.size > chunk || (write && !q.size)))
 			err = EIO;
 		if (!err && !write && q.size && copyout(q.packed, addr, q.size))

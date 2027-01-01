@@ -1,4 +1,4 @@
-/* A single-block append to an existing SA file. Include from read.c so
+/* A single-block edit to an existing SA file. Include from read.c so
  * validation and mutation share the same path and SA layout lookups. */
 #include <sys/dmu_tx.h>
 
@@ -20,7 +20,7 @@ writable_clone(objset_t *os)
  * fixed-size SA fields already read by stat_sa and the flags below.
  * The data and SA updates commit together, without rewriting the ACL. */
 static int
-append_block(objset_t *os, sa_handle_t *hdl, sa_attr_type_t *table,
+edit_block(objset_t *os, sa_handle_t *hdl, sa_attr_type_t *table,
     struct zvol_query *q)
 {
 	uint64_t flags;
@@ -53,7 +53,9 @@ append_block(objset_t *os, sa_handle_t *hdl, sa_attr_type_t *table,
 		SA_ADD_BULK_ATTR(attrs, count, table[ZPL_MTIME], NULL, now, sizeof (now));
 		SA_ADD_BULK_ATTR(attrs, count, table[ZPL_CTIME], NULL, now, sizeof (now));
 		SA_ADD_BULK_ATTR(attrs, count, table[ZPL_FLAGS], NULL, &flags, sizeof (flags));
-		SA_ADD_BULK_ATTR(attrs, count, table[ZPL_SIZE], NULL, &size, sizeof (size));
+		if (q->op == ZQ_APPEND_SA) {
+			SA_ADD_BULK_ATTR(attrs, count, table[ZPL_SIZE], NULL, &size, sizeof (size));
+		}
 		error = sa_bulk_update(hdl, attrs, count, tx);
 		if (!error) {
 			dmu_buf_will_dirty(db, tx);
@@ -66,7 +68,7 @@ append_block(objset_t *os, sa_handle_t *hdl, sa_attr_type_t *table,
 }
 
 static int
-append_file(objset_t *os, const char *path, struct zvol_query *q)
+edit_file(objset_t *os, const char *path, struct zvol_query *q)
 {
 	uint64_t version;
 	if (zap_lookup(os, MASTER_NODE_OBJ, ZPL_VERSION_STR, 8, 1, &version) ||
@@ -76,7 +78,8 @@ append_file(objset_t *os, const char *path, struct zvol_query *q)
 	int error = resolve_path(os, path, &st);
 	if (error)
 		return error;
-	if (st.ino != q->object || st.size != q->cookie)
+	if (st.ino != q->object ||
+	    ((q->op == ZQ_APPEND_SA || !q->size) && st.size != q->cookie))
 		return ESTALE;
 	if (st.mode != (S_IFREG | 0644) || st.uid || st.links != 1 || !st.size)
 		return ENOTSUP;
@@ -86,20 +89,24 @@ append_file(objset_t *os, const char *path, struct zvol_query *q)
 	if (info.doi_type != DMU_OT_PLAIN_FILE_CONTENTS ||
 	    info.doi_bonus_type != DMU_OT_SA || info.doi_fill_count != 1)
 		return ENOTSUP;
-	if (st.size >= info.doi_data_block_size ||
-	    q->size > info.doi_data_block_size - st.size || q->size > sizeof (q->packed))
+	/* A positional edit never extends a file. Check the entire range
+	 * before assigning a transaction, including offsets past EOF. */
+	uint64_t limit = q->op == ZQ_APPEND_SA ? info.doi_data_block_size : st.size;
+	if (st.size > info.doi_data_block_size || q->cookie > limit ||
+	    (q->op == ZQ_APPEND_SA && q->cookie == limit) ||
+	    q->size > limit - q->cookie || q->size > sizeof (q->packed))
 		return EFBIG;
 	sa_attr_type_t *table;
 	sa_handle_t *hdl;
 	if ((error = open_sa(os, st.ino, &table, &hdl)))
 		return error;
-	error = append_block(os, hdl, table, q);
+	error = edit_block(os, hdl, table, q);
 	sa_handle_destroy(hdl);
 	return error;
 }
 
 int
-append_sa(struct zvol_query *q)
+edit_sa(struct zvol_query *q)
 {
 	char dataset[sizeof (q->name)], owner[16];
 	const char *path;
@@ -121,7 +128,7 @@ append_sa(struct zvol_query *q)
 	error = dmu_objset_own(dataset, DMU_OST_ZFS, B_FALSE, B_TRUE, q, &os);
 	if (error)
 		return error;
-	error = append_file(os, path, q);
+	error = edit_file(os, path, q);
 	if (!error && q->size)
 		txg_wait_synced(dmu_objset_pool(os), 0);
 	dmu_objset_disown(os, B_TRUE, q);

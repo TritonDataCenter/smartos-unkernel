@@ -56,6 +56,8 @@ test environment in [performance notes](PERFORMANCE.md).
   follow relative links within the dataset and refuse writes to the read-only mount.
 - [x] Opt a ZPL v5 clone into [single-block appends](ZPL.md#receive-a-full-filesystem-stream)
   and verify the saved hosts file and unchanged snapshot after restart.
+- [x] Edit an existing byte range in the same clone with dd conv=notrunc.
+  Check EOF rejection, cold restart, the snapshot and a second clone.
 - [ ] Import the pool directly in the kernel.
 - [x] Expose quota, export, import and recovery controls. Test out-of-space
   errors, two tabs competing for one disk and interrupted writes.
