@@ -28,6 +28,7 @@ struct plock p0lock;
 klwp_t lwp0;
 struct as kas;
 kmutex_t ualock;
+hrtime_t pool_cpu_mod;	/* cpu_set_state() records the last state change */
 
 cpu_t *curcpup(void) { return cpu[0]; }
 kthread_t *threadp(void) { return CPU->cpu_thread; }
@@ -73,7 +74,15 @@ boot(unsigned mib, unsigned archive)
 	p0.p_lockp = &p0lock;
 	p0.p_t1_lgrpid = p0.p_tr_lgrpid = LGRP_NONE;
 	max_ncpus = boot_max_ncpus = boot_ncpus = 1;
+	max_cpuid = cp->cpu_id;
 	cpu_list_init(cp);
+	/* Match the i86pc processor_info ABI. There is no fixed clock rate. */
+	processor_info_t *pi = &cp->cpu_type_info;
+	(void) strlcpy(pi->pi_processor_type, "i386", sizeof (pi->pi_processor_type));
+	(void) strlcpy(pi->pi_fputypes, "i387 compatible", sizeof (pi->pi_fputypes));
+	mutex_enter(&cpu_lock);
+	cpu_set_state(cp);
+	mutex_exit(&cpu_lock);
 	lgrp_init(LGRP_INIT_STAGE1);
 	main();
 }

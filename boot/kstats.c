@@ -1,9 +1,11 @@
 /* Read-only i386 kstat chain for the standalone global zone. */
 #include <sys/param.h>
+#include <sys/sysmacros.h>
 #include <sys/systm.h>
 #include <sys/proc.h>
 #include <sys/zone.h>
 #include <sys/kstat.h>
+#include <sys/cpuvar.h>
 #include <sys/stat.h>
 #include <sys/errno.h>
 #include "kstats.h"
@@ -45,6 +47,23 @@ kstats_ioctl(unsigned op, uint32_t addr)
 		kstat_named_t field;
 		char name[ZONENAME_MAX];
 	} misc = { .field = { .name = "zonename", .data_type = KSTAT_DATA_STRING } };
+	/* KSTAT_DATA_LONG is returned to i386 readers as KSTAT_DATA_INT32. */
+	kstat_named_t info[] = {
+		{ .name = "state", .data_type = KSTAT_DATA_CHAR },
+		{ .name = "state_begin", .data_type = KSTAT_DATA_INT32 },
+		{ .name = "cpu_type", .data_type = KSTAT_DATA_CHAR },
+		{ .name = "fpu_type", .data_type = KSTAT_DATA_CHAR }
+	};
+	mutex_enter(&cpu_lock);
+	const cpu_t *cp = cpu[0];
+	(void) strlcpy(info[0].value.c, cpu_get_state_str(cp->cpu_flags),
+	    sizeof (info[0].value.c));
+	info[1].value.i32 = cp->cpu_state_begin;
+	(void) strlcpy(info[2].value.c, cp->cpu_type_info.pi_processor_type,
+	    sizeof (info[2].value.c));
+	(void) strlcpy(info[3].value.c, cp->cpu_type_info.pi_fputypes,
+	    sizeof (info[3].value.c));
+	mutex_exit(&cpu_lock);
 	kstat32_t headers[] = {
 		{ .ks_module = "unix", .ks_name = "kstat_headers", .ks_class = "kstat",
 		    .ks_flags = KSTAT_FLAG_VAR_SIZE, .ks_type = KSTAT_TYPE_RAW },
@@ -52,9 +71,12 @@ kstats_ioctl(unsigned op, uint32_t addr)
 		    .ks_type = KSTAT_TYPE_NAMED, .ks_ndata = 1, .ks_data_size = sizeof (pages) },
 		{ .ks_module = "zones", .ks_instance = zone->zone_id, .ks_class = "zone_misc",
 		    .ks_type = KSTAT_TYPE_NAMED, .ks_flags = KSTAT_FLAG_LONGSTRINGS,
-		    .ks_ndata = 1, .ks_data_size = sizeof (misc.field) + len }
+		    .ks_ndata = 1, .ks_data_size = sizeof (misc.field) + len },
+		{ .ks_module = "cpu_info", .ks_name = "cpu_info0", .ks_class = "misc",
+		    .ks_type = KSTAT_TYPE_NAMED, .ks_ndata = ARRAY_SIZE(info),
+		    .ks_data_size = sizeof (info) }
 	};
-	unsigned count = sizeof (headers) / sizeof (*headers);
+	unsigned count = ARRAY_SIZE(headers);
 	unsigned kid = request.ks_kid;
 	if (kid >= count)
 		return -ENXIO;
@@ -76,7 +98,7 @@ kstats_ioctl(unsigned op, uint32_t addr)
 	bcopy(zone->zone_name, misc.name, len);
 	KSTAT_NAMED_STR_PTR(&misc.field) = (char *)(uintptr_t)(result.ks_data + sizeof (misc.field));
 	KSTAT_NAMED_STR_BUFLEN(&misc.field) = len;
-	const void *data[] = {headers, &pages, &misc};
+	const void *data[] = {headers, &pages, &misc, info};
 	return copyout(data[kid], (void *)(uintptr_t)result.ks_data,
 	    result.ks_data_size) ? -EFAULT : 1;
 }

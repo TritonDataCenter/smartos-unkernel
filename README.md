@@ -827,9 +827,17 @@ files, encryption, partition labels and unmapping are unsupported.
 ### Guest statistics
 
 The read-only /dev/kstat adapter supports i386 chain discovery and
-snapshots for unix:0:system_pages:physmem (kernel heap in pages) and
-zones:0:global:zonename (from the running process). The chain is fixed.
-There are no per-zone resource counters or additional zones.
+snapshots for the boot heap (`unix:0:system_pages:physmem`), guest zone
+(`zones:0:global:zonename`) and boot CPU (`cpu_info:0:cpu_info0`).
+`psrinfo -v` reports CPU 0’s state and startup time. The i86pc ABI calls
+the processor type `i386` for both 32-bit and 64-bit processes. No fixed
+clock rate is available. CPU state changes are unsupported.
+
+`sysconfig` reports the kernel heap in physical pages, one supported
+kernel CPU and a maximum CPU ID of zero. This lets `zdb -l`, `iostat` and
+`vmstat` finish their resource probes. These commands still stop at
+`lwp_cond_wait` or `pset`. The bootstrap lacks full CPU and VM statistics,
+per-zone resource counters and additional zones.
 
 ### Datalink management
 

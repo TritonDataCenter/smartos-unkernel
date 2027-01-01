@@ -131,6 +131,22 @@ process_info(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t 
 	if (curproc->p_zone != &boot_zone)
 		__builtin_trap();
 	switch (call) {
+	case SYS_processor_info:
+	case SYS_p_online: {
+		mutex_enter(&cpu_lock);
+		if (a > max_cpuid || !CPU_IN_SET(cpu_available, a)) {
+			mutex_exit(&cpu_lock);
+			return -EINVAL;
+		}
+		if (call == SYS_p_online) {
+			int state = cpu_get_state(cpu[a]);
+			mutex_exit(&cpu_lock);
+			return (b & ~P_FORCED) == P_STATUS ? state : -ENOTSUP;
+		}
+		processor_info_t info = cpu[a]->cpu_type_info;
+		mutex_exit(&cpu_lock);
+		return -copyout(&info, (void *)(uintptr_t)b, sizeof (info));
+	}
 	case SYS_uadmin:
 		/* libdiskmgt checks for swap consumers before selecting a vdev.
 		 * The bootstrap has no configured swap resources. */

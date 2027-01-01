@@ -1844,7 +1844,64 @@ test('find walks the mounted archive and follows a symlink only with -L', pi, as
     assert.equal(result.output, '/etc/release\n/bin\n/bin\n');
 });
 
-test('read-only i386 kstat chain reports heap pages and the guest zone', pi, async () => {
+test('sysconfig and processor queries reflect the boot heap and CPU', pi, async () => {
+    for (const mib of [16, 128]) {
+        const {vm} = guest(cpu);
+        const ptr = Number(vm.map(4096n, 6));
+        await run({vm, enter(sys) {
+            assert.equal(sys.config(26), mib * 1048576 / sys.config(6));
+            assert.equal(sys.config(44), 1); // maximum CPU count
+            assert.equal(sys.config(45), 0); // maximum ID
+            assert.equal(sys.config(11), 1);
+            assert.equal(sys.config(12), 1);
+            assert.equal(sys.processInfo(189, 0, 3), 2); // P_STATUS -> P_ONLINE
+            assert.equal(sys.processInfo(189, 1, 3), -22);
+            assert.equal(sys.processInfo(189, -1, 3), -22);
+            assert.equal(sys.processInfo(189, 0, 1), -48); // no offlining
+            assert.equal(sys.processInfo(188, 0, 8192), -14);
+            assert.equal(sys.processInfo(188, 0, 4096), 0);
+            assert.equal(new DataView(vm.memory.buffer).getInt32(ptr, true), 2);
+        }}, mib);
+    }
+});
+
+test('stock psrinfo and getconf see the same online processor', pi, async () => {
+    const runtime = guest(cpu, undefined, ['/sbin/sh', '-c',
+        'getconf NPROCESSORS_MAX && psrinfo -s 0 && psrinfo -v']);
+    runtime.mountUsr = true;
+    const {result} = await run(runtime);
+    assert.equal(result.exitCode, 0);
+    assert.deepEqual(result.failures, []);
+    assert.match(result.output, /^1\n1\nStatus of virtual processor 0/);
+    assert.match(result.output, /on-line since/);
+    assert.doesNotMatch(result.output, /1970/);
+});
+
+test('stock disk and statistics tools leave the sysconfig retry loops', pi, async () => {
+    const lines = ['iostat', 'vmstat', 'zdb -l /dev/rdsk/c0t0d0', 'print resumed', 'exit 0'];
+    let pages = 0, ids = 0, status = 0;
+    const trace = (event, call, args) => {
+        if (event !== 256) return;
+        if (call === 137 && args[0] === 26) pages++;
+        if (call === 137 && args[0] === 45) ids++;
+        if (call === 189) status++;
+        assert.ok(pages + ids + status < 32, 'repeated resource probe');
+    };
+    const runtime = guest(cpu, trace, ['/sbin/sh', '-i', '-p'], () => lines.shift());
+    runtime.mountUsr = true;
+    runtime.disk = {
+        size: 2 ** 32,
+        async read(off, [bytes]) { bytes.fill(0); },
+        async write() { assert.fail('unexpected disk write'); },
+        async flush() {}
+    };
+    const {result} = await run(runtime, 128);
+    assert.equal(result.exitCode, 0);
+    assert.ok(pages >= 1 && ids >= 2 && status >= 2);
+    assert.match(result.output, /\nresumed\n/);
+});
+
+test('read-only i386 kstat chain reports heap pages, zone and CPU state', pi, async () => {
     const {vm} = guest(cpu);
     const bytes = new Uint8Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
     const data = new DataView(bytes.buffer, bytes.byteOffset);
@@ -1862,8 +1919,8 @@ test('read-only i386 kstat chain reports heap pages and the guest zone', pi, asy
         const read = () => file(54, fd, 0x4b02, 4096);
         bytes.fill(0);
         assert.equal(read(), -12);
-        assert.equal(get(120), 3);
-        assert.equal(get(124), 3 * 152);
+        assert.equal(get(120), 4);
+        assert.equal(get(124), 4 * 152);
         assert.ok(bytes[115] & 2);
         put(116, 5120);
         assert.equal(read(), 1);
@@ -1881,6 +1938,14 @@ test('read-only i386 kstat chain reports heap pages and the guest zone', pi, asy
         put(116, 8192);
         assert.equal(read(), -14);
         put(12, 3);
+        put(116, 5120);
+        assert.equal(read(), -12);
+        assert.equal(read(), 1);
+        assert.equal(string(1024), 'state');
+        assert.equal(string(1056), 'on-line');
+        assert.equal(string(1072), 'state_begin');
+        assert.ok(get(1104) > 0);
+        put(12, 4);
         assert.equal(read(), -6);
     }});
 });

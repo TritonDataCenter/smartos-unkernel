@@ -24,6 +24,13 @@ config(int which)
 		return BOOT_CHILDREN + 1;
 	case _CONFIG_OPEN_FILES:
 		return BOOT_NFDS;
+	case _CONFIG_PHYS_PAGES:
+		/* The standalone global zone has one permanently backed heap. */
+		return physmem;
+	case _CONFIG_NPROC_MAX:
+		return sysconfig(_CONFIG_NPROC_MAX);
+	case _CONFIG_CPUID_MAX:
+		return sysconfig(_CONFIG_CPUID_MAX);
 	case _CONFIG_NPROC_CONF:
 		return ncpus;
 	case _CONFIG_NPROC_ONLN:
