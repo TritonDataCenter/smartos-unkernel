@@ -143,12 +143,19 @@ test('stock zpool mounts a writable root that survives a new kernel',
             assert.ok(root >= 3);
             page.set(new TextEncoder().encode('one\0two\0'), 64);
             assert.equal(await call(102, root, 4160, 0o700), 0); // mkdirat
+            assert.equal(await call(7, root, 4160, root, 4164, 0), -1); // no directory links
             assert.equal(await call(64, root, 4160, root, 4164), 0); // renameat
             assert.equal(await call(65, root, 4164, 1), 0); // unlinkat(AT_REMOVEDIR)
+            page.set(new TextEncoder().encode('file\0alias\0/zones/other\0'), 64);
+            assert.equal(await call(7, root, 4160, root, 4165, 1), -22); // invalid flags
+            assert.equal(await call(7, root, 4160, root, 4165, 0), 0); // linkat
+            assert.equal(await call(7, root, 4160, root, 4165, 0), -17); // EEXIST
+            assert.equal(await call(65, root, 4165, 0), 0); // file still open
             assert.equal(await call(6, root), 0);
             assert.equal(await call(5, 4096, 0x501), -17); // O_EXCL
             assert.equal(sys.methodCred(46, 66), 0);
             assert.equal(sys.methodCred(23, 66), 0);
+            assert.equal(await call(9, 4096, 4171), -13);
             assert.equal(await call(33, 4096, 4), -13);
             assert.equal(await call(5, 4096, 0), -13);
             assert.equal(await call(5, 4096, 1), -13);
@@ -170,4 +177,15 @@ test('stock zpool mounts a writable root that survives a new kernel',
             'rm moved/saved && rmdir moved && cd .. && rmdir to && ls -la');
         assert.match(tree, /^new\nroot\nnonempty=[1-9]\d*\n/);
         assert.doesNotMatch(tree, /\s(a|to|moved|saved)\n/);
+
+        // One znode, two names. Replacing a name in another directory
+        // must preserve the original contents under the surviving name.
+        const linked = await run('cd /zones/test && mkdir links && print one >file && ' +
+            'ln file links/alias && print two >>links/alias && ls -li file links/alias && ' +
+            'print new >next && mv -f next file');
+        assert.match(linked, /^\s*(\d+) -\S+\s+2 .* file\n\s*\1 -\S+\s+2 .* links\/alias\n$/);
+        const kept = await run('cd /zones/test && cat file links/alias && ' +
+            'ln links/alias /zones/other 2>/dev/null; print cross=$?; ' +
+            'ls -li links/alias && rm file links/alias && rmdir links');
+        assert.match(kept, /^new\none\ntwo\ncross=[1-9]\d*\n\s*\d+ -\S+\s+1 .* links\/alias\n$/);
     });

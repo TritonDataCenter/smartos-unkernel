@@ -56,7 +56,7 @@ zpl_normalize(char *name, int call)
 		int parent = !strcmp(part, "..") || !strncmp(part, "../", 3);
 		int dot = !strcmp(part, ".") || !strncmp(part, "./", 2);
 		if (!end && (parent || dot) && (call == SYS_rmdir ||
-		    call == SYS_unlink || call == SYS_rename))
+		    call == SYS_unlink || call == SYS_link || call == SYS_rename))
 			return EINVAL;
 		if (parent || dot || !*part || curproc->p_cred->cr_uid) {
 			struct stat64_32 st;
@@ -111,7 +111,7 @@ request(unsigned op, const char *name, uint64_t object, uint64_t off, uint64_t s
 	q.cookie = off;
 	q.size = size;
 	q.zp = (struct zvol_stat){ .mtime = gethrestime_sec() };
-	if (op == ZQ_UNLINK || op == ZQ_RMDIR || op == ZQ_RENAME ||
+	if (op == ZQ_LINK || op == ZQ_UNLINK || op == ZQ_RMDIR || op == ZQ_RENAME ||
 	    op == ZQ_MKDIR || op == ZQ_OPEN || op == ZQ_WRITE || op == ZQ_TRUNCATE)
 		return zvol_mutate(&q);
 	if (zvol_query(&q))
@@ -211,9 +211,10 @@ zpl_change(const char *name, int call, const char *target)
 		return -EROFS;
 	if (curproc->p_cred->cr_uid)
 		return -EACCES;
-	if (pinned(name) || (target && pinned(target)))
+	if (call != SYS_link && (pinned(name) || (target && pinned(target))))
 		return -EBUSY;
-	unsigned op = call == SYS_unlink ? ZQ_UNLINK : call == SYS_rmdir ? ZQ_RMDIR : ZQ_RENAME;
+	unsigned op = call == SYS_unlink ? ZQ_UNLINK : call == SYS_rmdir ? ZQ_RMDIR :
+	    call == SYS_link ? ZQ_LINK : ZQ_RENAME;
 	size_t size = 0;
 	if (target) {
 		size = strlcpy(q.packed, target, sizeof (q.name));

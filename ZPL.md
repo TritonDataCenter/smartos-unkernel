@@ -55,6 +55,8 @@ rm saved
 rmdir work
 ```
 
+The guest supports regular file hard links through link and linkat on the same writable dataset. For example, run `ln /zones/file /zones/alias` and compare the inode and link counts with `ls -li /zones/file /zones/alias`. Creating the directory entry and incrementing the znode link count share a DMU transaction. Unlink or rename over one name preserves the file under its other names. Only removing the last name frees the file object. Directory hard links and links across datasets are rejected.
+
 Renaming within a dataset updates both directory entries in one transaction. A rename across datasets returns `EXDEV`. The guest rejects removal or replacement of nonempty directories and mounted filesystems. Close open descriptors and leave a directory before removing or moving it. The worker reports `EBUSY` for active names because it tracks open files by path. Directory mutations require root. The current path limit is 255 bytes including the mount prefix.
 
 The worker exports and reopens the helper between requests after one

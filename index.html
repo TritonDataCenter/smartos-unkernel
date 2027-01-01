@@ -151,6 +151,7 @@ cat /zones/note</pre>
 zonecfg -R /zones -z demo "create -b; set zonepath=/zones/demo; set brand=joyent; verify; commit; info"
 zoneadm -R /zones list -cv</pre>
 <p>After a restart, reattach the same disk and run <code>zonecfg -R /zones -z demo info</code> to check the UUID.</p>
+<p>To edit the stored configuration, run <code>zonecfg -R /zones -z demo "set autoboot=true; verify; commit"</code>. This saves the setting. Starting the zone is still unavailable.</p>
 <h3>Disk backups</h3>
 <p id="usage"></p><progress id="capacity" hidden aria-label="Site storage used"></progress>
 <p>To export, detach the disk and reboot, then select it above without rebooting again. Import a trusted backup to a separate recovery disk.</p>
@@ -202,6 +203,7 @@ ping ::1</pre></section>
 </section>
 <section id="changes" hidden><h2>What’s new</h2>
 <h3>January 1, 2027</h3>
+<p><strong>Zone updates.</strong> Edit an existing configuration with <code>zonecfg -R /zones -z demo "set autoboot=true; verify; commit"</code>. The stock tool now uses a ZFS hard link for its backup.</p>
 <p><strong>Persistent zone configuration.</strong> With a mounted pool, use <code>zonecfg -R /zones</code> to keep a joyent configuration across restarts. See Storage for the commands. Installation and boot are still pending.</p>
 <p><strong>Guest API responses.</strong> The Browser tab can now display JSON and chunked responses up to 1 MiB.</p>
 <p><strong>Guest browser.</strong> Open the globe next to Terminal to visit a guest HTTP server. Enter a local address or follow a page link. Back, Forward and Refresh each request a fresh page.</p>

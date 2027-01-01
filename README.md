@@ -250,16 +250,24 @@ It stops if that directory already exists. Run it once per disk.
     zonecfg -R /zones -z demo "create -b; set zonepath=/zones/demo; set brand=joyent; verify; commit; info"
     zoneadm -R /zones list -cv
 
-After restarting with the same disk, check the UUID and configured state.
+Edit the saved configuration. The stock utility uses a hard link to
+back up the XML while committing its replacement. This change records
+a preference only.
+
+    zonecfg -R /zones -z demo "set autoboot=true; verify; commit"
+
+After restarting with the same disk, check the original UUID, the
+updated autoboot value and the configured state.
 
     zonecfg -R /zones -z demo info
     zoneadm -R /zones list -cv
 
 The entry is configured only. No zone is installed or booted, and the
 ordinary `zoneadm list -cv` still shows only the running global zone.
-Updates to existing configurations require hard links for the backup
-file. Those links are currently unsupported. Keep the alternate root
-separate from any live guest’s writable configuration store.
+After an edit, stock `zoneadm -R` may print the path stored in the
+index (`/demo`). The `zonecfg -R` info command includes the alternate
+root (`/zones/demo`). Keep this alternate root separate from any live
+guest’s writable configuration store.
 
 Run `ZONECFG=1 PI=/path/to/rust.ufs python3 tests/zones.py` after
 `make site` to verify configuration and recovery with the Rust PI.

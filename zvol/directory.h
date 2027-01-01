@@ -29,7 +29,7 @@ static int
 removable(objset_t *os, const struct zvol_stat *st, int dir)
 {
 	if (!dir)
-		return S_ISDIR(st->mode) ? EISDIR : st->links != 1 ? ENOTSUP : 0;
+		return S_ISDIR(st->mode) ? EISDIR : !st->links ? EIO : 0;
 	if (!S_ISDIR(st->mode))
 		return ENOTDIR;
 	uint64_t count;
@@ -50,16 +50,72 @@ adjust_parent(dmu_buf_t *db, int change, int dir, uint64_t now, dmu_tx_t *tx)
 	stamp(zp, now);
 }
 
+/* A regular znode can have directory entries in several directories.
+ * As in zfs_link_create(), record the most recent parent on insertion. */
+static void
+change_links(dmu_buf_t *db, uint64_t parent, uint64_t now, dmu_tx_t *tx)
+{
+	dmu_buf_will_dirty(db, tx);
+	znode_phys_t *zp = db->db_data;
+	if (parent) {
+		zp->zp_links++;
+		zp->zp_parent = parent;
+	} else {
+		zp->zp_links--;
+	}
+	zp->zp_ctime[0] = now;
+	zp->zp_ctime[1] = 0;
+}
+
+static int
+hard_link(objset_t *os, const struct zvol_stat *st, const char *target, uint64_t now)
+{
+	if (!S_ISREG(st->mode))
+		return EPERM;
+	if (!st->links || st->links >= UINT32_MAX)
+		return EMLINK;
+	uint64_t parent;
+	const char *name;
+	int error = parent_of(os, target, &parent, &name);
+	if (error)
+		return error;
+	dmu_buf_t *dir, *file;
+	if ((error = hold_node(os, parent, DMU_OT_DIRECTORY_CONTENTS, &dir)))
+		return error;
+	if ((error = hold_node(os, st->ino, DMU_OT_PLAIN_FILE_CONTENTS, &file))) {
+		dmu_buf_rele(dir, &tag);
+		return error;
+	}
+	dmu_tx_t *tx = dmu_tx_create(os);
+	dmu_tx_hold_bonus(tx, parent);
+	dmu_tx_hold_bonus(tx, st->ino);
+	dmu_tx_hold_zap(tx, parent, B_TRUE, name);
+	if ((error = dmu_tx_assign(tx, TXG_WAIT))) {
+		dmu_tx_abort(tx);
+	} else {
+		uint64_t value = st->ino | ((uint64_t)IFTODT(st->mode) << 60);
+		error = zap_add(os, parent, name, 8, 1, &value, tx);
+		if (!error) {
+			adjust_parent(dir, 1, 0, now, tx);
+			change_links(file, parent, now, tx);
+		}
+		dmu_tx_commit(tx);
+	}
+	dmu_buf_rele(file, &tag);
+	dmu_buf_rele(dir, &tag);
+	return error;
+}
+
 /* A successful rename replaces the target in the same txg. Restore both
  * names before committing if an unexpected DMU failure interrupts it. */
 static int
 change_name(objset_t *os, const char *path, const struct zvol_stat *st,
     const char *target, int remove_dir, uint64_t now)
 {
-	uint64_t src, dst = 0, victim = 0;
+	uint64_t src, dst = 0, victim = 0, links = 0;
 	const char *name, *to = NULL;
 	int error = parent_of(os, path, &src, &name);
-	if (error || src != st->parent)
+	if (error || (S_ISDIR(st->mode) && src != st->parent))
 		return error ? error : EIO;
 	int dir = S_ISDIR(st->mode);
 	if (target) {
@@ -77,6 +133,7 @@ change_name(objset_t *os, const char *path, const struct zvol_stat *st,
 			if ((error = removable(os, &old, dir)))
 				return error;
 			victim = old.ino;
+			links = old.links;
 		} else if (error != ENOENT) {
 			return error;
 		}
@@ -84,13 +141,16 @@ change_name(objset_t *os, const char *path, const struct zvol_stat *st,
 		if ((error = removable(os, st, remove_dir)))
 			return error;
 		victim = st->ino;
+		links = st->links;
 	}
-	dmu_buf_t *from = NULL, *dest = NULL, *moved = NULL;
+	dmu_buf_t *from = NULL, *dest = NULL, *moved = NULL, *shared = NULL;
 	dmu_object_type_t type = dir ? DMU_OT_DIRECTORY_CONTENTS : DMU_OT_PLAIN_FILE_CONTENTS;
 	if ((error = hold_node(os, src, DMU_OT_DIRECTORY_CONTENTS, &from)))
 		return error;
 	if (target && ((error = hold_node(os, dst, DMU_OT_DIRECTORY_CONTENTS, &dest)) ||
 	    (error = hold_node(os, st->ino, type, &moved))))
+		goto out;
+	if (!dir && links > 1 && (error = hold_node(os, victim, type, &shared)))
 		goto out;
 	dmu_tx_t *tx = dmu_tx_create(os);
 	dmu_tx_hold_bonus(tx, src);
@@ -100,7 +160,9 @@ change_name(objset_t *os, const char *path, const struct zvol_stat *st,
 		dmu_tx_hold_bonus(tx, st->ino);
 		dmu_tx_hold_zap(tx, dst, B_TRUE, to);
 	}
-	if (victim)
+	if (shared)
+		dmu_tx_hold_bonus(tx, victim);
+	else if (victim)
 		dmu_tx_hold_free(tx, victim, 0, DMU_OBJECT_END);
 	if ((error = dmu_tx_assign(tx, TXG_WAIT))) {
 		dmu_tx_abort(tx);
@@ -112,7 +174,9 @@ change_name(objset_t *os, const char *path, const struct zvol_stat *st,
 		error = zap_update(os, dst, to, 8, 1, &value, tx);
 	if (!error) {
 		error = zap_remove(os, src, name, tx);
-		if (!error && victim) {
+		if (!error && shared)
+			change_links(shared, 0, now, tx);
+		else if (!error && victim) {
 			error = dmu_object_free(os, victim, tx);
 			if (error)
 				(void) zap_add(os, src, name, 8, 1, &value, tx);
@@ -138,6 +202,8 @@ change_name(objset_t *os, const char *path, const struct zvol_stat *st,
 	}
 	dmu_tx_commit(tx);
 out:
+	if (shared)
+		dmu_buf_rele(shared, &tag);
 	if (moved)
 		dmu_buf_rele(moved, &tag);
 	if (dest)

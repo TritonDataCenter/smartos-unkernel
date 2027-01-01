@@ -143,7 +143,7 @@ out:
 int
 zpl_write(struct zvol_query *q)
 {
-	int edit = q->op == ZQ_RENAME || q->op == ZQ_UNLINK || q->op == ZQ_RMDIR;
+	int edit = q->op == ZQ_LINK || q->op == ZQ_RENAME || q->op == ZQ_UNLINK || q->op == ZQ_RMDIR;
 	if (!edit && q->op != ZQ_MKDIR && q->op != ZQ_OPEN && q->op != ZQ_WRITE && q->op != ZQ_TRUNCATE)
 		return EINVAL;
 	char dataset[sizeof (q->name)];
@@ -151,7 +151,7 @@ zpl_write(struct zvol_query *q)
 	if (zpl_target(q, dataset, &path) || !*path)
 		return EINVAL;
 	const char *target = NULL;
-	if (q->op == ZQ_RENAME) {
+	if (q->op == ZQ_RENAME || q->op == ZQ_LINK) {
 		size_t len = strlen(dataset) + 1;
 		if (!q->size || q->size >= sizeof (q->name) || q->packed[q->size] ||
 		    q->size <= len || strncmp(q->packed, q->name, len) || q->packed[len] != '/')
@@ -166,7 +166,10 @@ zpl_write(struct zvol_query *q)
 		return error;
 	struct zvol_stat old = {0};
 	error = resolve_path(os, path, &old);
-	if (edit) {
+	if (q->op == ZQ_LINK) {
+		if (!error)
+			error = hard_link(os, &old, target, q->zp.mtime);
+	} else if (edit) {
 		if (!error)
 			error = change_name(os, path, &old, target, q->op == ZQ_RMDIR, q->zp.mtime);
 	} else if (q->op == ZQ_MKDIR)

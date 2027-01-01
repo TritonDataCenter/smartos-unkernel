@@ -718,10 +718,13 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t hig
 	case SYS_mkdirat:
 		call = SYS_mkdir;
 		break;
+	case SYS_linkat:
 	case SYS_renameat:
+		if (call == SYS_linkat && (high & ~AT_SYMLINK_FOLLOW))
+			return -EINVAL;
 		target_dir = c;
 		c = d;
-		call = SYS_rename;
+		call = call == SYS_linkat ? SYS_link : SYS_rename;
 		break;
 	case SYS_unlinkat:
 		if (c & ~AT_REMOVEDIR)
@@ -753,7 +756,7 @@ ordinary:
 	    call == SYS_statvfs || call == SYS_statvfs64 || call == SYS_chdir || call == SYS_open || call == SYS_open64 || call == SYS_stat64 || call == SYS_stat ||
 	    call == SYS_lstat || call == SYS_lstat64 || call == SYS_access ||
 	    call == SYS_umount2 || call == SYS_chmod || call == SYS_chown || call == SYS_mkdir || call == SYS_rmdir ||
-	    call == SYS_readlink || call == SYS_unlink || call == SYS_rename) {
+	    call == SYS_readlink || call == SYS_unlink || call == SYS_link || call == SYS_rename) {
 		error = copy_path(dir, a, name);
 		if (error)
 			return -error;
@@ -1045,12 +1048,15 @@ ordinary:
 	case SYS_unlink:
 		if (named_door(name)) return -EBUSY;
 		return -ram_remove(name, NULL);
+	case SYS_link:
 	case SYS_rename:
 		error = copy_path(target_dir, b, dest);
 		if (!error)
 			error = zpl_normalize(dest, call);
 		if (!error && (zpl_path(name) || zpl_path(dest)))
 			return zpl_change(name, call, dest);
+		if (call == SYS_link)
+			return error ? -error : -ENOTSUP;
 		if (!error && (named_door(name) || named_door(dest))) return -EBUSY;
 		return error ? -error : -ram_remove(name, dest);
 	case SYS_fcntl:

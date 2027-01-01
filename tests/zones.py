@@ -46,14 +46,23 @@ def configure_zone(page):
             'cp /etc/zones/index /etc/zones/SUNW*.xml /zones/etc/zones/')
     output = command(page, 'zonecfg -R /zones -z demo "create -b; set zonepath=/zones/demo; '
                      'set brand=joyent; verify; commit; info"')
-    return re.search(r'uuid: ([a-f0-9-]{36})', output)[1]
+    uuid = re.search(r'uuid: ([a-f0-9-]{36})', output)[1]
+    assert 'autoboot: false' in output
+    # Stock libzonecfg links the existing XML before replacing it.
+    command(page, 'zonecfg -R /zones -z demo "set autoboot=true; verify; commit"')
+    return uuid
 
 
 def check_zone(page, uuid):
     info = command(page, 'zonecfg -R /zones -z demo info')
     assert 'zonepath: /zones/demo' in info and 'brand: joyent' in info and uuid in info
+    assert 'autoboot: true' in info
     rows = command(page, 'zoneadm -R /zones list -cv')
-    assert re.search(r'-\s+demo\s+configured\s+/zones/demo\s+joyent', rows)
+    # zoneadm reports the stored path for complete index entries.
+    # Older entries go through lookup_zone_info and include the root.
+    assert re.search(r'-\s+demo\s+configured\s+(?:/zones)?/demo\s+joyent', rows)
+    index = command(page, 'cat /zones/etc/zones/index')
+    assert index.count('demo:configured:/demo:' + uuid) == 1
     live = command(page, 'zoneadm list -cv')
     assert re.search(r'0\s+global\s+running', live) and 'demo' not in live
 
