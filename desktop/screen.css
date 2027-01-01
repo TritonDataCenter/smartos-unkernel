@@ -103,8 +103,14 @@ article label { display:flex; align-items:center; gap:6px; margin:12px 0 }
 #queuedGet { margin-top:8px; color:var(--muted); font:14px system-ui,sans-serif }
 #cancelGet { text-decoration:underline }
 #preview { display:flex; flex-direction:column }
-#preview .actions { align-items:center; margin-bottom:10px }
-#previewStatus { margin:0; overflow-wrap:anywhere }
+#guestBar, #pageLinks { display:flex; gap:4px; align-items:center }
+#guestBar button { display:inline-flex; padding:5px; font:16px system-ui; min-width:30px }
+#guestBar #guestGo { font-size:14px; border-color:var(--line); padding:6px 10px }
+#guestAddress { min-width:0; flex:1; font:14px ui-monospace,monospace; border:1px solid var(--line); border-radius:5px; padding:7px }
+#previewStatus { margin:8px 0; color:var(--muted); overflow-wrap:anywhere }
+#pageLinks { overflow:auto; flex:none }
+#pageLinks button { margin-bottom:6px; text-decoration:underline; max-width:90%; overflow:hidden; justify-content:flex-start }
+#previewBody { min-height:140px }
 #previewBody { flex:1; width:100%; border:1px solid var(--line); background:white }
 article input[type=range] { width:100%; margin:3px 0 }
 output { margin-left:auto }

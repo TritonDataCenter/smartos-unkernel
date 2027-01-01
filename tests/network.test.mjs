@@ -388,6 +388,22 @@ test('repeat GET uses a live listener and cancellation only removes its own requ
         for (const fd of [client, peer]) assert.equal(file(6, fd), 0);
         assert.equal(sock(234, listener), -11);
 
+        const target = new Uint8Array(sys.memory.buffer, Number(sys.previewTarget()), 2048);
+        for (const path of ['q', '//x', '/n\r\n', '/a b', '/#', '/\\']) {
+            target.set(new TextEncoder().encode(path));
+            assert.equal(sys.previewGet(8080, path.length), -22);
+        }
+        assert.equal(sys.previewGet(8080, 2049), -22);
+        const path = '/vms?name=guest%201';
+        target.set(new TextEncoder().encode(path));
+        assert.equal(sys.previewGet(8080, path.length), 0);
+        const routed = sock(234, listener);
+        const got = file(3, routed, 4096, 4096);
+        assert.equal(new TextDecoder().decode(bytes.subarray(0, got)),
+            'GET ' + path + ' HTTP/1.0\r\nConnection: close\r\n\r\n');
+        assert.equal(file(6, routed), 0);
+        sys.previewStart(0);
+
         // Keep a single listener open for more requests than the endpoint pool.
         for (let i = 1; i <= 40; i++) {
             assert.equal(sys.previewGet(8080), 0);

@@ -83,10 +83,26 @@ preview_bytes(void)
 	return preview.local ? (uintptr_t)preview.local->data : 0;
 }
 
-static int
-request_page(uint16_t port)
+/* Host-supplied origin-form target for direct GETs only. */
+static char target[2048];
+
+__attribute__((export_name("previewTarget")))
+uintptr_t
+preview_target(void)
 {
-	static const char request[] = "GET / HTTP/1.0\r\nConnection: close\r\n\r\n";
+	return (uintptr_t)target;
+}
+
+static int
+request_page(uint16_t port, unsigned length)
+{
+	static const char suffix[] = " HTTP/1.0\r\nConnection: close\r\n\r\n";
+	if (length > sizeof (target) || (length && target[0] != '/') ||
+	    (length > 1 && target[1] == '/'))
+		return -EINVAL;
+	for (unsigned i = 0; i < length; i++)
+		if (target[i] < '!' || target[i] > '~' || target[i] == '#' || target[i] == '\\')
+			return -EINVAL;
 	preview_port = 0;
 	int err = local_tcp_connect(&preview, port);
 	if (err || !preview.local || !preview.local->peer) {
@@ -94,8 +110,11 @@ request_page(uint16_t port)
 		return err ? err : -ECONNREFUSED;
 	}
 	struct local_tcp *server = preview.local->peer;
-	bcopy(request, server->data, sizeof (request) - 1);
-	server->used = sizeof (request) - 1;
+	bcopy("GET ", server->data, 4);
+	bcopy(length ? target : "/", server->data + 4, length ? length : 1);
+	server->used = 4 + (length ? length : 1);
+	bcopy(suffix, server->data + server->used, sizeof (suffix) - 1);
+	server->used += sizeof (suffix) - 1;
 	preview.local->wr_closed = 1;
 	return 0;
 }
@@ -103,13 +122,13 @@ request_page(uint16_t port)
 /* Unlike previewStart, this never arms a future listener. */
 __attribute__((export_name("previewGet")))
 int
-preview_get(unsigned port)
+preview_get(unsigned port, unsigned length)
 {
 	if (!port || port > 65535)
 		return -EINVAL;
 	if (preview_port || preview.local)
 		return -EBUSY;
-	return request_page(__builtin_bswap16(port));
+	return request_page(__builtin_bswap16(port), length);
 }
 
 __attribute__((export_name("previewDone")))
@@ -163,7 +182,7 @@ local_tcp_listen(struct tcp_stream *s, int backlog)
 	}
 	s->local->backlog = MIN(MAX(backlog, 1), BACKLOG);
 	if (s->local->name.sin_port == preview_port)
-		request_page(preview_port);
+		request_page(preview_port, 0);
 	return 0;
 }
 

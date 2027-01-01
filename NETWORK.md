@@ -77,7 +77,7 @@ printf 'HTTP/1.0 200 OK\r\nContent-Type: text/html\r\n\r\n<h1>Hello from SmartOS
 
 The guest's netcat receives a single HTTP/1.0 `GET /` through the IPv4
 loopback queue and serves the result of the guest's own `uname` command.
-**Preview** displays the response when the prompt returns. Select
+**Browser** displays the response when the prompt returns. Select
 **Console** to see the request and use the shell again. To serve your own
 response, enter your command before preparing the preview, or edit the
 example before pressing Enter. Match the listener port to the chosen port.
@@ -95,7 +95,7 @@ server** at an empty shell prompt. Press Enter to run the editable example.
 It serves ten requests using the guest's Korn shell and netcat. The shell
 increments a counter and launches a new listener for each response.
 Reopen **Settings → Network** and choose **Preview now**. Use **Refresh**
-in the Preview tab to send a fresh GET to the same port without submitting
+in the Browser tab to send a fresh GET to the same port without submitting
 a command. The console stays available for other work.
 
 Preview now also works with an existing server on the chosen guest port.
@@ -104,6 +104,20 @@ time, waits five seconds for the server to close its response and cancels
 an unaccepted request on timeout. The shell scheduler retries blocking
 accepts every 100 ms. The prepared foreground command still fails promptly
 if its listener uses a different port.
+
+### Guest browser
+
+Select the globe next to Terminal in the desktop panel. Enter
+`http://127.0.0.1:8080/` or `localhost:8080` after starting a server.
+A path such as `/status?limit=3` keeps the current guest port. Back,
+Forward and Refresh send new HTTP GET requests. The browser retains up
+to 32 addresses for this session and clears them on restart.
+
+Up to 16 links on the same loopback port appear as buttons above the
+document. Moving between ports requires editing the address. Only the
+worker's guest loopback socket receives these requests. The host browser
+does not open a socket to its own localhost. Request paths including
+the query can use up to 2048 encoded bytes. Fragments are unsupported.
 
 The sandboxed frame has an opaque origin and displays UTF-8 plain text
 or a subset of static HTML. The preview preserves basic headings, lists,

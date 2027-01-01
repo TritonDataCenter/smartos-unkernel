@@ -43,10 +43,17 @@ function beginPreview(pty, port, terminal = runtime) {
 
 // A direct GET must find an existing guest listener. It never arms
 // the next shell command. Wait for close, EOF or the response cap.
-function getPreview(port) {
+function getPreview(port, target = '/') {
     if (!Number.isInteger(port) || port < 1 || port > 65535) return;
     const sys = runtime?.kernel;
-    const rc = previewPort ? -16 : sys ? sys.previewGet(port) : -146;
+    let rc = previewPort ? -16 : -146;
+    if (sys && !previewPort) {
+        if (typeof target !== 'string' || !/^\/[!-~]{0,2047}$/.test(target))
+            return postMessage({preview: {port, size: -22}});
+        new Uint8Array(sys.memory.buffer, Number(sys.previewTarget()), target.length)
+            .set(new TextEncoder().encode(target));
+        rc = sys.previewGet(port, target.length);
+    }
     if (rc) return postMessage({preview: {port, size: rc}});
     previewPort = port;
     previewPty = -1;
@@ -91,7 +98,7 @@ async function offerDiagnostics(boot, events) {
 }
 
 self.onmessage = async ({data}) => {
-    if (data.getPreview !== undefined) return getPreview(data.getPreview);
+    if (data.getPreview !== undefined) return getPreview(data.getPreview, data.target);
     if (data.pty || data.action) return ports?.(data);
     const {file, shell, line, inspect, completion, preview, heap, interrupt, wispUrl, dataDisk, pair} = data;
     if (interrupt) {

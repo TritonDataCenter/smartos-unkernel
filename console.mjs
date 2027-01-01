@@ -77,7 +77,7 @@ function run(interactive = false) {
     $('trace').textContent = file ? 'Waiting for boot_ufs…' : 'Waiting for a UFS boot archive…';
     show('screen');
     const worker = new Worker('./boot/worker.mjs', {type:'module'});
-    preview.connect(port => worker.postMessage({getPreview: port}));
+    preview.connect((port, target) => worker.postMessage({getPreview: port, target}));
     const detailed = verbose(), heap = heapSize();
 
     const interrupt = $('interrupt');

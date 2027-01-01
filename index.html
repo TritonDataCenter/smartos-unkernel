@@ -52,7 +52,15 @@
 <pre class="pane" hidden id="boot" aria-label="Kernel startup"></pre>
 <pre class="pane" hidden id="trace" aria-label="Execution trace"></pre>
 <section class="pane" hidden id="preview" aria-label="Guest HTTP response">
-<div class="actions"><button id="refreshGet">Refresh</button><p id="previewStatus" role="status"></p></div>
+<form id="guestBar" aria-label="Guest browser">
+<button type="button" id="guestBack" title="Back" aria-label="Back" disabled>←</button>
+<button type="button" id="guestForward" title="Forward" aria-label="Forward" disabled>→</button>
+<button type="button" id="refreshGet" title="Refresh" aria-label="Refresh"><svg><use href="#again"/></svg></button>
+<input id="guestAddress" aria-label="Guest address" autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="url" required>
+<button type="submit" id="guestGo">Go</button>
+</form>
+<p id="previewStatus" role="status"></p>
+<div id="pageLinks" role="group" aria-label="Page links"></div>
 <iframe hidden id="previewBody" title="Guest page" sandbox="" referrerpolicy="no-referrer"></iframe>
 </section>
 <div id="welcome">
@@ -72,7 +80,7 @@
 </div>
 </div>
 <footer><button data-show="screen">Console</button><button data-show="boot">Kernel</button><button data-show="trace">Trace</button>
-<button data-show="preview" id="previewTab" hidden>Preview</button>
+<button data-show="preview" id="previewTab" hidden>Browser</button>
 <button id="interrupt" title="Stop foreground command (Ctrl+C)" hidden>Stop</button>
 <span id="state" role="status"></span></footer>
 </section>
@@ -81,6 +89,7 @@
 <aside aria-label="Desktop panel">
 <button id="about" title="About SmartOS"><svg viewBox="0 0 24 24"><path d="M2 12h20M4 16h16M7 20h10M5 9a7.5 7.5 0 0 1 14 0" stroke-width="2.5"/></svg>SmartOS</button>
 <button id="restore" aria-label="Terminal" title="Terminal" aria-pressed="true"><span class="badge"><svg><use href="#term"/></svg></span></button>
+<button id="browser" title="Guest browser" aria-label="Guest browser" disabled><svg><use href="#globe"/></svg></button>
 <button id="settings" aria-label="System settings" title="Settings"><svg><use href="#gear"/></svg></button>
 <button id="storage" title="Storage settings"><svg><use href="#disk"/></svg><span>In memory</span></button>
 <button id="network" aria-label="Guest network offline" title="Guest network offline"><svg viewBox="0 0 24 24"><use href="#globe"/><path d="M3 3l18 18"/></svg></button>
@@ -187,6 +196,7 @@ ping ::1</pre></section>
 </section>
 <section id="changes" hidden><h2>What’s new</h2>
 <h3>January 1, 2027</h3>
+<p><strong>Guest browser.</strong> Open the globe next to Terminal to visit a guest HTTP server. Enter a local address or follow a page link. Back, Forward and Refresh each request a fresh page.</p>
 <p><strong>Writable /zones.</strong> Attach either disk in Storage and restart. On a blank disk, run <code>zpool create zones c0t0d0</code>. Reattach the same disk to reopen your files. Both disks refuse creation if they contain data, even with <code>-f</code>.</p>
 <p><strong>Child filesystems.</strong> Try <code>zfs create zones/test</code> and write a file under <code>/zones/test</code>. Reattach the disk after a restart to reopen the filesystem.</p>
 <p><strong>Directories and files.</strong> Create nested directories with <code>mkdir -p /zones/test/a/b</code>. Move and remove files with <code>mv</code> and <code>rm</code>. Close files before renaming them.</p>
