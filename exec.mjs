@@ -720,7 +720,16 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
             const to = sys.exitLwp();
             // The last runnable LWP can finish while a peer is blocked
             // writing to a child. Let the child drain it, then retry exit.
-            if (to === -11 && !caller && nextChild() && await blockProcess()) continue;
+            if (to === -11 && !caller) {
+                if (nextChild() && await blockProcess()) continue;
+                const delay = sys.exitDelay();
+                if (delay >= 0n) {
+                    if (delay) await terminalWait(terminal.pause && terminal.canStop ?
+                        terminal.pause(delay) : runtime.idle(delay));
+                    retry = true;
+                    continue;
+                }
+            }
             if (to > 0) vm.switchLwp(from, to);
             else if (!failCommand()) break;
             continue;

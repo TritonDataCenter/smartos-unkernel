@@ -476,6 +476,21 @@ wake_joiners(struct group *g, unsigned id, int detached)
 	return consumed;
 }
 
+/* A final worker thread can finish before a sleeping or polling peer
+ * wakes. Return a relative delay to the host without switching away
+ * from the exiting thread or suspending on a shared kernel stack. */
+__attribute__((export_name("exitDelay")))
+hrtime_t
+exit_delay(void)
+{
+	struct context *slots = groups[boot_slot].slots;
+	hrtime_t first = expire_waiters(slots);
+	for (unsigned i = 0; i < NLWP_BOOT; i++)
+		if (i + 1 != curthread->t_tid && slots[i].state == READY)
+			return 0;
+	return first == INT64_MAX ? -1 : MAX(0, first - gethrtime());
+}
+
 __attribute__((export_name("exitLwp")))
 int
 exit_lwp(void)

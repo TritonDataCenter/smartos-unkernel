@@ -220,6 +220,9 @@ The guest HTTP runtime opens /dev/poll for epoll compatibility, then
 registers an eventfd and a pipe. The adapter supports eight poll sets
 of 32 watches each. It handles level and edge notifications,
 descriptor duplication, close and timed waits across cooperative LWPs.
+If the last runnable worker exits during a timed poll, the guest yields
+until a peer wakes and retries the same exit. An untimed pipe still needs
+a producer or consumer to make progress.
 Pipe watches track read and write edges independently. Sixteen pipe
 pairs allow four vminfod watchers to each open stdin, stdout and stderr.
 The service still needs /dev/sysevent and event delivery.

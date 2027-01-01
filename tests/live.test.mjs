@@ -1745,6 +1745,7 @@ test('a child draining a full stream makes the last runnable LWP exit retryable'
         assert.equal(sock(240, a, 4688, 4, 0x200), -11);
         assert.equal(sys.waitPipe(a, 1, 4688, 4), 2);
         assert.equal(sys.exitLwp(), -11);
+        assert.equal(sys.exitDelay(), -1n); // no timer, needs a child
         assert.equal(Number(sys.identity(164)), 2);
         // Read on the child side, then retry the same exit.
         assert.equal(f(3, b, 4692, 4), 4);
@@ -3231,8 +3232,12 @@ test('a timed DP_POLL yields to a peer LWP and wakes on a pipe write', pi, async
         assert.equal(f(54, poll, 0xd001, 4736), -11);
         assert.equal(await wait(poll, 4736), 2);
         assert.equal(sys.switchLwp(0), 0);
+        assert.equal(sys.exitLwp(), -11);
+        const delay = sys.exitDelay();
+        assert.ok(delay > 0n && delay <= 1000000000n);
         assert.equal(f(4, second, 4608, 1), 1);
-        assert.equal(sys.switchLwp(0), 1);
+        assert.equal(sys.exitDelay(), 0n);
+        assert.equal(sys.exitLwp(), 1);
         assert.equal(sys.parkError(), 2); // count plus one, 1 reserved for port_getn
         assert.equal(data.getUint32(1024, true), 1);
         assert.equal(data.getBigUint64(1028, true), 91n);
