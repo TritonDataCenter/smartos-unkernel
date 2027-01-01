@@ -128,6 +128,13 @@ in the page. Images do not load automatically. You can also open a PNG
 directly in the address bar. Each image needs an HTTP 200 response with
 Content-Type `image/png` and dimensions up to 2048 by 2048 pixels.
 
+Select **Load styles** to request the first same-port stylesheet (HTTP
+200, `text/css`, up to 64 KiB). The guest browser rebuilds simple tag
+rules for the supported elements and body. It accepts hex colors and
+background colors, text alignment, generic fonts, weight and italics.
+It drops URLs, imports and complex selectors. Opening CSS directly
+shows its source. Scripts remain disabled.
+
 The sandboxed frame has an opaque origin and displays PNG, UTF-8 plain text,
 JSON as text or a subset of static HTML. The preview preserves basic headings, lists,
 tables and text formatting. It strips attributes, scripts, forms, links

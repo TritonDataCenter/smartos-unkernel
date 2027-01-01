@@ -10,7 +10,7 @@ const hint = $('previewHint').textContent;
 const refresh = $('refreshGet'), get = $('getNow');
 const address = $('guestAddress'), links = $('pageLinks'), status = $('previewStatus');
 const back = $('guestBack'), forward = $('guestForward');
-let render, insertImage;
+let render, resource;
 let nextPort, request, pending, visits = new Visits();
 
 function cancel() {
@@ -33,13 +33,13 @@ function controls(busy) {
     address.disabled = $('guestGo').disabled = get.disabled = $('queueGet').disabled = locked;
 }
 
-function loadImage(url, insert) {
+function loadResource(url, kind, insert) {
     if (!request || get.disabled || !render) return;
     cancel();
     pending = url;
-    insertImage = insert;
+    resource = {kind, apply: insert};
     controls(true);
-    status.textContent = 'Waiting for the guest image…';
+    status.textContent = 'Waiting for the guest resource…';
     request(Number(url.port || 80), url.pathname + url.search);
 }
 
@@ -134,7 +134,7 @@ export const preview = {
         frame.removeAttribute('srcdoc');
         frame.hidden = tab.hidden = true;
         visits = new Visits();
-        pending = render = insertImage = undefined;
+        pending = render = resource = undefined;
         address.value = '';
         links.replaceChildren();
         $('previewStatus').textContent = '';
@@ -148,8 +148,8 @@ export const preview = {
     },
     receive({port, size, response}) {
         if (!pending) visits.add(guestURL('127.0.0.1:' + port));
-        const insert = insertImage;
-        pending = insertImage = undefined;
+        const insert = resource;
+        pending = resource = undefined;
         address.value = visits.current.href;
         if (!insert) links.replaceChildren();
         controls(false);
@@ -164,11 +164,12 @@ export const preview = {
             if (!size) throw Error('The server sent no response.');
             const result = parse(response);
             if (insert) {
-                if (!result.png || !/^HTTP\/1\.[01] 200\b/.test(result.status))
-                    throw Error('Expected a PNG image from this server.');
-                insert(result.png);
+                if (!result[insert.kind] || !/^HTTP\/1\.[01] 200\b/.test(result.status))
+                    throw Error(insert.kind === 'css' ? 'Expected a CSS stylesheet from this server.' :
+                        'Expected a PNG image from this server.');
+                insert.apply(result.png ?? result.body);
             } else {
-                render = guestDocument(result, visits.current, links, fetchPage, loadImage);
+                render = guestDocument(result, visits.current, links, fetchPage, loadResource);
             }
             frame.srcdoc = render();
             frame.hidden = false;

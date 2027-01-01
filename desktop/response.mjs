@@ -77,8 +77,12 @@ export function parse(bytes) {
             text += String.fromCharCode(...data.subarray(i, i + 8192));
         return {status, png: 'data:image/png;base64,' + btoa(text)};
     }
+    if (type === 'text/css') {
+        if (data.length > 65536) throw Error('Guest stylesheet exceeds 64 KiB.');
+        return {status, body: decoder.decode(data), css: true};
+    }
     if (type && !['text/html', 'text/plain', 'application/json'].includes(type))
-        throw Error('Only PNG, HTML, plain text and JSON can be displayed.');
+        throw Error('Only PNG, HTML, CSS, plain text and JSON can be displayed.');
     const body = decoder.decode(data);
     return {status, body, html: type === 'text/html'};
 }

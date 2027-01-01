@@ -88,25 +88,33 @@ def exercise(page):
     octets = ''.join(f'\\0{v:03o}' for v in png)
     command.fill(
         r"""(printf 'HTTP/1.0 200 OK\r\nContent-Type: text/html\r\n\r\n"""
+        r"""<link rel="stylesheet" href="https://example.org/never-fetch"><link rel="stylesheet" href="/style.css">"""
         r"""<h2>Logo</h2><img src="/logo.png" alt="Pixel"><img src="https://example.org/never-fetch">"""
         r"""<img src="http://localhost:8124/no">' | nc -4 -l 127.0.0.1 8123; """
         r"""printf 'HTTP/1.0 200 OK\r\nContent-Type: image/png\r\n\r\n%b' """
-        f"'{octets}' | nc -4 -l 127.0.0.1 8123) &")
+        f"'{octets}' | nc -4 -l 127.0.0.1 8123; "
+        r"""printf 'HTTP/1.0 200 OK\r\nContent-Type: text/css\r\n\r\n"""
+        r"h2{color:#123456;background:url(https://example.org/never-fetch)}' | nc -4 -l 127.0.0.1 8123) &")
     command.press('Enter')
     expect(command).to_be_enabled(timeout=20000)
     page.locator('#network').click()
     page.locator('#getNow').click()
     expect(frame.locator('h2')).to_have_text('Logo', timeout=10000)
     expect(frame.locator('img')).to_have_count(0)
-    expect(page.locator('#pageLinks button')).to_have_count(1)
+    expect(page.locator('#pageLinks button')).to_have_count(2)
     page.get_by_role('button', name='Load image · Pixel').click()
     pixel = frame.locator('img')
     expect(pixel).to_have_attribute('alt', 'Pixel', timeout=10000)
+    page.get_by_role('button', name='Load styles').click()
+    expect(frame.locator('h2')).to_have_css('color', 'rgb(18, 52, 86)', timeout=10000)
+    expect(frame.locator('h2')).to_have_css('background-image', 'none')
+    assert frame.locator('h2').evaluate('() => window.origin') == 'null'
     assert pixel.evaluate('async el => {await el.decode(); return el.naturalWidth}') == 1
     expect(page.locator('#guestAddress')).to_have_value('http://127.0.0.1:8123/')
     expect(frame.locator('h2')).to_have_text('Logo')
     console.click()
     expect(page.locator('#output')).to_contain_text('GET /logo.png HTTP/1.0')
+    expect(page.locator('#output')).to_contain_text('GET /style.css HTTP/1.0')
     command.fill('print preserved')
     page.locator('#network').click()
     page.locator('#backgroundExample').click()

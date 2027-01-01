@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {staticStyles} from '../desktop/document.mjs';
 import {parse} from '../desktop/response.mjs';
 
 const encode = text => new TextEncoder().encode(text);
@@ -33,4 +34,14 @@ test('the guest browser accepts bounded PNGs and refuses oversized or mislabeled
     assert.throws(() => response(png), /dimensions/);
     png.writeUInt32BE(0, 16);
     assert.throws(() => response(png), /dimensions/);
+});
+
+test('guest styles retain literal tag formatting and discard external resources', () => {
+    const sheet = css => parse(encode('HTTP/1.1 200 OK\r\nContent-Type: text/css; charset=UTF-8\r\n\r\n' + css));
+    assert.throws(() => sheet('a'.repeat(65537)), /64 KiB/);
+    const css = sheet('H1 {color: #aBC; font-style: italic; background: url(/never-fetch)}' +
+        'p {color:var(--bad); font-weight:bold} body{font-family:monospace}' +
+        '.form {text-align:center} h2{color:#000</style>} @import url(example);');
+    assert.equal(css.css, true);
+    assert.equal(staticStyles(css.body), 'h1{color:#abc;font-style:italic}p{font-weight:bold}body{font-family:monospace}');
 });
