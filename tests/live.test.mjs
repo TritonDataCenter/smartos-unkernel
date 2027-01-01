@@ -284,6 +284,8 @@ test('stock init launches configd and checkpoints the archive repository byte fo
         'svcs -H -o state svc:/system/filesystem/root:default',
         'svcprop -p restarter/state system/filesystem/root:default',
         'svcs -H -o state,fmri svc:/network/datalink-management:default',
+        'svcs -H -o state,fmri svc:/network/ip-interface-management:default',
+        'ipadm show-addr',
         'svccfg -s system/filesystem/root:default setprop general/guestcheck = astring: foreground',
         'svcprop -c -p general/guestcheck system/filesystem/root:default',
         'svccfg -s system/filesystem/root:default delprop general/guestcheck',
@@ -356,6 +358,10 @@ test('stock init launches configd and checkpoints the archive repository byte fo
     assert.ok(result.execs.some(e => e.name === '/sbin/dlmgmtd'));
     assert.equal(result.shell.exitCode, 0);
     assert.ok(result.shell.doorCalls > 0);
+    assert.ok(result.attachments.some(e => e.path === '/etc/svc/volatile/ipadm/ipmgmt_door'));
+    assert.match(result.shell.output, /\nonline\s+svc:\/network\/ip-interface-management:default/);
+    assert.match(result.shell.output, /127\.0\.0\.1\/8/);
+    assert.match(result.shell.output, /::1\/128/);
     const explain = result.shell.execs.find(e => e.name === '/usr/bin/svcs' && e.argv.includes('-xv'));
     assert.ok(explain && result.shell.children.some(c => c.pid === explain.pid && c.code === 0));
     assert.match(result.shell.output, /\nforeground\n/);
@@ -1455,6 +1461,56 @@ test('SMF logs leave room for SQLite temporary files and release slots on unlink
         assert.equal(file(3, fd, 4096, 16), 0);
         assert.equal(file(6, fd), 0);
     }});
+});
+
+test('service ID changes and privilege reductions stay in the child', pi, async () => {
+    const {vm} = guest(cpu);
+    const page = new Uint32Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 1024);
+    await run({vm, enter(sys) {
+        function set(n, id) {
+            let result;
+            const vm = {ax: () => BigInt(n), result32: r => result = r};
+            assert.ok(processCall(vm, sys, [id, id]));
+            return result;
+        }
+        const priv = (which, addr) => sys.processInfo(82, 0, 2, which, addr, 16);
+        assert.equal(sys.fork32(0, 0), 2);
+        assert.equal(set(23, -1), -22);
+        assert.equal(set(46, 65), 0);
+        assert.equal(set(202, 15), 0);
+        assert.equal(sys.identity(24), (15n << 32n) | 15n);
+        assert.equal(sys.identity(47), (65n << 32n) | 65n);
+        assert.equal(set(23, 0), -1);
+        assert.equal(set(46, 0), -1);
+        assert.equal(set(23, 15), 0);
+        page.fill(0);
+        assert.equal(priv(3, 4096), 0);
+        assert.equal(priv(1, 4096), 0);
+        page.fill(0xffffffff);
+        assert.equal(priv(3, 4096), -1);
+        assert.equal(priv(1, 4096), -1);
+        assert.equal(sys.processInfo(82, 1, 0, 3, 4096, 16), 0);
+        assert.deepEqual([...page.slice(0, 4)], [0, 0, 0, 0]);
+        sys.finishChild(0);
+        assert.equal(sys.identity(24), 0n);
+        assert.equal(sys.identity(47), 0n);
+        assert.equal(sys.processInfo(82, 1, 0, 3, 4096, 16), 0);
+        assert.ok(page.slice(0, 4).some(Boolean));
+    }});
+});
+
+test('IP management daemon registers its door and serves loopback queries', pi, async () => {
+    const runtime = guest(cpu, undefined, ['/sbin/sh', '-c',
+        'export SMF_FMRI=svc:/network/ip-interface-management:default; ' +
+        '/lib/inet/ipmgmtd && ipadm show-if && ipadm show-addr']);
+    runtime.mountUsr = true;
+    const {result} = await run(runtime, 128);
+    assert.equal(result.exitCode, 0, result.output);
+    assert.deepEqual(result.attachments, [{pid: 3, path: '/etc/svc/volatile/ipadm/ipmgmt_door'}]);
+    assert.ok(result.doorCalls > 0);
+    assert.match(result.output, /lo0\s+IP\s+ok/);
+    assert.match(result.output, /127\.0\.0\.1\/8/);
+    assert.match(result.output, /::1\/128/);
 });
 
 test('root method context checks credentials and isolates fork group updates', pi, async () => {

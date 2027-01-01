@@ -101,6 +101,43 @@ method_cred(int call, uint32_t a, uint32_t b, uint32_t c)
 		return task_call(a, b, c);
 	case SYS_psecflags:
 		return check_flags(a, b, c);
+	case SYS_setreuid:
+	case SYS_setregid:
+		/* The bootstrap only implements matched pairs and root no-ops. */
+		if (a != b || a == UINT32_MAX) {
+			if (cr->cr_uid || cr->cr_gid)
+				return -ENOTSUP;
+			return (a == 0 || a == UINT32_MAX) &&
+			    (b == 0 || b == UINT32_MAX) ? 0 : -ENOTSUP;
+		}
+		/* FALLTHROUGH */
+	case SYS_setuid:
+	case SYS_setgid: {
+		/* __init_daemon_priv drops all three IDs. A process without
+		 * proc_setid can only select its own real or saved ID. */
+		if (a > MAXUID)
+			return -EINVAL;
+		int privileged = priv_ismember(&CR_OEPRIV(cr), PRIV_PROC_SETID);
+		if (call == SYS_setgid || call == SYS_setregid) {
+			if (!privileged && a != cr->cr_rgid &&
+			    (call == SYS_setregid || a != cr->cr_sgid))
+				return -EPERM;
+			if (privileged)
+				cr->cr_rgid = cr->cr_sgid = a;
+			cr->cr_gid = a;
+		} else {
+			if (!privileged && a != cr->cr_ruid &&
+			    (call == SYS_setreuid || a != cr->cr_suid))
+				return -EPERM;
+			if (privileged)
+				cr->cr_ruid = cr->cr_suid = a;
+			cr->cr_uid = a;
+			priv_reset_PA(cr, B_TRUE);
+		}
+		if (a)
+			curproc->p_flag |= SUGID;
+		return 0;
+	}
 	case SYS_setegid:
 	case SYS_seteuid:
 		if (a > MAXUID)
@@ -114,12 +151,6 @@ method_cred(int call, uint32_t a, uint32_t b, uint32_t c)
 		if (a)
 			curproc->p_flag |= SUGID;
 		return 0;
-	case SYS_setreuid:
-	case SYS_setregid:
-		if (cr->cr_uid || cr->cr_gid)
-			return -ENOTSUP;
-		return (a == 0 || a == UINT32_MAX) && (b == 0 || b == UINT32_MAX) ?
-		    0 : -ENOTSUP;
 	case SYS_setgroups:
 		if (cr->cr_uid)
 			return -EPERM;

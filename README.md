@@ -549,13 +549,18 @@ and resident svc.configd with the stopped boot. Try each command separately.
 
     svcs -H -o state,fmri svc:/system/filesystem/root:default
     svcprop -p restarter/state system/filesystem/root:default
+    svcs -H -o state,fmri svc:/network/ip-interface-management:default
+    ipadm show-if
+    ipadm show-addr
     cat /etc/svc/volatile/system-filesystem-root:default.log
     svcs -H -o state,fmri svc:/network/datalink-management:default
     exit
 
-Both repository queries for filesystem/root report online. The datalink
-manager registers its own door. net-ipmgmt still fails and the guest
-has no managed physical NIC. Wisp runs independently of SMF.
+On the browser image, filesystem/root, datalink-management and
+ip-interface-management report online. The PI's ipmgmtd serves door
+requests on /etc/svc/volatile/ipadm/ipmgmt_door. The guest reports
+IPv4 and IPv6 loopback addresses. It has no managed physical NIC.
+Wisp runs independently of SMF.
 The worker retains the boot trace while the shell is open. On exit, it
 appends the shell trace and finishes the kernel thread. The original
 boot console output is in Trace. For a fast independent session, use
@@ -1018,10 +1023,12 @@ are registered with the early kernel DDI. Existing descriptors retain their orig
 Start shell opens a fresh standalone session without SMF. Each child inherits
 a private copy of the bootstrap credential and up to 64 supplementary
 groups. Door servers see the calling process's groups. The adapter
-supports setgroups, getgroups and setregid/setreuid requests that keep
-the root identity. A root process can set effective GID and UID and set
-effective privileges within its permitted set. This updates the guest
-credential metadata for dlmgmtd and its door requests. The early file
+supports setgroups, getgroups, setuid, setgid and matching real and
+effective IDs in setreuid and setregid. A process with proc_setid can
+change all three IDs. The launcher for ipmgmtd switches to netadm,
+reduces its permitted set and clears its limit and inheritable sets.
+Guest processes can only shrink the latter two sets. The same guest
+credentials supply door requests. The early file
 and device adapters lack full access checks. The worker uses the illumos psecflags defaults and accepts
 self-targeted requests only if they leave those defaults intact. Other
 identity or security policy changes return ENOTSUP. Task IDs inherit

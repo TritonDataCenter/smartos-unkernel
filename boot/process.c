@@ -197,10 +197,18 @@ process_info(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t 
 				return -copyout(priv_getset(cr, c), (void *)(uintptr_t)d, sizeof (set));
 			if (!PRIV_VALIDOP(b))
 				return -EINVAL;
-			if (c != PRIV_EFFECTIVE && c != PRIV_PERMITTED)
-				return -ENOTSUP;
 			if (copyin((void *)(uintptr_t)d, &set, sizeof (set)))
 				return -EFAULT;
+			if (c == PRIV_LIMIT || c == PRIV_INHERITABLE) {
+				/* Service launchers may shrink these sets only. */
+				if (b != PRIV_SET)
+					return -ENOTSUP;
+				if (!priv_issubset(&set, priv_getset(cr, c)))
+					return -EPERM;
+				priv_set_PA(cr);
+				CR_PRIVS(cr)->crprivs[c] = set;
+				return 0;
+			}
 			if (b != PRIV_OFF && !priv_issubset(&set, &CR_OPPRIV(cr)))
 				return -EPERM;
 
