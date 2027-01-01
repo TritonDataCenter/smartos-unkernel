@@ -303,6 +303,13 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
             if (spawn) {
                 // Validate the whole image before creating the child. Its
                 // fresh CPU never needs a copy of the parent address space.
+                if (packed.dup?.some(([from]) => {
+                    const flags = sys.fileCall(62, from, 1); // F_GETFD
+                    return flags < 0 || (flags & 2); // FD_CLOFORK
+                })) {
+                    vm.result32(-9);
+                    continue;
+                }
                 const pid = sys.fork32(0, 0);
                 if (pid < 0) {
                     vm.result32(pid);
@@ -311,9 +318,13 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
                 parent = {previous: parent, vm, app, linker, fds, pid, mappings};
                 fds = new Map(fds);
                 mappings = [];
+                for (const [from, to] of packed.dup ?? []) {
+                    if (sys.fileCall(62, from, 9, to) !== to) throw Error('spawn dup2 failed');
+                    fds.set(to, fds.get(from));
+                }
             } else releaseMappings();
             ({app, linker} = image);
-            sys.commitExec(app.wide ? 64 : 32);
+            sys.commitExec(app.wide ? 64 : 32, packed?.resetPipe ? 1 : 0);
             recordArgs(vector);
             runtime.vm = vm = next;
             const pid = parent?.pid ?? rootPid;

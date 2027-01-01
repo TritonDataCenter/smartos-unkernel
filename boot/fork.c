@@ -265,7 +265,7 @@ extern void commit_image(void), exec_files(void);
 
 __attribute__((export_name("commitExec")))
 void
-commit_exec(unsigned bits)
+commit_exec(unsigned bits, int reset_pipe)
 {
 	proc_t *p = curproc;
 	p->p_model = bits == 64 ? DATAMODEL_LP64 : DATAMODEL_ILP32;
@@ -282,7 +282,7 @@ commit_exec(unsigned bits)
 	mutex_enter(&p->p_lock);
 	for (int sig = 1; sig < NSIG; sig++) {
 		void (*handler)() = PTOU(p)->u_signal[sig - 1];
-		if (handler != SIG_DFL && handler != SIG_IGN)
+		if (handler != SIG_DFL && (handler != SIG_IGN || (reset_pipe && sig == SIGPIPE)))
 			setsigact(sig, SIG_DFL, &nullsmask, 0);
 	}
 	mutex_exit(&p->p_lock);
@@ -304,7 +304,7 @@ diagnostic_shell(void)
 	int pid = fork32(0, FORK_NOSIGCHLD);
 	if (pid < 0)
 		return pid;
-	commit_exec(32);
+	commit_exec(32, 0);
 	exit_files();
 	sigemptyset(&curthread->t_hold);
 	if (group_call(PGRPSYS_SETSID, 0, 0) != pid)

@@ -631,14 +631,17 @@ On the reference PI, init opens the process event bundle and /etc/inittab.
 
 ### Shell subprocesses
 
-The worker accepts i386 spawn calls with a resolved path, default
-attributes and no file actions. It validates the packed argument and
+Both x86 ABIs accept spawn with a resolved path. For Rust subprocesses
+the guest can reset SIGPIPE and duplicate up to three independent
+descriptors onto stdin, stdout and stderr before close-on-exec. Pipe
+descriptors support nonblocking mode and polling for data and hangup.
+The worker validates the packed argument and
 environment regions and loads the new image before allocating a child.
 A child inherits file descriptions, so command substitution can capture
 output from /sbin/zonename through the existing pipe code. The only
 zone name is global. The child still runs to completion before its
-parent resumes. Search paths, custom attributes and file actions in
-the spawn syscall return ENOTSUP.
+parent resumes. PATH search, other custom attributes and other file
+actions return ENOTSUP.
 
 ### First child
 

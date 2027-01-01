@@ -190,7 +190,9 @@ poll_files(uint32_t addr, unsigned count, int timed)
 		} else {
 			struct description *f = files[p->fd];
 			int events = POLLIN | POLLRDNORM | POLLOUT;
-			if (f->tcp.peer.sin_family) {
+			if (f->pipe) {
+				events = pipe_ready(f->pipe);
+			} else if (f->tcp.peer.sin_family) {
 				stream = 1;
 				events = tcp_events(&f->tcp);
 			} else if (f->udp) {
@@ -805,7 +807,7 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t hig
 			fdflags[c] = b == F_DUPFD ? 0 : FD_CLOEXEC;
 			return c;
 		case F_SETFL:
-			if (!files[a]->tcp.peer.sin_family)
+			if (!files[a]->tcp.peer.sin_family && !files[a]->pipe)
 				return -ENOTSUP;
 			files[a]->access = O_RDWR | (c & (O_NONBLOCK | O_NDELAY));
 			return 0;

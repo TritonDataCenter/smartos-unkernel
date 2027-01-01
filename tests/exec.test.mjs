@@ -98,6 +98,34 @@ test('PI linker returns from realtime and reaches systeminfo', {skip: !process.e
     assert.match(describe(result), /systeminfo/);
 });
 
+test('native spawn decodes redirected streams and SIGPIPE reset before fork', () => {
+    const memory = new Uint8Array(512);
+    const vm = {load8: addr => memory[addr] ?? -1};
+    const words = new Uint32Array(memory.buffer, 4);
+    words.set([209, 161, 0, 64, 64, 3, 148, 12, 160, 1, 0, 0]);
+    words[12] = 4;
+    words[16] = 0x1000;
+    for (let i = 0; i < 3; i++)
+        words.set([28, 2, 0, 0, 0, 3 + i * 2, i], 28 + 7 * i);
+    memory.set(new TextEncoder().encode('/usr/bin/sh\0\0'), 4 + 196);
+    words.set([28, 4, 0, 1, 4, 0], 63);
+    memory.set(new TextEncoder().encode('zfs\0'), 280);
+    const decode = () => spawnArgs(vm, [0, 4, 209, 256, 28]);
+    assert.deepEqual(decode(), {argv: ['zfs'], environment: [], resetPipe: true,
+        dup: [[3, 0], [5, 1], [7, 2]]});
+    words[34] = 3;
+    assert.equal(decode(), -48);
+    words[34] = 0;
+    words[29] = 1;
+    assert.equal(decode(), -48);
+    words[29] = 2;
+    words[16] = 0x1001;
+    assert.equal(decode(), -48);
+    words[16] = 0x1000;
+    words[4] = 0xffffffff;
+    assert.equal(decode(), -22);
+});
+
 test('spawn checks vector boundaries, string counts and unsupported actions', () => {
     const memory = new Uint8Array(256);
     const vm = {load8: addr => memory[addr] ?? -1};

@@ -732,6 +732,11 @@ test('daemon pipe transfers a byte across fork and reports EOF on final close', 
         assert.deepEqual([a, b], [3, 4]);
         assert.equal(file(62, a, 1), 1);
         assert.equal(sys.consoleFd(a), 0);
+        assert.equal(file(62, a, 4, 0x82), 0);
+        assert.equal(file(62, a, 3), 0x82);
+        data.setInt32(32, a, true);
+        data.setInt16(36, 1, true); // POLLIN
+        assert.equal(sys.pollFiles(4128, 1, 1), 0);
         assert.equal(file(3, a, 4352, 1), -11);
         assert.equal(file(4, a, 4096, 2), 2);
         assert.equal(file(3, b, 4352, 1), 1);
@@ -741,6 +746,8 @@ test('daemon pipe transfers a byte across fork and reports EOF on final close', 
         assert.equal(file(4, b, 4100, 1), 1);
         sys.finishChild(0);
         assert.equal(file(6, b), 0);
+        assert.equal(sys.pollFiles(4128, 1, 1), 1);
+        assert.equal(data.getInt16(38, true), 0x11); // POLLIN | POLLHUP
         assert.equal(file(3, a, 8192, 1), -14);
         assert.equal(file(3, a, 4352, 1), 1);
         assert.equal(page[256], b);
