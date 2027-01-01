@@ -39,10 +39,54 @@ zpl_path(const char *name)
 	return zpl_within(name, ZPL_ROOT);
 }
 
+static int request(unsigned, const char *, uint64_t, uint64_t, uint64_t);
+
+static int
+follow_leaf(int call, unsigned flags)
+{
+	if (call == SYS_open || call == SYS_open64)
+		return !(flags & O_NOFOLLOW) && (flags & (O_CREAT | O_EXCL)) != (O_CREAT | O_EXCL);
+	return call == 0 || call == SYS_stat || call == SYS_stat64 || call == SYS_chdir ||
+	    call == SYS_access || call == SYS_statvfs || call == SYS_statvfs64;
+}
+
+/* Resolve links only inside read-only image mounts. Insert the target
+ * before the unconsumed suffix, then check each new component normally. */
+static int
+image_link(char *name, char *part, char *end, unsigned *floor, unsigned *links)
+{
+	unsigned prefix = zpl_image_prefix(name);
+	if (!prefix || part <= name + prefix || zpl_control(name + prefix))
+		return 0;
+	if (end)
+		*end = 0;
+	int err = request(ZQ_READLINK, name, 0, 0, 0);
+	if (end)
+		*end = '/';
+	if (err)
+		return err == EINVAL || err == ENOENT ? 0 : err;
+	if (++*links > MAXSYMLINKS)
+		return ELOOP;
+	if (!q.size || q.size >= ZPL_PATH_MAX)
+		return ENAMETOOLONG;
+	q.packed[q.size] = 0;
+	if (q.packed[0] == '/' || strlen(q.packed) != q.size)
+		return EXDEV;
+	size_t n = end ? strlen(end) : 0;
+	if (part - name + q.size + n >= ZPL_PATH_MAX)
+		return ENAMETOOLONG;
+	if (end)
+		ovbcopy(end, part + q.size, n);
+	bcopy(q.packed, part, q.size);
+	part[q.size + n] = 0;
+	*floor = prefix;
+	return 0;
+}
+
 /* Check directory boundaries before removing dot components. A missing
  * name or a regular file followed by "/.." must still fail lookup. */
 int
-zpl_normalize(char *name, int call)
+zpl_normalize(char *name, int call, unsigned flags)
 {
 	while (!strncmp(name, "/./", 3))
 		ovbcopy(name + 2, name, strlen(name + 2) + 1);
@@ -66,10 +110,13 @@ zpl_normalize(char *name, int call)
 	}
 	if (!zpl_path(name))
 		return 0;
+	unsigned floor = 0, links = 0;
 	char *s = name + sizeof (ZPL_ROOT) - 1;
 	while (*s) {
 		while (s[1] == '/')
 			ovbcopy(s + 1, s, strlen(s + 1) + 1);
+		if (floor && zpl_control(name + floor))
+			return EXDEV;
 		char *part = s + 1;
 		char *end = strchr(part, '/');
 		int parent = !strcmp(part, "..") || !strncmp(part, "../", 3);
@@ -94,6 +141,8 @@ zpl_normalize(char *name, int call)
 			break;
 		}
 		if (dot || parent) {
+			if (parent && floor && s <= name + floor)
+				return EXDEV;
 			if (parent)
 				while (s > name && *--s != '/') {}
 			if (end)
@@ -106,6 +155,14 @@ zpl_normalize(char *name, int call)
 				break;
 			}
 			continue;
+		}
+		if (end || follow_leaf(call, flags)) {
+			unsigned before = links;
+			int err = image_link(name, part, end, &floor, &links);
+			if (err)
+				return err;
+			if (links != before)
+				continue;
 		}
 		if (!end)
 			break;
@@ -370,6 +427,8 @@ zpl_open(const char *name, unsigned flags, unsigned mode, struct stat64_32 *st)
 		return err;
 	if (!err && (flags & (O_CREAT | O_EXCL)) == (O_CREAT | O_EXCL))
 		return EEXIST;
+	if (!err && S_ISLNK(st->st_mode) && (flags & O_NOFOLLOW))
+		return ELOOP;
 	if (!err && S_ISDIR(st->st_mode)) {
 		if ((acc != O_RDONLY && acc != O_SEARCH) || (flags & O_TRUNC))
 			return EISDIR;

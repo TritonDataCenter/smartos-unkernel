@@ -107,6 +107,18 @@ test('receive a full SmartOS base image on a disposable pool', {
     assert.equal((await shell('readlink /zones/readback/root/bin')).trim(), './usr/bin');
     assert.equal((await shell('readlink /zones/readback/root/etc/hosts')).trim(), 'inet/hosts');
     assert.equal((await shell('readlink /zones/readback/root/etc/release || echo regular')).trim(), 'regular');
+    const root = '/zones/readback/root';
+    const hosts = await shell('cat ' + root + '/etc/hosts');
+    assert.match(hosts, /127\.0\.0\.1\s+localhost/);
+    // The zone's /usr is empty. A dangling link must not use the guest's /usr.
+    await shell('cd ' + root + ' && test -f etc/hosts && test -L etc/hosts && ' +
+        'test -L bin && test ! -e bin && test -f etc/sfw/openssl/openssl.cnf');
+    assert.match(await shell('echo unsafe >' + root + '/etc/hosts || echo refused'), /Read-only file system/);
+    assert.equal(await shell('cat ' + root + '/etc/hosts'), hosts);
+    for (const path of ['opt/local/bin/wc', 'var/ld/64/../../../../../etc/passwd'])
+        assert.match(await shell('cat ' + root + '/' + path + ' || echo refused'), /Cross-device link/);
+    const loop = root + '/var/ld/' + '64/../'.repeat(20) + '64/.';
+    assert.match(await shell('ls -d ' + loop + ' || echo refused'), /MAXSYMLINKS/);
     const release = 'cat /zones/readback/root/etc/release';
     assert.match(await shell(release), /SmartOS x86_64/);
     assert.match(await shell('echo unsafe >/zones/readback/bad || echo refused'), /Read-only file system/);

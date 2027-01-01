@@ -15,7 +15,7 @@
 static struct child_mount {
 	char path[ZPL_PATH_MAX];
 	unsigned len;
-	int readonly;
+	int readonly, image;
 } children[ZPL_CHILDREN];
 static unsigned count;
 
@@ -42,6 +42,13 @@ zpl_prefix(const char *path)
 {
 	struct child_mount *m = find_mount(path);
 	return m ? m->len : 0;
+}
+
+unsigned
+zpl_image_prefix(const char *path)
+{
+	struct child_mount *m = find_mount(path);
+	return m && m->image && m->readonly ? m->len : 0;
 }
 
 unsigned
@@ -97,7 +104,8 @@ child_mount(const char *src, const char *dst, unsigned flags, int automatic)
 	while (m->len)
 		m++;
 	m->len = strlcpy(m->path, dst, sizeof (m->path));
-	m->readonly = zpl_readonly() || (q.zp.nomount & ZPL_READONLY) || (flags & MS_RDONLY);
+	m->image = q.zp.nomount & ZPL_READONLY;
+	m->readonly = zpl_readonly() || m->image || (flags & MS_RDONLY);
 	count++;
 	return 0;
 }

@@ -189,10 +189,14 @@ the pinned stream as zones/base, run
     zfs clone zones/base@snap89562 zones/readback
     cat /zones/readback/root/etc/release
 
-Directory traversal, regular file reads and readlink on SA objects
-are available. For example, readlink /zones/readback/root/etc/hosts
-returns inet/hosts. Following links, modifying SA files and booting
-the image as a zone are still unsupported. The browser-created ZPL v2 datasets remain writable.
+Read-only ZPL v5 image mounts follow relative symlinks in file and
+directory paths. For example, `readlink /zones/readback/root/etc/hosts`
+returns `inet/hosts` and `cat /zones/readback/root/etc/hosts` reads
+that file. The clone's `root/bin` points at `./usr/bin` and remains
+dangling until the zone's `/usr` is available. Absolute targets, paths
+that leave the dataset or enter its snapshot tree through a link, and
+more than 20 link expansions fail. The browser-created ZPL v2 datasets
+remain writable. Modifying SA files and booting a zone are unsupported.
 
     BASE_ZFS=build/base-64-lts.zfs.gz PI=/path/to/boot_archive node --experimental-wasm-jspi --test tests/base-receive.test.mjs
 

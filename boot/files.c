@@ -817,7 +817,7 @@ ordinary:
 		error = copy_path(dir, a, name);
 		if (error)
 			return -error;
-		if ((error = zpl_normalize(name, call)) != 0)
+		if ((error = zpl_normalize(name, call, b)) != 0)
 			return -error;
 		if (!strcmp(name, ZPL_ROOT) && (call == SYS_mkdir || call == SYS_rmdir ||
 		    call == SYS_umount2))
@@ -1113,7 +1113,7 @@ ordinary:
 	case SYS_rename:
 		error = copy_path(target_dir, b, dest);
 		if (!error)
-			error = zpl_normalize(dest, call);
+			error = zpl_normalize(dest, call, 0);
 		if (!error && (zpl_path(name) || zpl_path(dest)))
 			return zpl_change(name, call, dest);
 		if (call == SYS_link)

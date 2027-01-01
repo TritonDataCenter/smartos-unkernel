@@ -53,7 +53,7 @@ test environment in [performance notes](PERFORMANCE.md).
 - [x] Replay the complete base-64-lts 24.4.1 stream through guest libzpool
   and verify its snapshot GUID after restart. The test decompresses the stream in Node.
 - [x] Read a ZPL v5 clone of the base image after restart. Verify its release file,
-  inspect link targets and refuse writes to the read-only mount.
+  follow relative links within the dataset and refuse writes to the read-only mount.
 - [ ] Import the pool directly in the kernel.
 - [x] Expose quota, export, import and recovery controls. Test out-of-space
   errors, two tabs competing for one disk and interrupted writes.
