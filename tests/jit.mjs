@@ -143,6 +143,7 @@ test('stock sysinfo generates and reuses a per-boot JSON cache', {skip: !process
         assert.equal(result.output, report.repeat(3));
         const info = JSON.parse(report);
         assert.equal(info.Hostname, 'unkernel');
+        assert.ok(Number(info['Boot Time']) > 0);
         assert.equal(info['MiB of Memory'], '128');
         assert.equal(info['CPU Online Count'], 1);
     } finally {

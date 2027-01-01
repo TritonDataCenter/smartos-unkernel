@@ -886,7 +886,8 @@ those messages. Run `sysinfo -f` to refresh. The platform script sets
 `PI=/path/to/boot_archive make test-jit` checks the report and cache.
 
 The read-only /dev/kstat adapter supports i386 chain discovery and
-snapshots for the boot heap (`unix:0:system_pages:physmem`), guest zone
+snapshots for the session's utmpx boot time (`unix:0:system_misc:boot_time`),
+the boot heap (`unix:0:system_pages:physmem`), guest zone
 (`zones:0:global:zonename`) and boot CPU (`cpu_info:0:cpu_info0`).
 `psrinfo -v` reports CPU 0’s state and startup time. The i86pc ABI calls
 the processor type `i386` for both 32-bit and 64-bit processes. No fixed

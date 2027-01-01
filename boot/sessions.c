@@ -36,6 +36,12 @@ session_boot(time_t now)
 	}
 }
 
+uint32_t
+session_boot_time(void)
+{
+	return records[0].stamp.tv_sec;
+}
+
 /* Called once by the launcher for a real interactive root shell. */
 __attribute__((export_name("sessionStart")))
 void

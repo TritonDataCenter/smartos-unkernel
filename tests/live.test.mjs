@@ -2088,8 +2088,8 @@ test('read-only i386 kstat chain reports heap pages, zone and CPU state', pi, as
         const read = () => file(54, fd, 0x4b02, 4096);
         bytes.fill(0);
         assert.equal(read(), -12);
-        assert.equal(get(120), 4);
-        assert.equal(get(124), 4 * 152);
+        assert.equal(get(120), 5);
+        assert.equal(get(124), 5 * 152);
         assert.ok(bytes[115] & 2);
         put(116, 5120);
         assert.equal(read(), 1);
@@ -2115,6 +2115,13 @@ test('read-only i386 kstat chain reports heap pages, zone and CPU state', pi, as
         assert.equal(string(1072), 'state_begin');
         assert.ok(get(1104) > 0);
         put(12, 4);
+        assert.equal(read(), 1);
+        assert.equal(string(1024), 'boot_time');
+        assert.ok(get(1056) > 0);
+        const bootTime = get(1056);
+        assert.equal(read(), 1);
+        assert.equal(get(1056), bootTime);
+        put(12, 5);
         assert.equal(read(), -6);
     }});
 });

@@ -9,6 +9,7 @@
 #include <sys/stat.h>
 #include <sys/errno.h>
 #include "kstats.h"
+#include "sessions.h"
 
 _Static_assert(sizeof (kstat32_t) == 152, "i386 kstat header");
 _Static_assert(sizeof (kstat_named_t) == 48, "i386 named data");
@@ -41,6 +42,8 @@ kstats_ioctl(unsigned op, uint32_t addr)
 		return -EFAULT;
 	const zone_t *zone = curproc->p_zone;
 	unsigned len = strlen(zone->zone_name) + 1;
+	kstat_named_t boot = { .name = "boot_time",
+	    .data_type = KSTAT_DATA_UINT32, .value.ui32 = session_boot_time() };
 	kstat_named_t pages = { .name = "physmem",
 	    .data_type = KSTAT_DATA_UINT32, .value.ui32 = physmem };
 	struct {
@@ -74,7 +77,9 @@ kstats_ioctl(unsigned op, uint32_t addr)
 		    .ks_ndata = 1, .ks_data_size = sizeof (misc.field) + len },
 		{ .ks_module = "cpu_info", .ks_name = "cpu_info0", .ks_class = "misc",
 		    .ks_type = KSTAT_TYPE_NAMED, .ks_ndata = ARRAY_SIZE(info),
-		    .ks_data_size = sizeof (info) }
+		    .ks_data_size = sizeof (info) },
+		{ .ks_module = "unix", .ks_name = "system_misc", .ks_class = "misc",
+		    .ks_type = KSTAT_TYPE_NAMED, .ks_ndata = 1, .ks_data_size = sizeof (boot) }
 	};
 	unsigned count = ARRAY_SIZE(headers);
 	unsigned kid = request.ks_kid;
@@ -98,7 +103,7 @@ kstats_ioctl(unsigned op, uint32_t addr)
 	bcopy(zone->zone_name, misc.name, len);
 	KSTAT_NAMED_STR_PTR(&misc.field) = (char *)(uintptr_t)(result.ks_data + sizeof (misc.field));
 	KSTAT_NAMED_STR_BUFLEN(&misc.field) = len;
-	const void *data[] = {headers, &pages, &misc, info};
+	const void *data[] = {headers, &pages, &misc, info, &boot};
 	return copyout(data[kid], (void *)(uintptr_t)result.ks_data,
 	    result.ks_data_size) ? -EFAULT : 1;
 }
