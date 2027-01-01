@@ -204,11 +204,17 @@ finish_timeout(struct context *c, hrtime_t now)
 	if (!c->timeout)
 		return 0;
 	hrtime_t left = MAX(0, c->deadline - now);
-	timespec32_t ts = { left / NANOSEC, left % NANOSEC };
-	uint32_t addr = c->timeout;
+	void *addr = (void *)(uintptr_t)c->timeout;
 	c->timeout = 0;
-	if (copyout(&ts, (void *)(uintptr_t)addr, sizeof (ts)))
-		return -EFAULT;
+	if (curproc->p_model == DATAMODEL_LP64) {
+		timespec_t ts = { left / NANOSEC, left % NANOSEC };
+		if (copyout(&ts, addr, sizeof (ts)))
+			return -EFAULT;
+	} else {
+		timespec32_t ts = { left / NANOSEC, left % NANOSEC };
+		if (copyout(&ts, addr, sizeof (ts)))
+			return -EFAULT;
+	}
 	return left ? 0 : -ETIME;
 }
 
@@ -568,6 +574,18 @@ cancel_pipe_wait(unsigned fd)
 			c->pipe.fd = UINT32_MAX;
 }
 
+/* A timer or computation LWP can be the last one to block while
+ * another thread is already asleep in a local listener poll. */
+struct devpoll *
+sleeping_listener(void)
+{
+	struct context *slots = groups[boot_slot].slots;
+	for (struct context *c = slots; c < slots + NLWP_BOOT; c++)
+		if (c->state == DP_WAIT && devpoll_listener(c->poll.poll))
+			return c->poll.poll;
+	return NULL;
+}
+
 __attribute__((export_name("waitDevpoll")))
 int
 wait_devpoll(unsigned fd, uint32_t addr, int inspect)
@@ -650,12 +668,22 @@ boot_park(unsigned wake, uint32_t addr, int defer)
 		}
 	}
 	if (addr) {
-		timespec32_t ts;
-		if (copyin((void *)(uintptr_t)addr, &ts, sizeof (ts)))
-			return -EFAULT;
-		if (ts.tv_sec < 0 || (unsigned)ts.tv_nsec >= NANOSEC)
+		timespec_t ts;
+		if (curproc->p_model == DATAMODEL_LP64) {
+			if (copyin((void *)(uintptr_t)addr, &ts, sizeof (ts)))
+				return -EFAULT;
+		} else {
+			timespec32_t small;
+			if (copyin((void *)(uintptr_t)addr, &small, sizeof (small)))
+				return -EFAULT;
+			ts.tv_sec = small.tv_sec;
+			ts.tv_nsec = small.tv_nsec;
+		}
+		hrtime_t now = gethrtime();
+		if (ts.tv_sec < 0 || (uint64_t)ts.tv_nsec >= NANOSEC ||
+		    ts.tv_sec > (INT64_MAX - now - ts.tv_nsec) / NANOSEC)
 			return -EINVAL;
-		self->deadline = gethrtime() + (hrtime_t)ts.tv_sec * NANOSEC + ts.tv_nsec;
+		self->deadline = now + ts.tv_sec * NANOSEC + ts.tv_nsec;
 		self->timeout = addr;
 	}
 	if (curthread->t_unpark) {
@@ -673,7 +701,10 @@ boot_park(unsigned wake, uint32_t addr, int defer)
 			return next;
 		if (addr)
 			first = MIN(first, self->deadline);
-		if (defer)
+		if (defer == 1)
+			return -EAGAIN;
+		if (defer == 2 && first - gethrtime() > 100 * (NANOSEC / 1000) &&
+		    sleeping_listener())
 			return -EAGAIN;
 		if (first == INT64_MAX) {
 			self->timeout = 0;

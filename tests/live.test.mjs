@@ -16,11 +16,11 @@ async function archiveFile(path) {
     return read(path);
 }
 
-async function run(runtime, mib = 16) {
+async function run(runtime, mib = 16, clock) {
     const fd = openSync(process.env.PI, 'r');
     try {
         const read = (offset, dst) => readSync(fd, dst, 0, dst.length, offset);
-        return await start(boot, mib, read, {guest: runtime});
+        return await start(boot, mib, read, {guest: runtime, clock});
     } finally {
         closeSync(fd);
     }
@@ -302,6 +302,9 @@ test('stock init launches configd and checkpoints the archive repository byte fo
         '/usr/vm/sbin/vminfo ping',
         'vmadm list',
         '/usr/vm/sbin/vminfo ping',
+        'sysinfo -u',
+        'tail -12 /etc/svc/volatile/system-smartdc-vminfod:default.log',
+        '/usr/vm/sbin/vminfo status',
         'svccfg -s system/filesystem/root:default setprop general/guestcheck = astring: foreground',
         'svcprop -c -p general/guestcheck system/filesystem/root:default',
         'svccfg -s system/filesystem/root:default delprop general/guestcheck',
@@ -416,6 +419,8 @@ test('stock init launches configd and checkpoints the archive repository byte fo
     const service = result.execs.find(e => e.name === '/usr/vm/sbin/vminfod');
     assert.ok(result.waiters.includes(service.pid), 'listener remains alive after method exit');
     assert.match(result.shell.output, /boot sequence complete/);
+    assert.match(result.shell.output, /handle sysinfo fs change .*FILE_RENAME_TO.*finished task/);
+    assert.match(result.shell.output, /state: running \(working\)/);
     assert.match(result.shell.output, /\/usr\/vm\/sbin\/vminfo ping\npong\nsmartos# vmadm list\nUUID\s+TYPE\s+RAM\s+STATE\s+ALIAS\s*\nsmartos# \/usr\/vm\/sbin\/vminfo ping\npong\n/);
     assert.doesNotMatch(result.shell.output, /ctrun: wait failed|connect ECONNREFUSED/);
     const hotplug = result.attachments.find(e => e.path === '/var/run/hotplugd_door');
@@ -1443,6 +1448,127 @@ test('event ports deliver one-shot pipe readiness and discard closed watches', p
     }});
 });
 
+test('file ports deliver one-shot tmpfs changes only to the registering process', pi, async () => {
+    const {vm} = guest(cpu);
+    const page = new Uint8Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
+    const data = new DataView(page.buffer, page.byteOffset, 4096);
+    const path = (address, s) => page.set(new TextEncoder().encode(s + '\0'), address - 4096);
+    const name = 4096, dest = 4224, obj = 4352, out = 4480;
+    path(name, '/tmp/.sysinfo.json');
+    path(dest, '/tmp/next');
+    await run({vm, enter(sys) {
+        const port = sys.portCall, file = sys.fileCall, fd = port(0x100);
+        const get = () => port(5, fd, out, 0, 0, 5120);
+        function watch(target, mask = 2, address = obj) {
+            data.setUint32(address - 4096 + 36, target, true); // file_obj32.fo_name
+            return port(1, fd, 7, address, mask, 0xcafe);
+        }
+        function event(bits, address = obj, offset = 0) {
+            const at = out - 4096 + offset;
+            assert.equal(data.getUint32(at, true), bits);
+            assert.equal(data.getUint16(at + 4, true), 7);
+            assert.equal(data.getUint32(at + 8, true), address);
+            assert.equal(data.getUint32(at + 12, true), 0xcafe);
+        }
+        assert.equal(watch(name), -2);
+        const a = file(5, name, 0x502, 0o600);
+        const b = file(5, dest, 0x502, 0o600);
+        assert.ok(a >= 0 && b >= 0);
+        assert.equal(port(1, fd, 7, 8192, 2), -14);
+        assert.equal(watch(8192), -14);
+        for (const p of ['/etc/passwd', '/tmp/../etc/passwd', '/tmp/a/b', '/var/tmp/other']) {
+            path(4608, p);
+            assert.equal(watch(4608), -48);
+        }
+        for (const mask of [0, 1, 3, 4, 16]) assert.equal(watch(name, mask), -48);
+        assert.equal(watch(name), 0);
+        assert.equal(file(4, a, 8192, 1), -14);
+        assert.equal(get(), -62);
+        assert.equal(sys.fork32(0, 0), 2);
+        assert.equal(file(4, a, name, 1), 1);
+        assert.equal(get(), -62);
+        assert.equal(port(2, fd, 7, obj), -2);
+        sys.finishChild(0);
+        assert.equal(port(5, fd, 8192), -14);
+        assert.equal(get(), 0);
+        event(2);
+        assert.equal(file(4, a, name, 1), 1);
+        assert.equal(get(), -62);
+        assert.equal(watch(name, 0x100000), 0);
+        assert.equal(file(4, a, name, 1), 1);
+        assert.equal(get(), -62);
+        assert.equal(file(6, file(5, name, 0x201)), 0);
+        assert.equal(get(), 0);
+        event(0x100000);
+        data.setUint32(obj - 4096 + 8, 1, true); // stat mtime already stale
+        assert.equal(watch(name), 0);
+        assert.equal(get(), 0);
+        event(2);
+        data.setUint32(obj - 4096 + 8, 0, true);
+        assert.equal(watch(name), 0);
+        assert.equal(watch(dest, 2, obj + 64), 0);
+        assert.equal(file(134, name, name), 0);
+        assert.equal(get(), -62);
+        assert.equal(file(134, name, dest), 0);
+        assert.equal(port(6, fd, out, 2, 2, 5120), 2);
+        event(64);
+        event(32, obj + 64, 16);
+        assert.equal(watch(dest), 0);
+        assert.equal(file(4, b, name, 1), 1); // old unlinked handle
+        assert.equal(get(), -62);
+        assert.equal(file(10, dest), 0);
+        assert.equal(get(), 0);
+        event(16);
+        assert.equal(file(6, file(5, name, 0x502, 0o600)), 0);
+        assert.equal(watch(name), 0);
+        assert.equal(port(2, fd, 7, obj), 0);
+        assert.equal(file(10, name), 0);
+        assert.equal(get(), -62);
+        assert.equal(file(6, file(5, name, 0x502, 0o600)), 0);
+        for (let i = 0; i < 64; i++) assert.equal(watch(name, 2, 5120 + i * 40), 0);
+        assert.equal(watch(name), -11);
+        assert.equal(file(62, fd, 0, 10), 10);
+        assert.equal(file(6, 10), 0);
+        assert.equal(watch(name), -11); // original descriptor still owns them
+        assert.equal(file(10, name), 0);
+        assert.equal(file(6, fd), 0);
+        assert.equal(port(0x100), fd);
+        assert.equal(get(), -62);
+        assert.equal(file(6, file(5, name, 0x502, 0o600)), 0);
+        assert.equal(watch(name), 0);
+    }});
+});
+
+test('stock fswatcher reports tmpfs creation, modification, replacement and final deletion', pi, async () => {
+    const script = [
+        'export SMF_FMRI=svc:/system/filesystem/minimal:default',
+        '/lib/svc/method/fs-minimal || exit 1',
+        'p=/tmp/.sysinfo.json',
+        '( echo 1 WATCH /tmp; sleep .03; echo initial >$p; sleep .03',
+        'echo 2 WATCH $p; sleep .03; echo changed >>$p; sleep .03',
+        'echo newer >/tmp/n; sleep .03; mv /tmp/n $p; sleep .03',
+        'rm $p; sleep .03; echo 3 STATUS; sleep .03 ) | /usr/vm/sbin/fswatcher -jr'
+    ].join('\n');
+    const runtime = guest(cpu, undefined, ['/sbin/sh', '-c', script]);
+    runtime.mountUsr = true;
+    // Advance only at idle so each sleep yields a turn to the other process.
+    let ms = 0;
+    const {result} = await run(runtime, 128, {
+        now: () => ms,
+        idle(ns) { ms += Math.ceil(Number(ns) / 1e6); }
+    });
+    assert.equal(result.exitCode, 0, result.output);
+    assert.deepEqual(result.failures, []);
+    const rows = result.output.split('\n').filter(s => s.startsWith('{')).map(s => JSON.parse(s));
+    const replies = rows.filter(e => e.type === 'response');
+    assert.deepEqual(replies.map(e => [e.key, e.code]), [[1, 0], [2, 0], [3, 0]]);
+    assert.deepEqual(replies[2].data.files, ['/tmp']);
+    const events = rows.filter(e => e.type === 'event');
+    assert.deepEqual(events.filter(e => e.pathname === '/tmp').map(e => e.revents), [2, 2, 2, 2]);
+    assert.deepEqual(events.filter(e => e.pathname === '/tmp/.sysinfo.json')
+        .map(e => [e.revents, e.final]), [[2, false], [32, false], [16, true]]);
+});
+
 test('event ports keep user events across fork and release them on final close', pi, async () => {
     const {vm} = guest(cpu);
     const data = new DataView(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
@@ -1468,6 +1594,27 @@ test('event ports keep user events across fork and release them on final close',
         assert.equal(port(5, fd, 4096), -9);
         assert.equal(port(0x100), fd);
         assert.equal(port(5, fd, 4096), -11);
+    }});
+});
+
+test('amd64 timed park reads and clears both native timespec fields', pi, async () => {
+    const {vm} = guest(cpu);
+    const data = new DataView(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
+    await run({vm, async enter(sys) {
+        sys.commitExec(64);
+        const park = WebAssembly.promising(sys.park);
+        assert.equal(await park(0, 8184), -14);
+        data.setBigInt64(0, 1n << 60n, true);
+        assert.equal(await park(0, 4096), -22);
+        data.setBigInt64(0, 0n, true);
+        data.setBigInt64(8, 1n << 32n, true);
+        assert.equal(await park(0, 4096), -22);
+        data.setBigInt64(8, 1000000n, true);
+        const start = sys.monotonic();
+        assert.equal(await park(0, 4096), -62);
+        assert.ok(sys.monotonic() - start >= 1000000n);
+        assert.equal(data.getBigInt64(0, true), 0n);
+        assert.equal(data.getBigInt64(8, true), 0n);
     }});
 });
 

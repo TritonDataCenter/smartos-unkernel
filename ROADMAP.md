@@ -94,6 +94,8 @@ test environment in [performance notes](PERFORMANCE.md).
   Verify the watcher output and the saved configuration after a restart.
 - [x] Report successful dataset creates and clones to the ZFS history
   watcher. Verify all four vminfod watchers register during startup.
+- [x] Deliver one-shot changes for the sysinfo cache in mounted /tmp
+  and keep the file watcher alive in the init inspection shell.
 - [ ] Produce native zone status changes and cover other ZFS history events
   used by vminfod. Its service status alone cannot prove readiness.
 - [x] Verify a local vminfod endpoint in the offline init inspector.

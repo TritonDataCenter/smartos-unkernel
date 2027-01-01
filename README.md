@@ -923,8 +923,11 @@ The daemon starts three sysevent subscribers for zone status, zone
 configuration and ZFS history. All three register callback doors.
 The Rust daemon logs `global watchers ready` once it has received
 readiness from them and fswatcher. A pending /dev/poll wait lets
-its pipe worker answer requests and block again on stdin. File
-associations still return ENOTSUP. The daemon runs zoneadm to load its
+its pipe worker answer requests and block again on stdin. The file
+watcher can subscribe to /tmp/.sysinfo.json. Updating the file in the
+inspection shell wakes the watcher and its parent. The listener can
+yield while a peer waits in timed park. The kernel reads and writes
+both fields of an amd64 timespec using 64-bit values. The daemon runs zoneadm to load its
 initial inventory. It reads native 184-byte /dev/kstat headers and
 opens its HTTP listener on 127.0.0.1 port 9090. During offline startup,
 an idle process with a local listener in /dev/poll can wait alongside
@@ -1529,6 +1532,22 @@ includes delegated restarters that require sysevent delivery. The guest
 creates /etc/svc/volatile/startd.ready after registering its repository
 notification filter. Service readiness still requires independent verification. Consuming a pending park permit
 also yields to a runnable peer so libc retry loops cannot starve it.
+
+The i386 `PORT_SOURCE_FILE` adapter supports up to 64 one-shot watches per
+guest on the mounted `/tmp` directory and its immediate RAM-backed regular
+files. A directory watch reports entry creation, removal and rename.
+File watches support `FILE_MODIFIED` and `FILE_TRUNC`, plus deletion and
+both sides of replacement. A nonzero, stale mtime triggers a modification
+at association. Existing RAM timestamps have one-second resolution.
+The owner receives the original object pointer and cookie at its next
+cooperative turn, including when another process made the change.
+Other paths, masks and 64-bit file associations return `ENOTSUP`.
+
+The `stock fswatcher` test runs the PI's `fs-minimal` method, pipes commands
+to `/usr/vm/sbin/fswatcher -jr` and checks its JSON events while another
+process creates, modifies, replaces and removes `/tmp/.sysinfo.json`.
+It verifies the watcher's rearming and final status independently of
+vminfod startup.
 
 Timed LWP park uses the guest's relative i386 timespec and a monotonic
 deadline. A peer can unpark the caller early. The scheduler copies out

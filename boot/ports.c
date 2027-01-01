@@ -1,4 +1,4 @@
-/* User events and one-shot pipe readiness on a bounded event port. */
+/* User events and one-shot pipe and file notifications on a bounded event port. */
 #include <sys/param.h>
 #include <sys/systm.h>
 #include <sys/errno.h>
@@ -70,7 +70,7 @@ int
 port_ready(struct event_queue *q)
 {
 	collect_pipes(q);
-	return q->count != 0;
+	return q->count || pending_port_files(q);
 }
 
 void
@@ -112,6 +112,8 @@ port_call(unsigned op, unsigned fd, uint32_t arg, uint32_t user, uint32_t ns, ui
 		return 0;
 	}
 	if (op == PORT_ASSOCIATE || op == PORT_DISSOCIATE) {
+		if (arg == PORT_SOURCE_FILE)
+			return port_file_call(q, op, user, ns, timeout);
 		if (arg != PORT_SOURCE_FD || !fd_pipe(user))
 			return -ENOTSUP;
 		struct watch *w = watch_fd(q, user);
@@ -126,8 +128,10 @@ port_call(unsigned op, unsigned fd, uint32_t arg, uint32_t user, uint32_t ns, ui
 		}
 		return 0;
 	}
-	if (op == PORT_GET || op == PORT_GETN)
-		collect_pipes(q);
+	if (op != PORT_GET && op != PORT_GETN)
+		return -ENOTSUP;
+	collect_pipes(q);
+	unsigned count = q->count + pending_port_files(q);
 	if (op == PORT_GETN) {
 		if (!user || ns > user)
 			return -EINVAL;
@@ -137,12 +141,12 @@ port_call(unsigned op, unsigned fd, uint32_t arg, uint32_t user, uint32_t ns, ui
 				return -EFAULT;
 			if (t[0] < 0 || t[1] < 0 || t[1] >= NANOSEC)
 				return -EINVAL;
-			if (!q->count && ns && !t[0] && !t[1])
+			if (!count && ns && !t[0] && !t[1])
 				return -ETIME;
 		}
-		if (q->count < ns)
+		if (count < ns)
 			return -EAGAIN;
-		unsigned n = q->count < user ? q->count : user;
+		unsigned n = count < user ? count : user;
 		if ((uint64_t)arg + n * sizeof (port_event32_t) > (1ULL << 32))
 			return -EFAULT;
 		for (unsigned i = 0; i < n; i++) {
@@ -152,11 +156,9 @@ port_call(unsigned op, unsigned fd, uint32_t arg, uint32_t user, uint32_t ns, ui
 		}
 		return n;
 	}
-	if (op != PORT_GET)
-		return -ENOTSUP;
 	if (timeout && ((int32_t)user < 0 || ns >= 1000000000))
 		return -EINVAL;
-	if (!q->count)
+	if (!count)
 		return timeout && !user && !ns ? -ETIME : -EAGAIN;
 	return receive_port(q, arg);
 }
@@ -164,6 +166,8 @@ port_call(unsigned op, unsigned fd, uint32_t arg, uint32_t user, uint32_t ns, ui
 int
 receive_port(struct event_queue *q, uint32_t arg)
 {
+	if (!q->count)
+		return receive_port_file(q, arg);
 	if (copyout(&q->events[q->head], (void *)(uintptr_t)arg, sizeof (port_event32_t)))
 		return -EFAULT;
 	q->head = (q->head + 1) % QUEUE_SIZE;

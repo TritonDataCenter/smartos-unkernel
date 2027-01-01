@@ -100,6 +100,15 @@ close_file(unsigned fd)
 		cancel_pipe_wait(fd);
 		forget_pipe_fd(fd);
 	}
+	if (f->port) {
+		/* Inherited ports share user events, but never file pointers. */
+		unsigned i;
+		for (i = 0; i < BOOT_NFDS; i++)
+			if (i != fd && files[i] == f)
+				break;
+		if (i == BOOT_NFDS)
+			forget_port_files(f->port);
+	}
 	unlock_file(&f->st, NULL);
 	if (--f->refs == 0) {
 		if (S_ISREG(f->st.st_mode))
@@ -1559,4 +1568,6 @@ exec_files(void)
 	for (int i = 0; i < BOOT_NFDS; i++)
 		if (valid(i) && (fdflags[i] & FD_CLOEXEC))
 			close_file(i);
+		else if (valid(i) && files[i]->port)
+			forget_port_files(files[i]->port); /* previous address space */
 }

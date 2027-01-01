@@ -9,6 +9,7 @@ struct devpoll_wait {
 	int remote;
 	hrtime_t deadline;
 };
+struct devpoll *sleeping_listener(void);
 int devpoll_listener(struct devpoll *);
 int devpoll_ready(struct devpoll *);
 int watched_listener(struct description *);

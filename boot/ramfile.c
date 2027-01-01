@@ -12,7 +12,9 @@
 #include <sys/bootvfs.h>
 #include <sys/statvfs.h>
 #include <vm/seg_kmem.h>
+#include <sys/port.h>
 #include "ramfile.h"
+#include "ports.h"
 #include "volume.h"
 #include "zpl.h"
 
@@ -100,6 +102,7 @@ ram_truncate(ramfile_t *f, uint32_t addr)
 		return EFBIG;
 	resize(f, range.l_start);
 	f->mtime = f->ctime = (timespec32_t){ .tv_sec = gethrestime_sec() };
+	port_file_changed(f->name, FILE_MODIFIED | FILE_TRUNC);
 	return 0;
 }
 
@@ -349,6 +352,19 @@ now(void)
 	return (timespec32_t){ .tv_sec = gethrestime_sec() };
 }
 
+/* Only direct children change the watched directory. Writing an
+ * existing file changes that file alone. */
+static void
+entry_changed(const char *path)
+{
+	if (!have_tmp || strncmp(path, TEMP, sizeof (TEMP) - 1) ||
+	    strchr(path + sizeof (TEMP) - 1, '/'))
+		return;
+	ramfile_t *dir = find_node("/tmp");
+	dir->mtime = dir->ctime = now();
+	port_file_changed("/tmp", FILE_MODIFIED);
+}
+
 int
 ram_touch(ramfile_t *f, uint32_t addr)
 {
@@ -380,8 +396,10 @@ ram_touch(ramfile_t *f, uint32_t addr)
 	}
 	if (times[0].tv_nsec != UTIME_OMIT)
 		f->atime = times[0];
-	if (times[1].tv_nsec != UTIME_OMIT)
+	if (times[1].tv_nsec != UTIME_OMIT) {
 		f->mtime = times[1];
+		port_file_changed(f->name, FILE_MODIFIED);
+	}
 	if (times[0].tv_nsec != UTIME_OMIT || times[1].tv_nsec != UTIME_OMIT)
 		f->ctime = stamp;
 	return 0;
@@ -435,6 +453,7 @@ ram_open(const char *name, int flags, int mode, ramfile_t **handle)
 		f->mode = S_IFREG | (mode & 0777 & ~PTOU(curproc)->u_cmask);
 		bcopy(name, f->name, strlen(name) + 1);
 		f->size = f->contiguous = 0;
+		entry_changed(name);
 	} else if ((flags & O_CREAT) && (flags & O_EXCL)) {
 		return EEXIST;
 	}
@@ -446,6 +465,7 @@ ram_open(const char *name, int flags, int mode, ramfile_t **handle)
 	} else if (flags & O_TRUNC) {
 		resize(f, 0);
 		f->mtime = f->ctime = now();
+		port_file_changed(f->name, FILE_MODIFIED | FILE_TRUNC);
 	}
 	f->refs++;
 	*handle = f;
@@ -579,6 +599,7 @@ ram_rmdir(const char *path)
 	for (unsigned i = 0; i < NODE_COUNT; i++)
 		if (child_name(path, nodes[i].name))
 			return ENOTEMPTY;
+	entry_changed(path);
 	remove_name(dir);
 	return 0;
 }
@@ -649,10 +670,17 @@ ram_remove(const char *path, const char *dest)
 			return EISDIR;
 		if (old == f)
 			return 0;
-		if (old)
+		port_file_changed(f->name, FILE_RENAME_FROM);
+		if (old) {
+			port_file_changed(old->name, FILE_RENAME_TO);
 			remove_name(old);
+		}
+		entry_changed(f->name);
+		entry_changed(dest);
 		bcopy(dest, f->name, strlen(dest) + 1);
 	} else {
+		port_file_changed(f->name, FILE_DELETE);
+		entry_changed(f->name);
 		remove_name(f);
 	}
 	return 0;
@@ -716,8 +744,11 @@ ram_io(ramfile_t *f, int writing, size_t *off, uint32_t ptr, size_t len)
 {
 	size_t start = *off;
 	int n = transfer(f, writing, off, ptr, len, NULL);
-	if (writing && n > 0 && start <= f->contiguous && *off > f->contiguous)
-		f->contiguous = *off;
+	if (writing && n > 0) {
+		if (start <= f->contiguous && *off > f->contiguous)
+			f->contiguous = *off;
+		port_file_changed(f->name, FILE_MODIFIED);
+	}
 	return n;
 }
 

@@ -44,6 +44,7 @@ static struct child_slot {
 	unsigned completion;
 	struct pipe_end *fifo;
 	struct devpoll *listener;
+	uint64_t file_sequence;
 	k_sigset_t saved_mask;
 	short poll_events;
 } slots[BOOT_CHILDREN + 1];
@@ -447,11 +448,12 @@ int
 park_listener(unsigned fd)
 {
 	struct child_slot *slot = &slots[boot_slot];
-	struct devpoll *p = fd_devpoll(fd);
+	struct devpoll *p = fd == UINT32_MAX ? sleeping_listener() : fd_devpoll(fd);
 	if (!boot_slot || slot->parked || !suspended[slot->parent].lwp ||
 	    !p || !devpoll_listener(p))
 		return -EINVAL;
 	slot->listener = p;
+	slot->file_sequence = port_file_sequence();
 	slot->parked = PARK_POLL;
 	save_current();
 	resume_process(slot->parent);
@@ -463,7 +465,8 @@ int
 listener_ready(pid_t pid)
 {
 	unsigned i = wait_slot(pid, PARK_POLL);
-	return i && devpoll_ready(slots[i].listener);
+	return i && (slots[i].file_sequence != port_file_sequence() ||
+	    devpoll_ready(slots[i].listener));
 }
 
 __attribute__((export_name("resumeListener")))

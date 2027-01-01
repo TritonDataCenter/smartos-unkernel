@@ -237,6 +237,20 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
             vm.result32(committed ? 0 : sp);
         } else vm.doorFrame(sp);
     }
+    function parkListener(fd) {
+        if (sys.parkListener(fd)) return false;
+        // Keep pipe workers with the listener across the transition
+        // from init to the inspection shell.
+        const workers = new Map();
+        for (const [id, child] of suspended) {
+            if (child.owner !== parent.pid) continue;
+            workers.set(id, child);
+            suspended.delete(id);
+        }
+        waiters.set(parent.pid, {vm, app, linker, fds, mappings, references, workers, listener: true});
+        restoreParent();
+        return true;
+    }
     function runWaiter() {
         const now = sys.monotonic();
         for (const [pid, job] of waiters) {
@@ -251,7 +265,10 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
             runtime.vm = vm = job.vm;
             ({app, linker, fds, mappings, references} = job);
             if (job.listener || job.supervisor) {
-                if (job.listener) sys.resumeListener(pid);
+                if (job.listener) {
+                    sys.resumeListener(pid);
+                    for (const [id, child] of job.workers) suspended.set(id, child);
+                }
                 else sys.resumeSupervisor(pid);
                 retry = true;
                 return;
@@ -691,9 +708,10 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
             vm.result32(rc);
         } else if (park && event === 256 && vm.ax() === 77n && !args[0]) {
             const from = Number(sys.identity(164));
-            const to = await park(args[2], args[1], Boolean(caller));
+            const to = await park(args[2], args[1], caller ? 1 : parent?.listener ? 2 : 0);
             if (to === -11) {
                 if (!caller) {
+                    if (parent?.listener && parkListener(-1)) continue;
                     if (!args[1] && parkDoor()) continue;
                     break;
                 }
@@ -799,6 +817,11 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
             if (pid > 0) dispatchDoor(pid, true);
             else vm.result32(pid);
         } else if (sys?.identity && event === 256 && processCall(vm, sys, args, TOP, STACK)) {
+            continue;
+        } else if (!caller && parent && !app.wide && event === 256 && vm.ax() === 182n &&
+            args[0] === 5 && !args[5] && await blockProcess()) {
+            // A file watcher can rearm and block in port_get while its
+            // stdin peer sleeps. Retry when the producer gets a turn.
             continue;
         } else if (parent && event === 256 && (vm.ax() === 29n ||
             (vm.ax() === 96n && args[0]) ||
@@ -924,11 +947,7 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
                 if (!caller && nextChild()?.delay === 0n && await blockProcess()) continue;
                 const inspect = (initTrace || parent?.listener) && !runtime?.network && !caller;
                 const to = await promising(sys.waitDevpoll)(args[0], args[2], inspect);
-                if (inspect && to === -11 && parent && !sys.parkListener(args[0])) {
-                    waiters.set(parent.pid, {vm, app, linker, fds, mappings, references, listener: true});
-                    restoreParent();
-                    continue;
-                }
+                if (inspect && to === -11 && parent && parkListener(args[0])) continue;
                 if (inspect && to === -62) {
                     pollStop = execs.findLast(e => e.pid === parent?.pid)?.name ?? argv[0];
                     break;
