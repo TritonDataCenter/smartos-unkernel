@@ -176,6 +176,56 @@ test('External TCP is opt-in and a failed copyout preserves queued bytes across 
     await run(runtime);
 });
 
+test('a TCP burst can cross the staging buffer without losing a read edge', pi, async () => {
+    const {vm} = guest(cpu);
+    const page = new Uint8Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
+    const words = new Uint32Array(page.buffer, page.byteOffset, 1024);
+    for (let addr = 8192; addr < 40960; addr += 4096)
+        assert.ok(vm.map(BigInt(addr), 6));
+    page.set([2, 0, 1, 187, 192, 0, 2, 7]);
+    page.set(new TextEncoder().encode('/dev/poll\0'), 32);
+    let next = 0, end = 49153;
+    const network = {
+        open() { return 0; },
+        events() { return next < end ? 5 : 4; },
+        recv(id, dst, peek) {
+            if (next === end) return -11;
+            const n = Math.min(end - next, dst.length);
+            for (let i = 0; i < n; i++) dst[i] = (next + i) % 251;
+            if (!peek) next += n;
+            return n;
+        },
+        close() {}
+    };
+    await run({vm, network, enter({socketCall: sock, fileCall: file}) {
+        const fd = sock(230, 2, 0x100002, 6);
+        assert.equal(sock(235, fd, 4096, 16), 0);
+        const poll = file(5, 4128, 2);
+        assert.equal(file(54, poll, 0xd004, 0), 0);
+        words.set([fd, 0x2001, 72, 0], 16);
+        assert.equal(file(4, poll, 4160, 16), 16);
+        words.set([4608, 1, 0], 64);
+        const query = () => file(54, poll, 0xd001, 4352);
+        assert.equal(query(), 1);
+        assert.equal(sock(237, fd, 8192, 8192, 2), 8192);
+        assert.equal(next, 0);
+        assert.equal(sock(237, fd, 8192, 32768, 0), 32768);
+        assert.equal(vm.load8(40959), 32767 % 251);
+        assert.equal(query(), 0);
+        assert.equal(file(3, fd, 8192, 32768), 16385);
+        assert.equal(next, end);
+        assert.equal(file(3, fd, 8192, 32768), -11);
+        end += 32768;
+        assert.equal(query(), 1);
+        // A fault in a later chunk cannot consume it or replay the prefix.
+        assert.equal(file(3, fd, 24576, 32768), 16384);
+        assert.equal(end - next, 16384);
+        assert.equal(file(3, fd, 8192, 32768), 16384);
+        assert.equal(next, end);
+        assert.equal(file(6, fd), 0);
+    }});
+});
+
 test('amd64 TCP bind, accept and writev reject high pointers before narrowing', () => {
     for (const [op, ptr] of [[232, 1], [234, 1], [234, 2], [122, 1]]) {
         const vm = {ax: () => BigInt(op), arg64: i => i === ptr ? 0x100001000n : 0n};

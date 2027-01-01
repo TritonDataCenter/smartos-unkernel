@@ -29,7 +29,10 @@ external UDP, external ICMP, or Tailscale. The relay controls which hosts
 and ports are reachable. Wisp v1 has no connect acknowledgement or TCP
 half-close. Refusals arrive as socket errors after connect. The client
 limits each worker to 16 streams, 1 MiB of queued input per stream and
-15 seconds per blocking wait. A relay must enforce its own destination,
+15 seconds per blocking wait. A guest read can consume several 16 KiB
+chunks of queued data. This lets edge-triggered clients drain a burst
+before waiting for another read notification. Peeking leaves the stream
+unchanged. A relay must enforce its own destination,
 address, origin and resource policies.
 
 Run the local tests with PI set to an unpacked boot_archive. These use a

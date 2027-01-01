@@ -210,17 +210,36 @@ tcp_call(struct tcp_stream *s, int *access, int op, uint32_t buf, uint32_t len,
 	void *ptr = (void *)(uintptr_t)buf;
 	if (s->local)
 		return local_tcp_io(s->local, send, ptr, len, flags & MSG_PEEK);
-	len = MIN(len, sizeof (data));
-	if (send && copyin(ptr, data, len))
-		return -EFAULT;
-	int n = transport(send ? SEND : PEEK, s->id, data, len);
-	if (n == -EAGAIN && !(*access & (O_NONBLOCK | O_NDELAY)) && !(flags & MSG_DONTWAIT))
-		return TCP_WAIT;
-	if (!send && n > 0) {
-		if (copyout(data, ptr, n))
+	int block = !(*access & (O_NONBLOCK | O_NDELAY)) && !(flags & MSG_DONTWAIT);
+	if (send) {
+		len = MIN(len, sizeof (data));
+		if (copyin(ptr, data, len))
 			return -EFAULT;
-		if (!(flags & MSG_PEEK))
-			return transport(CONSUME, s->id, data, n);
+		int n = transport(SEND, s->id, data, len);
+		return n == -EAGAIN && block ? TCP_WAIT : n;
 	}
-	return n;
+
+	/* An edge-triggered client can treat a short read as a drained
+	 * socket. Do not expose the kernel bounce buffer as a short read. */
+	unsigned done = 0;
+	len = MIN(len, INT32_MAX);
+	while (done < len) {
+		unsigned chunk = MIN(len - done, sizeof (data));
+		int n = transport(PEEK, s->id, data, chunk);
+		if (n <= 0) {
+			if (done)
+				break;
+			return n == -EAGAIN && block ? TCP_WAIT : n;
+		}
+		if (copyout(data, (char *)ptr + done, n))
+			return done ? (int)done : -EFAULT;
+		if (flags & MSG_PEEK)
+			return n;
+		if (transport(CONSUME, s->id, data, n) != n)
+			return done ? (int)done : -EIO;
+		done += n;
+		if ((unsigned)n < chunk)
+			break;
+	}
+	return done;
 }
