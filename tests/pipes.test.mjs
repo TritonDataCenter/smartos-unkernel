@@ -30,15 +30,93 @@ test('the guest cat and wc pipeline preserves a multi-page file twice through th
     assert.ok(size > 4096 && piped === size * 2, result.output);
 });
 
+test('three guest processes stream more than twice the pipe capacity without truncation', pi, async () => {
+    const path = '/lib/libc.so.1';
+    const runtime = guest(cpu, undefined, ['/sbin/sh', '-c',
+        `/usr/bin/wc -c < ${path}; /usr/bin/cat ${path} ${path} | /usr/bin/cat | /usr/bin/wc -c; ` +
+        `/usr/bin/cat ${path} | /usr/bin/cmp ${path} -`]);
+    runtime.mountUsr = true;
+    const {result} = await run(runtime);
+    assert.equal(result.exitCode, 0, result.output);
+    assert.deepEqual(result.failures, []);
+    assert.ok(result.children.every(({code}) => code === 0), result.output);
+    const [size, piped] = result.output.trim().split(/\s+/).map(Number);
+    assert.ok(size > 1024 * 1024 && piped === size * 2, result.output);
+});
+
+test('an early reader close releases an unbounded writer and preserves the last status', pi, async () => {
+    const commands = ['/usr/bin/yes | /usr/bin/head -n 2', 'print status=$?', 'exit'];
+    const runtime = guest(cpu, undefined, ['/sbin/sh', '-i', '-p'], () => commands.shift());
+    runtime.mountUsr = true;
+    const {result} = await run(runtime);
+    assert.equal(result.exitCode, 0, result.output);
+    assert.deepEqual(result.failures, []);
+    assert.match(result.output, /\ny\ny\n/);
+    assert.match(result.output, /\nstatus=0\n/);
+    assert.equal(result.children.length, 2);
+    assert.equal(result.children[0].code, 0);
+    assert.notEqual(result.children[1].code, 0);
+});
+
+for (const target of ['reader', 'resumed writer']) {
+    test(`interrupting a pipeline in the ${target} reclaims all children`, pi, async () => {
+        const commands = ['/usr/bin/cat /lib/libc.so.1 | /usr/bin/cat | /usr/bin/wc -c',
+            'print status=$?', 'exit'];
+        let reading = false;
+        const runtime = guest(cpu, (event, call, args) => {
+            if (event !== 256) return;
+            const pid = Number(runtime.kernel.identity(20) & 0xffffffffn);
+            if (call === 3 && args[0] === 0 && pid === 4) reading = true;
+            if (reading && pid === (target === 'reader' ? 4 : 2)) runtime.interrupted = true;
+        }, ['/sbin/sh', '-i', '-p'], () => commands.shift());
+        runtime.mountUsr = true;
+        const {result} = await run(runtime);
+        assert.equal(result.exitCode, 0, result.output);
+        assert.deepEqual(result.failures, []);
+        assert.deepEqual(result.children.map(child => child.code), [130, 130, 130]);
+        assert.match(result.output, /\^C\n[\s\S]*\nstatus=130\n/);
+        assert.equal(runtime.kernel.wait32(7, 0, 0, 1), -10); // P_ALL, ECHILD
+    });
+}
+
+test('only the parent can resume a blocked child, and waitid respects WNOHANG', pi, async () => {
+    const {vm} = guest(cpu);
+    const base = 4096;
+    const page = new Uint8Array(vm.memory.buffer, Number(vm.map(BigInt(base), 6)), 4096);
+    await run({vm, enter(sys) {
+        assert.equal(sys.fork32(0, 0), 2);
+        assert.equal(sys.yieldChild(), 0);
+        assert.equal(sys.wait32(0, 2, base, 1), -11); // wake the child
+        page.fill(255);
+        assert.equal(sys.wait32(0, 2, base, 1 | 64), 0);
+        assert.equal(page[0], 0);
+        assert.equal(sys.fork32(0, 0), 3);
+        assert.equal(sys.resumeChild(2), -10);
+        sys.finishChild(3);
+        assert.equal(sys.wait32(0, 3, base, 1), 0);
+        assert.equal(sys.resumeChild(2), 0);
+        sys.finishChild(2);
+        assert.equal(sys.wait32(0, 2, base, 1), 0);
+        assert.equal(sys.resumeChild(2), -10);
+    }});
+});
+
 test('pipe preserves bytes across wrap, atomic writes, copy faults and final close', pi, async () => {
     const {vm} = guest(cpu);
     const base = 4096;
     const page = new Uint8Array(vm.memory.buffer, Number(vm.map(BigInt(base), 6)), 4096);
     vm.map(8192n, 6);
     const data = new DataView(page.buffer, page.byteOffset, page.length);
-    await run({vm, enter({fileCall: file, pollFiles: poll}) {
+    await run({vm, enter({fileCall: file, pollFiles: poll, blockingPipe}) {
         assert.equal(file(42, base, 0), 0);
         const a = data.getUint32(0, true), b = data.getUint32(4, true);
+        assert.equal(blockingPipe(a), 1);
+        assert.equal(file(62, a, 4, 0x80), 0); // F_SETFL, O_NONBLOCK
+        assert.equal(blockingPipe(a), 0);
+        assert.equal(file(62, a, 4, 4), 0); // O_NDELAY
+        assert.equal(blockingPipe(a), 0);
+        assert.equal(file(62, a, 4, 0), 0);
+        assert.equal(blockingPipe(a), 1);
         assert.equal(file(118, a, 6), 5120); // fpathconf(_PC_PIPE_BUF)
         const writable = () => {
             data.setInt32(0, a, true);

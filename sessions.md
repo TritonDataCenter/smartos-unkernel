@@ -35,8 +35,10 @@ PI=/path/to/boot_archive node --experimental-wasm-jspi --test tests/sessions.tes
 
 ## Shell pipelines
 
-The worker runs each child before resuming its parent. Each pipe direction
-can buffer up to 1 MiB while the reader waits. Queues allocate 16 KiB chunks
+The shell worker runs one process at a time. A child that fills a pipe can
+yield to its parent so the shell can start the next stage. Empty reads,
+full writes and blocking waits give other stages a turn. Each direction
+can buffer up to 1 MiB at a time. Queues allocate 16 KiB chunks
 from the guest heap on demand and release them when the receiving end closes.
 A read advances a ring cursor without shifting the remaining data. Local
 socket pairs share the same queues.
@@ -46,14 +48,20 @@ distinguish standard input from standard output. Try these commands in the
 guest. The second count should be twice the first.
 
 ```sh
-/usr/bin/wc -c < /usr/bin/sysinfo
-/usr/bin/cat /usr/bin/sysinfo /usr/bin/sysinfo | /usr/bin/cat | /usr/bin/wc -c
+/usr/bin/wc -c < /lib/libc.so.1
+/usr/bin/cat /lib/libc.so.1 /lib/libc.so.1 | /usr/bin/cat | /usr/bin/wc -c
 ```
 
 Writes up to the illumos `PIPE_BUF` of 5120 bytes are atomic. Larger writes
-can be short. A full queue returns `EAGAIN` because the worker cannot yet
-schedule the reader alongside the producer. Larger pipelines still risk
-truncation if the writer ignores that error.
+can be short. The worker retries only calls that transferred no bytes.
+Nonblocking descriptors return immediately. A writer sees a broken pipe
+when the last reader closes. Ctrl+C stops the foreground pipeline and
+returns to the shell.
+
+This is cooperative scheduling for blocking pipe reads, writes and
+`waitid`. It does not time-slice CPU-bound jobs, provide general background
+job control or schedule network sockets. A deadlocked pipeline with no
+runnable peer can still get `EAGAIN`.
 
 Run the guest pipeline and queue boundary checks after `make all`.
 

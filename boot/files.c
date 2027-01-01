@@ -234,6 +234,14 @@ fd_door(unsigned fd)
 	return valid(fd) ? files[fd]->door : NULL;
 }
 
+__attribute__((export_name("blockingPipe")))
+int
+blocking_pipe(unsigned fd)
+{
+	return valid(fd) && files[fd]->pipe &&
+	    !(files[fd]->access & (O_NONBLOCK | O_NDELAY));
+}
+
 struct pipe_end *
 fd_pipe(unsigned fd)
 {

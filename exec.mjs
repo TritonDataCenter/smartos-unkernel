@@ -108,14 +108,64 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
     const waitTimer = sys?.waitTimer && promising(sys.waitTimer);
     const park = sys?.park && promising(sys.park);
     const failures = [];
-    function exitChild(code) {
-        children.push({pid: parent.pid, code});
-        releaseMappings();
-        sys.finishChild(code);
+    // Park a child at a blocking pipe syscall. Its parent can now create
+    // the next stage. waitid and empty reads hand control back to writers.
+    // Only retry a syscall that made no progress. Its registers still
+    // contain the original arguments, with the PC past the trap.
+    const suspended = new Map(), stalled = new Set();
+    let retry = false;
+    function restoreParent() {
         runtime.vm = vm = parent.vm;
         ({app, linker, fds, mappings} = parent);
-        vm.pair32(BigInt(parent.pid));
+        retry = Boolean(parent.retry);
+        if (!retry) vm.pair32(BigInt(parent.pid));
         parent = parent.previous;
+    }
+    function resumeChild(pid) {
+        const child = suspended.get(pid);
+        if (sys.resumeChild(pid)) throw Error('Cannot resume pipeline child');
+        suspended.delete(pid);
+        parent = {previous: parent, vm, app, linker, fds, pid, mappings, retry: true};
+        runtime.vm = vm = child.vm;
+        ({app, linker, fds, mappings} = child);
+        retry = true;
+    }
+    function blockProcess() {
+        const self = parent?.pid ?? rootPid;
+        stalled.add(self);
+        for (const [pid, child] of suspended) {
+            if (child.owner === self && !stalled.has(pid)) {
+                resumeChild(pid);
+                return true;
+            }
+        }
+        if (!parent || sys.yieldChild()) return false;
+        const owner = parent.previous?.pid ?? rootPid;
+        suspended.set(self, {owner, vm, app, linker, fds, mappings});
+        restoreParent();
+        return true;
+    }
+    // A shell may leave a reader behind when interrupted or exiting.
+    // Close its descriptors and release its address space before freeing
+    // the owning process. The kernel unwinds children in the same order.
+    function discardChildren(code = -1) {
+        // Cleanup must preserve a fork return pair already installed for
+        // the parent. It is not necessarily blocked at a syscall.
+        const pending = retry;
+        const self = parent?.pid ?? rootPid;
+        for (const [pid, child] of suspended) {
+            if (child.owner !== self) continue;
+            resumeChild(pid);
+            exitChild(code);
+        }
+        retry = pending;
+    }
+    function exitChild(code) {
+        discardChildren();
+        if (code >= 0) children.push({pid: parent.pid, code});
+        releaseMappings();
+        sys.finishChild(code);
+        restoreParent();
     }
     function notice(text) {
         const bytes = new TextEncoder().encode(text);
@@ -143,22 +193,29 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
         runtime.pause = ns => runtime.onPause(ns, consoleText(sys));
     for (let step = 0; step <= dispatchLimit; step++) {
         if (readLine && runtime) {
-            runtime.canStop = Boolean(parent && !caller);
+            runtime.canStop = Boolean((parent || suspended.size) && !caller);
             if (runtime.interrupted && runtime.canStop) {
                 runtime.interrupted = false;
                 notice('^C\n');
-                do { exitChild(130); } while (parent);
+                while (parent) exitChild(130);
+                discardChildren(130);
                 runtime.canStop = false;
             }
         }
-        const error = sys?.parkError?.();
-        if (error === 1) vm.pair32(62n << 32n);
-        else if (error) vm.result32(error);
-        const before = vm.count();
-        const start = sys?.userTime && sys.monotonic();
-        event = vm.runPair ? vm.runPair(sys, 1_000_000) : vm.run(1_000_000);
-        if (sys?.userTime) sys.userTime(sys.monotonic() - start);
-        instructions += vm.count() - before;
+        if (retry) {
+            retry = false;
+            event = 256;
+        } else {
+            stalled.clear();
+            const error = sys?.parkError?.();
+            if (error === 1) vm.pair32(62n << 32n);
+            else if (error) vm.result32(error);
+            const before = vm.count();
+            const start = sys?.userTime && sys.monotonic();
+            event = vm.runPair ? vm.runPair(sys, 1_000_000) : vm.run(1_000_000);
+            if (sys?.userTime) sys.userTime(sys.monotonic() - start);
+            instructions += vm.count() - before;
+        }
         args = event !== 256 ? [] : app.wide ? amd64Args(vm) :
             Array.from({length: 6}, (_, i) => Number(vm.arg32(i)));
         if (!args) {
@@ -435,6 +492,10 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
             }
             if (result === -62) vm.pair32(62n << 32n);
             else vm.result32(result);
+        } else if (suspended.size && !caller && event === 256 && vm.ax() === 107n) {
+            const result = sys.wait32(...args);
+            if (result === -11 && blockProcess()) continue;
+            vm.result32(result);
         } else if (sys?.identity && event === 256 && processCall(vm, sys, args, TOP, STACK)) {
             continue;
         } else if (parent && event === 256 && (vm.ax() === 29n ||
@@ -450,12 +511,9 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
             }
             // All server LWPs are waiting. Keep this process resident and
             // resume its launcher at the original fork1 syscall.
-            if (sys.parkServer()) break;
+            if (suspended.size || sys.parkServer()) break;
             servers.set(parent.pid, {vm, app, linker, fds, args, mappings});
-            runtime.vm = vm = parent.vm;
-            ({app, linker, fds, mappings} = parent);
-            vm.pair32(BigInt(parent.pid));
-            parent = parent.previous;
+            restoreParent();
         } else if (sys?.mapObject && event === 256 && vm.ax() === 127n) {
             const result = sys.mapObject(...args);
             if (!result) objects.push(fds.get(args[0]));
@@ -504,6 +562,9 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
                 (args[3] ? -48 : sys.pollFiles(args[0], args[1], Boolean(args[2] || timedBySignal))) :
                 sys.fileCall(fdCall, ...params);
             let result = invoke();
+            if (result === -11 && !caller && (call === 3 || call === 4) &&
+                (runtime?.mountUsr || readLine) && sys.blockingPipe(args[0]) && blockProcess())
+                continue;
             if (result === tcpWait) {
                 vm.result32(await retryStream(runtime, invoke, call === 183, args[2], app.wide));
                 continue;
@@ -596,15 +657,20 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
         }
     }
     const path = event === 256 && vm.ax() === 209n ? readPath(vm, args[0]) : undefined;
-    if (caller) sys.abortCall();
-    for (let saved = parent; saved; saved = saved.previous) {
-        sys.finishChild(-1);
-        runtime.vm = saved.vm;
-    }
     const output = consoleText(sys);
-    return {program: argv[0], failures, limit, doorCalls, deferred, pid: caller?.pid ?? parent?.pid ?? rootPid, children, execs, attachments, servers: [...servers.keys()], socketRequests, exitCode, output, path, paths, opens, objects, args, queries, mappings, interpreter: app.interp, entry: linker.entry, clocks, event,
+    const result = {program: argv[0], failures, limit, doorCalls, deferred, pid: caller?.pid ?? parent?.pid ?? rootPid, children, execs, attachments, servers: [...servers.keys()], socketRequests, exitCode, output, path, paths, opens, objects, args, queries, mappings, interpreter: app.interp, entry: linker.entry, clocks, event,
         pc: Number(vm.pc()), eax: Number(vm.ax()), fault: event === 2 ? Number(vm.fault()) : undefined,
         instructions: Number(instructions)};
+    // Preserve the stopped VM's diagnostics while unwinding every active
+    // and suspended child, even at instruction and dispatch limits.
+    if (caller) {
+        sys.abortCall();
+        ({vm, app, linker, fds, mappings} = caller);
+        runtime.vm = vm;
+    }
+    while (parent) exitChild(-1);
+    discardChildren();
+    return result;
 }
 
 export function describe(result) {

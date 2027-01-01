@@ -46,8 +46,10 @@ test environment in [performance notes](PERFORMANCE.md).
 - [x] Reproduce and fix silent truncation of multi-page pipelines within the
   [1 MiB queue limit](sessions.md#shell-pipelines). Compare
   byte counts and content with the input and test limits explicitly.
-- [ ] Schedule producers and consumers concurrently. Exercise a pipeline
-  larger than its buffer, background jobs, signals and child cleanup.
+- [x] Schedule foreground producers and consumers concurrently. Verify content
+  beyond the buffer limit, early close, interruption and child cleanup.
+- [ ] Run background jobs while the prompt remains available. Test signals
+  and child cleanup.
 - [ ] Give each terminal tab its own PTY in the same guest. Run `prstat`
   in one while using `ps` in another. Test resize and job control.
 - [ ] Start init and SMF with a writable repository. Check `svcs -xv`,

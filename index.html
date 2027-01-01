@@ -168,6 +168,7 @@ ping ::1</pre></section>
 </section>
 <section id="changes" hidden><h2>What’s new</h2>
 <h3>January 1, 2027</h3>
+<p><strong>Streaming pipelines.</strong> Commands now take turns reading and writing when a pipe fills. Try <code>cat /lib/libc.so.1 | wc -c</code>. Stop or Ctrl+C interrupts the foreground pipeline.</p>
 <p><strong>Guest HTTP preview.</strong> At the shell prompt, open Settings → Network and choose Prepare preview. Press Enter to serve a page with SmartOS netcat and see it in the Preview tab.</p>
 <p><strong>Writable clones.</strong> Once you have a snapshot named first, run <code>zvolctl clone first dev</code>. List origins with <code>zvolctl clones</code> and write to your copy with <code>zvolctl -c dev write 0 hello</code>. Clones retain their origin and cannot yet be deleted.</p>
 <p><strong>Disk backups.</strong> Settings → Storage shows browser usage. Export a detached disk and import it as a separate copy without replacing the original.</p>

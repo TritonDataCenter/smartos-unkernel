@@ -1,4 +1,4 @@
-/* Run each fork child before resuming the parent. The worker owns one
+/* Start a fork child before resuming the parent. The worker owns one
  * active LWP at a time. Address spaces are separate kwemu instances. */
 #include <sys/param.h>
 #include <sys/systm.h>
@@ -31,7 +31,7 @@ static struct child_slot {
 	proc_t process;
 	klwp_t lwp;
 	unsigned parent;
-	int parked, notify_parent;
+	int parked, notify_parent, yielded;
 } slots[BOOT_CHILDREN + 1];
 
 static struct activation {
@@ -112,6 +112,47 @@ resume_process(unsigned index)
 	s->lwp = NULL;
 }
 
+/* Only a blocked pipeline child can be resumed by its direct parent.
+ * Door servers keep their separate, synchronous dispatch protocol. */
+static int
+yielded(proc_t *p)
+{
+	for (unsigned i = 1; i <= BOOT_CHILDREN; i++)
+		if (p == &slots[i].process)
+			return slots[i].yielded;
+	return 0;
+}
+
+__attribute__((export_name("yieldChild")))
+int
+yield_child(void)
+{
+	struct child_slot *slot = &slots[boot_slot];
+	if (!boot_slot || slot->parked || !suspended[slot->parent].lwp)
+		return -EINVAL;
+	slot->yielded = 1;
+	save_current();
+	resume_process(slot->parent);
+	return 0;
+}
+
+__attribute__((export_name("resumeChild")))
+int
+resume_child(pid_t pid)
+{
+	for (unsigned i = 1; i <= BOOT_CHILDREN; i++) {
+		struct child_slot *slot = &slots[i];
+		if (slot->yielded && slot->parent == boot_slot &&
+		    slot->id.pid_id == pid && suspended[i].lwp) {
+			slot->yielded = 0;
+			save_current();
+			resume_process(i);
+			return 0;
+		}
+	}
+	return -ECHILD;
+}
+
 __attribute__((export_name("fork32")))
 int
 fork32(int op, unsigned flags)
@@ -128,7 +169,8 @@ fork32(int op, unsigned flags)
 			break;
 	}
 	if (index > BOOT_CHILDREN || last_pid >= 32767 ||
-	    (parent->p_child && parent->p_child->p_stat != SZOMB))
+	    (parent->p_child && parent->p_child->p_stat != SZOMB &&
+	    !yielded(parent->p_child)))
 		return -EAGAIN;
 	struct child_slot *slot = &slots[index];
 	bzero(slot, sizeof (*slot));
@@ -235,24 +277,32 @@ wait32(int type, int pid, uint32_t addr, int flags)
 	proc_t *p = curproc->p_child;
 	if ((flags & ~WOPTMASK) || !(flags & WEXITED))
 		return -EINVAL;
-	for (; p; p = p->p_sibling)
-		if (p->p_stat == SZOMB && (type == P_ALL ||
-		    (type == P_PID && pid == p->p_pid) ||
-		    (type == P_PGID && pid == p->p_pgrp)))
+	int pending = 0;
+	for (; p; p = p->p_sibling) {
+		if (type != P_ALL && !(type == P_PID && pid == p->p_pid) &&
+		    !(type == P_PGID && pid == p->p_pgrp))
+			continue;
+		if (p->p_stat == SZOMB)
 			break;
-	if (!p)
+		pending |= yielded(p);
+	}
+	if (!p && !pending)
 		return -ECHILD;
+	if (!p && !(flags & WNOHANG))
+		return -EAGAIN;
 	siginfo32_t info = {0};
 	siginfo_t native = {0};
-	native.si_signo = info.si_signo = SIGCLD;
-	native.si_code = info.si_code = CLD_EXITED;
-	native.si_pid = info.si_pid = p->p_pid;
-	native.si_status = info.si_status = p->p_wdata;
+	if (p) {
+		native.si_signo = info.si_signo = SIGCLD;
+		native.si_code = info.si_code = CLD_EXITED;
+		native.si_pid = info.si_pid = p->p_pid;
+		native.si_status = info.si_status = p->p_wdata;
+	}
 	void *out = (void *)(uintptr_t)addr;
 	if (curproc->p_model == DATAMODEL_LP64 ?
 	    copyout(&native, out, sizeof (native)) : copyout(&info, out, sizeof (info)))
 		return -EFAULT;
-	if (!(flags & WNOWAIT)) {
+	if (p && !(flags & WNOWAIT)) {
 		/* Include already-reaped descendants once, as in exit.c. */
 		curproc->p_cutime += NSEC_TO_TICK(p->p_acct[LMS_USER]) + p->p_cutime;
 		curproc->p_cstime += NSEC_TO_TICK(p->p_acct[LMS_SYSTEM]) + p->p_cstime;
