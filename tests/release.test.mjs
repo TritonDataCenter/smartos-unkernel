@@ -2,6 +2,7 @@ import test from 'node:test';
 import {createHash} from 'node:crypto';
 import {createReadStream} from 'node:fs';
 import assert from 'node:assert/strict';
+import {archiveDigest} from '../desktop/boot-cache.mjs';
 import {rustTools} from '../rust-image.mjs';
 import {downloadRelease, official} from '../release.mjs';
 
@@ -52,6 +53,7 @@ test('the default download yields the locked Rust test archive', {skip: !testIma
     const image = await downloadRelease(signal, () => {}, () =>
         new Response(createReadStream(testImage, {highWaterMark: 131071})));
     assert.equal(image.size, 389120000);
+    assert.equal(await archiveDigest(image, signal), rustTools.archiveHash);
     const hash = createHash('sha256');
     for await (const bytes of image.stream()) hash.update(bytes);
     assert.equal(hash.digest('hex'), '9f018bb948fcf6393eae747fc7cf4eb896b567be928953cc7b0e417f13d62f7d');
@@ -74,6 +76,7 @@ test('extract the exact UFS image across uneven network chunks', {skip: !archive
     assert.equal(blocks, 53);
     assert.equal(gzip.digest('hex'), '8308a72c2730c7dd90201e756c271d68c3d4ff1b6d11098871f2151a97d82e80');
     assert.equal(image.size, 368640000);
+    assert.equal(await archiveDigest(image, signal), official.archiveHash);
     for await (const bytes of image.stream()) ufs.update(bytes);
     assert.equal(ufs.digest('hex'), '3292fc25b91a38ed27bac0ed00c16268ee897413f5c73fd64c33127c9aef20dc');
 });

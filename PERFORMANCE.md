@@ -112,3 +112,27 @@ metadata records for canonical paths under the mounted read-only /usr,
 with a 127-byte path limit. Each hit checks the full pathname. A stat
 that follows links never uses a cached symlink as the target. Dynamic
 files, mount crossings, missing names and longer paths use normal lookup.
+
+## Repeat visits with a saved image
+
+On macOS arm64, using Playwright 1.58, a persistent disposable profile,
+the January Rust image and the 128 MiB default, these are milliseconds
+from local page navigation to the first visible, enabled shell input.
+Each visit starts a new guest. No second image download is included.
+
+| Browser | Page-only hashing, three boots | Page plus two workers, three boots |
+| --- | --- | --- |
+| Chromium 145 | 2687, 2712, 2698 | 1584, 1603, 1612 |
+| WebKit 26 | 764, 603, 642 | 598, 453, 459 |
+
+Both builds verified the same 4 MiB blocks against the same digest.
+On Chromium, four concurrent page-thread digest requests took about
+98 ms in one sample. Four separate workers took about 26 ms once started.
+The browser build limits verification to three blocks in flight to bound
+temporary memory. These workers only check image bytes and do not add
+guest CPUs. Timings vary with browser load, storage and device.
+
+After `make site`, run `python3 tests/demo.py` and then
+`BROWSER=webkit python3 tests/demo.py` for the public download and repeat
+boot check. Each prints one automatic startup time. Use
+`NO_STORAGE=1 BROWSER=webkit python3 tests/demo.py` to check fallback.

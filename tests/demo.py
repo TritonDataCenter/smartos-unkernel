@@ -4,17 +4,29 @@ import os
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
+from tempfile import TemporaryDirectory
 from playwright.sync_api import expect, sync_playwright
 
 handler = partial(SimpleHTTPRequestHandler, directory="build/site")
-with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server, sync_playwright() as playwright:
+with TemporaryDirectory() as profile, ThreadingHTTPServer(("127.0.0.1", 0), handler) as server, sync_playwright() as playwright:
     Thread(target=server.serve_forever, daemon=True).start()
     try:
         engine = os.environ.get('BROWSER', 'chromium')
-        browser = playwright[engine].launch()
-        page = browser.new_page(viewport={"width": 375, "height": 740})
+        context = playwright[engine].launch_persistent_context(profile, viewport={"width": 375, "height": 740})
+        version = context.browser.version
+        page = context.new_page()
+        page.add_init_script("""new MutationObserver((_, observer) => {
+            const input = document.querySelector('#command');
+            if (input && !input.form.hidden && !input.disabled && !input.closest('[hidden]')) {
+                window.promptMs = Math.round(performance.now());
+                observer.disconnect();
+            }
+        }).observe(document, {attributes:true, subtree:true});""")
         requests = []
         page.on("request", lambda request: requests.append(request))
+        no_storage = os.environ.get("NO_STORAGE") == "1"
+        if no_storage:
+            page.add_init_script("Object.defineProperty(navigator, 'storage', {value: undefined})")
         page.goto(f"http://127.0.0.1:{server.server_port}/")
         demo = page.locator("#demo")
         expect(demo).to_be_in_viewport()
@@ -24,6 +36,8 @@ with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server, sync_playwright()
         news.click()
         notes = page.locator("#changes")
         expect(notes).to_be_visible()
+        expect(notes).to_contain_text("Start saved image")
+        expect(notes).to_contain_text("zvolctl snapshot first")
         expect(notes).to_contain_text("zvolctl create")
         expect(notes).to_contain_text("imgadm sources")
         expect(notes).to_contain_text("zpool upgrade -v")
@@ -120,7 +134,44 @@ with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server, sync_playwright()
         external = [r for r in requests if not r.url.startswith(local)]
         assert external and all(r.method == 'GET' and r.url ==
             'https://us-central.manta.mnx.io/nick.wilkens@mnxsolutions.com/public/try-smartos/experimental/smartos-browser-only-rust-tools-20270101-r2-9f018bb948fc.tgz' for r in external)
-        print(browser.version, 'verified release download, cancellation and shell commands')
-        browser.close()
+        if no_storage:
+            page.locator('#storage').click()
+            expect(page.locator('#cacheStatus')).to_contain_text('this session only')
+            expect(page.locator('#savedBoot')).to_be_hidden()
+            print(version, 'verified session-only boot with storage blocked')
+            context.close()
+            raise SystemExit(0)
+        # No repeat transfer, including when automatic startup is enabled.
+        requests.clear()
+        page.reload()
+        expect(demo).to_have_text("Start saved image")
+        page.locator('#official').check()
+        expect(demo).to_have_text("Download and start shell")
+        page.locator('#official').uncheck()
+        demo.click()
+        expect(command).to_be_focused(timeout=30000)
+        page.locator('#storage').click()
+        page.locator('#autoBoot').check()
+        page.locator('#done').click()
+        page.evaluate("sessionStorage.setItem('try-smartos.starting','1')")
+        page.reload()
+        expect(page.locator('#download')).to_contain_text('Startup was interrupted')
+        expect(demo).to_have_text("Start saved image")
+        expect(demo).to_be_enabled()
+        page.reload()
+        expect(command).to_be_focused(timeout=30000)
+        print(version, 'automatic startup (ms)', page.evaluate('window.promptMs'))
+        assert all(r.url.startswith(local) for r in requests)
+        page.locator('#storage').click()
+        page.locator('#removeBoot').click()
+        expect(page.locator('#cacheStatus')).to_contain_text('Saved image removed')
+        page.locator('#done').click()
+        command.fill('print still-running')
+        command.press('Enter')
+        expect(output).to_contain_text('\nstill-running\n')
+        page.reload()
+        expect(demo).to_have_text("Download and start shell")
+        print(version, 'verified cold and saved startup, cancellation and shell commands')
+        context.close()
     finally:
         server.shutdown()

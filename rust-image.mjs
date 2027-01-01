@@ -62,5 +62,6 @@ const hashes = [
 export const rustTools = {
     release: '20261227T152814Z',
     url: 'https://us-central.manta.mnx.io/nick.wilkens@mnxsolutions.com/public/try-smartos/experimental/smartos-browser-only-rust-tools-20270101-r2-9f018bb948fc.tgz',
+    archiveHash: '5c8284f056956da6e1f3bc77ab9fc79ae5b6ad25fb91b1909b3c6ab91aa2bf66',
     size: 233197547, start: 512, length: 389120000, hashes
 };

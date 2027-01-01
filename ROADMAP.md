@@ -20,10 +20,10 @@ test environment in [performance notes](PERFORMANCE.md).
 
 ### Startup and desktop
 
-- [ ] Reuse a verified public image after reload without another image
+- [x] Reuse a verified public image after reload without another image
   request. Test both pinned releases, cancellation, invalid data, denied
   storage and upgrades. Keep local images private and disk attachment explicit.
-- [ ] Offer automatic startup from a verified local copy, with a way back
+- [x] Offer automatic startup from a verified local copy, with a way back
   to the chooser after an interrupted boot. Measure navigation to a usable
   prompt on Chromium and WebKit. Target under two seconds on repeat visits.
 - [ ] Reduce cold-start transfer. Measure which blocks the shell touches

@@ -55,6 +55,7 @@
 <div class="actions"><button id="demo" class="primary">Download and start shell</button>
 <button id="cancel" hidden>Cancel</button></div>
 <div id="download" role="status"></div>
+<p>When space allows, this browser saves the unpacked image (up to 371 MiB). Manage it in Storage.</p>
 <p>Or open the shell with a trusted local <code>boot_archive</code>. Drop the unpacked file here or choose it below. It stays on this device.</p>
 <button id="pick">Choose boot archive…</button></div>
 </div>
@@ -102,6 +103,12 @@
 <section id="media" hidden><h2>Storage</h2>
 <p>The UFS boot image is read-only. Temporary files live in memory until the worker closes or restarts.</p>
 <h3>Boot archive</h3><p id="filename"></p>
+<p id="cacheStatus" role="status"></p>
+<div id="savedBoot" hidden>
+<label><input id="autoBoot" type="checkbox" autocomplete="off"> Start this saved image automatically on return</label>
+<button id="removeBoot">Remove saved image</button>
+<p>Only the boot image is saved. Each visit opens a fresh shell with no disk or network attached.</p>
+</div>
 <button id="change">Choose another image…</button>
 <h3>Data disk</h3>
 <label><input id="dataDisk" type="checkbox" autocomplete="off"> Attach the 4 GiB raw disk on next start</label>
@@ -144,6 +151,9 @@ ping ::1</pre></section>
 </section>
 <section id="changes" hidden><h2>What’s new</h2>
 <h3>January 1, 2027</h3>
+<p><strong>Faster repeat visits.</strong> Choose Start saved image to skip the download. Settings → Storage can open a fresh shell automatically or remove the saved copy.</p>
+<p><strong>Volume snapshots.</strong> On an existing ZFS volume, try <code>zvolctl snapshot first</code>, <code>zvolctl snapshots</code> and <code>zvolctl read 0 5 first</code>. Snapshots retain old data and cannot yet be deleted.</p>
+<p><strong>Shell and network.</strong> Pipes now buffer up to 1 MiB per direction. IPv4 TCP clients and listeners can communicate on <code>127.0.0.1</code> inside one guest. Background jobs are still pending.</p>
 <p><strong>Writable ZFS volume.</strong> In Storage, select the separate ZFS disk and start or reboot the shell. On a new disk, try these commands one at a time.</p>
 <pre>zvolctl create
 zvolctl write 0 hello

@@ -64,7 +64,8 @@ const hashes = [
     'eb4e7b20e5809532d9767edbd410d3a54e74f77eb42682ff5ef17d5418fffd81',
 ];
 
-export const official = {release, url, size, start, length, hashes};
+export const official = {release, url, size, start, length, hashes,
+    archiveHash: '0b180d1146ca14edddac36564d0286d58cb536a8afea9fee921329e6e61ec70a'};
 
 // Authenticate each block before it enters the decompressor. WebCrypto
 // needs contiguous input. Hashing smaller blocks avoids a second copy of

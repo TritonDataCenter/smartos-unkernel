@@ -1,6 +1,6 @@
 import {dataDisk, forgetDisk, limitHeap, directShell, heapSize, networkStatus, show, verbose, wispUrl} from './desktop/window.mjs';
 
-import {downloadRelease, official} from './release.mjs';
+import {checkSaved, localImage, publicImage} from './desktop/startup.mjs';
 
 const $ = id => document.getElementById(id);
 const input = document.querySelector('input[type=file]');
@@ -303,8 +303,9 @@ $('demo').onclick = async () => {
     markStartup(true);
     report('Connecting to SmartOS…');
     try {
-        const image = await downloadRelease(controller.signal, report, fetch,
-            $('official').checked ? official : undefined);
+        await cacheReady;
+        controller.signal.throwIfAborted();
+        const image = await publicImage(controller.signal, report);
         if (controller !== transfer) return;
         transfer = undefined;
         file = image;
@@ -319,6 +320,7 @@ function load(image) {
     if (!image) return;
     if (file) forgetDisk();
     file = image;
+    localImage();
     run(directShell());
 }
 input.onchange = () => { load(input.files[0]); input.value = ''; };
@@ -337,6 +339,8 @@ window.ondrop = event => {
     if (!document.querySelector('dialog').open) load(event.dataTransfer.files[0]);
 };
 run();
-if (markStartup(false)) {
+const interrupted = markStartup(false);
+const cacheReady = checkSaved(() => !interrupted && !transfer && !file && !document.querySelector('dialog').open);
+if (interrupted) {
     $('download').textContent = 'Startup was interrupted. Check your connection, close other tabs to free memory, and try again.';
 }

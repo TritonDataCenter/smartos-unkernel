@@ -275,7 +275,30 @@ offsets in rust-image.mjs and release.mjs. To check both UFS images, run
 `SMARTOS_RUST_TGZ=/path/to/test.tgz SMARTOS_TGZ=build/public-platform.tgz
 node --test tests/release.test.mjs` with local copies of the two downloads.
 
+### Saved boot images
+
 The transfer is opt-in and cancellable. No PI is bundled in build/site.
+When browser storage permits, each public download saves a copy of the
+unpacked boot archive in the origin private file system (OPFS). Allow
+about 371 MiB for the January test build or 352 MiB for December. On
+return, choose the same release and click **Start saved image**.
+**Settings → Storage** can remove that copy or start it automatically
+on future visits. Auto-start applies to that exact image only. A failed
+or interrupted read returns to the chooser without fetching a replacement.
+
+A saved image starts a new shell. No running processes, disk attachment or
+relay settings are restored. Manually opened files are never saved.
+Removing a copy leaves the running session and both data disks intact.
+A quota error or lack of OPFS leaves the downloaded image in memory only.
+
+The cache directory `try-smartos-boot-v1` is separate from the guest disks.
+Each filename uses the hash of the ordered binary SHA-256 digests of
+4 MiB UFS blocks, including the final short block. Up to two temporary
+Web Workers share verification with the page. Each saved boot checks the
+size and recalculates that hash against the release pin. When updating
+an image, use `archiveDigest` in desktop/boot-cache.mjs on the verified
+unpacked file to generate `archiveHash`. The release tests check both pins.
+
 Where session storage is available, a flag lets the tab explain a reload
 during startup. No image bytes are stored there. If the page reloads,
 close other tabs to free memory or choose an unpacked local archive.
@@ -837,7 +860,9 @@ separate 4 GiB ZFS disk** and start or reboot the shell. On a new disk try
     zdb -l /dev/dsk/c0t0d0
 
 Wait for the prompt after each command. Reattach after reloading to read
-the same bytes. Skip creation on subsequent starts. The helper exports
+the same bytes. Skip creation on subsequent starts. Use `zvolctl snapshot first`,
+`zvolctl snapshots` and `zvolctl read 0 5 first` to keep and read a
+[snapshot](ZFS.md#volume-snapshots). The helper exports
 the pool between commands. The [64 MiB volume](ZFS.md) is independent of
 the raw disk. It does not mount /zones or enable image import or VM creation.
 
