@@ -31,6 +31,7 @@ function pause(ns, output) {
     });
 }
 function readLine(output, events, program = '/sbin/sh') {
+    if (runtime.disk) postMessage({diskUsed: runtime.disk.storedBytes});
     pending = Promise.withResolvers();
     postMessage({target: 'boot', text: formatBoot(events, program), output, waiting: true, bits: runtime.vm.bits()});
     return pending.promise;
@@ -47,7 +48,7 @@ async function offerDiagnostics(boot, events) {
     if (await pending.promise === true) return output => readLine(output, events, boot.program);
 }
 
-self.onmessage = async ({data: {file, shell, line, inspect, completion, heap, interrupt, wispUrl}}) => {
+self.onmessage = async ({data: {file, shell, line, inspect, completion, heap, interrupt, wispUrl, dataDisk}}) => {
     if (interrupt) {
         if (runtime?.canStop && !pending) {
             runtime.interrupted = true;
@@ -79,6 +80,18 @@ self.onmessage = async ({data: {file, shell, line, inspect, completion, heap, in
                 postMessage({instructions, live: runtime.canStop, output});
                 await new Promise(resolve => setTimeout(resolve, 0));
             };
+        }
+        if (runtime && dataDisk) {
+            try {
+                const {openStorage} = await import('./storage.mjs');
+                runtime.disk = await openStorage(error =>
+                    postMessage({diskError: 'Disk write failed · ' + error.message}));
+                postMessage({diskUsed: runtime.disk.storedBytes});
+            } catch (error) {
+                const reason = error.name === 'DiskInUseError' ? 'Disk open in another tab' :
+                    'Disk unavailable · ' + error.message;
+                postMessage({diskError: reason + '. Running without the data disk.'});
+            }
         }
         if (runtime && wispUrl) {
             const status = network => postMessage({network});
@@ -117,6 +130,7 @@ self.onmessage = async ({data: {file, shell, line, inspect, completion, heap, in
             : error.message;
         postMessage({target, text: 'Stopped · ' + message, done: true, failed: true});
     } finally {
+        runtime?.disk?.close();
         runtime?.network?.shutdown();
     }
 };

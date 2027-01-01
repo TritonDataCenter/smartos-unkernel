@@ -37,6 +37,7 @@
 <form hidden><input id="command" aria-label="Shell command" autocomplete="off" spellcheck="false" autocapitalize="off"><button type="submit">Send</button></form>
 <div id="matches" role="status"></div>
 </section>
+<div id="diskError" class="error" role="alert" hidden></div>
 <div id="networkError" class="error" role="alert" hidden></div>
 <div id="message" role="status"></div>
 <button hidden class="primary" id="inspect"><svg><use href="#term"/></svg>Inspect boot in Korn shell</button>
@@ -98,7 +99,12 @@
 <p>The UFS boot image is read-only. Temporary files live in memory until the worker closes or restarts.</p>
 <h3>Boot archive</h3><p id="filename"></p>
 <button id="change">Choose another image…</button>
-<h3>Session</h3><p>There is no persistent data disk. You can save the kernel and execution logs locally.</p>
+<h3>Data disk</h3>
+<label><input id="dataDisk" type="checkbox" autocomplete="off"> Attach a 4 GiB disk on next start</label>
+<p id="diskStatus" role="status">No data disk attached</p>
+<p>Only attach to a trusted image. The guest can overwrite this entire disk. It grows as you write, subject to browser storage limits. Clearing site data removes it.</p>
+<p>Raw storage at <code>/dev/dsk/c0t0d0</code>. No filesystem is mounted. Only one tab can use the disk at a time.</p>
+<h3>Session</h3><p>You can save the kernel and execution logs locally.</p>
 <button id="save">Save logs…</button></section>
 <section id="net" hidden><h2>Network</h2>
 <p id="networkStatus" role="status">Guest network offline</p>

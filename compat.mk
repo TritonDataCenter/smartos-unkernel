@@ -9,7 +9,7 @@ $(WASM_OPT): compat/package.json compat/package-lock.json
 
 build/boot32.wasm: build/boot.wasm $(WASM_OPT) compat.mk
 	$(WASM_OPT) $< --memory64-lowering --asyncify \
-	    --pass-arg=asyncify-imports@host.enter,host.park,host.idle -o $@
+	    --pass-arg=asyncify-imports@host.enter,host.park,host.idle,host.block -o $@
 
 build/cpu32.wasm: build/cpu.wasm $(WASM_OPT) compat.mk
 	$(WASM_OPT) $< --memory64-lowering -o $@

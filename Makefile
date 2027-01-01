@@ -24,7 +24,7 @@ test: all
 
 audit: $(HEADERS)
 	test "$$(git -C "$(KW)" rev-parse HEAD)" = "$(REV)"
-	git -C "$(KW)" diff --exit-code HEAD -- src include build.zig build.zig.zon
+	git -C "$(KW)" diff --exit-code HEAD -- src include js LICENSE-MIT build.zig build.zig.zon
 	$(CLANG) $(CFLAGS) --analyze -Xanalyzer -analyzer-output=text cpu.c
 	$(CLANG) $(KFLAGS) --analyze -Xanalyzer -analyzer-output=text kernel.c arena.c early.c probe_support.c
 	$(CLANG) $(BOOT_FLAGS) --analyze -Xanalyzer -analyzer-output=text $(BOOT_LOCAL)
@@ -33,7 +33,8 @@ audit: $(HEADERS)
 site: all
 	mkdir -p build/site/boot build/site/desktop
 	cp desktop/coast.jpg desktop/screen.css desktop/window.mjs build/site/desktop/
-	cp boot/transport.mjs boot/start.mjs boot/continuations.mjs boot/stacks.mjs boot/worker.mjs boot/complete.mjs build/site/boot/
+	node compat/disk.mjs "$(KW)" build/site/unkernel
+	cp boot/storage.mjs boot/block.mjs boot/transport.mjs boot/start.mjs boot/continuations.mjs boot/stacks.mjs boot/worker.mjs boot/complete.mjs build/site/boot/
 	cp index.html wisp.mjs release.mjs image.mjs spawn.mjs console.mjs process.mjs exec.mjs archive.mjs build/cpu.wasm build/kernel.wasm build/boot.wasm build/boot32.wasm build/cpu32.wasm build/site/
 
 serve: site
@@ -42,7 +43,7 @@ serve: site
 probe: all
 	node probe.mjs "$(PI)"
 
-UTS ?= ../../illumos-joyent/usr/src/uts
+UTS ?= $(if $(wildcard ../illumos-joyent/usr/src/uts),../illumos-joyent/usr/src/uts,../../illumos-joyent/usr/src/uts)
 KFLAGS = --target=wasm64-unknown-unknown -mbulk-memory -nostdinc -ffreestanding -std=gnu11 -O2 \
     -D_KERNEL -D__sun -D__SVR4 -D__amd64 -D__x86_64 -D__amd64__ -D__x86_64__ \
     -D_SYSCALL32 -D_SYSCALL32_IMPL -I$(UTS)/intel -I$(UTS)/i86pc -I$(UTS)/common \

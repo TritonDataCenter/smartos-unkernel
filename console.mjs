@@ -1,4 +1,4 @@
-import {limitHeap, directShell, heapSize, networkStatus, show, verbose, wispUrl} from './desktop/window.mjs';
+import {dataDisk, forgetDisk, limitHeap, directShell, heapSize, networkStatus, show, verbose, wispUrl} from './desktop/window.mjs';
 
 import {downloadRelease} from './release.mjs';
 
@@ -36,6 +36,13 @@ function step(text, busy = false) {
 function run(interactive = false) {
     cancelTransfer();
     stop?.();
+    const diskError = $('diskError');
+    diskError.hidden = true;
+    function diskStatus(label, status) {
+        $('storage').querySelector('span').textContent = label;
+        $('diskStatus').textContent = $('storage').title = status;
+    }
+    diskStatus('In memory', file && dataDisk ? 'Opening disk…' : 'No data disk attached');
     const networkError = $('networkError');
     networkError.hidden = true;
     networkError.textContent = '';
@@ -90,6 +97,7 @@ function run(interactive = false) {
     function finish(status) {
         clearTimeout(timer);
         if (file && status) markStartup(false);
+        if (file && dataDisk) diskStatus('In memory', 'Disk detached');
         worker.onmessage = worker.onerror = form.onsubmit = command.onkeydown = null;
         document.removeEventListener('keydown', onInterrupt);
         interrupt.hidden = true;
@@ -149,6 +157,18 @@ function run(interactive = false) {
     worker.onerror = event => fail(event.message || 'Could not load the startup worker.');
     worker.onmessage = ({data}) => {
         if (data.compat) return limitHeap();
+        if (data.diskError) {
+            diskError.hidden = false;
+            diskError.textContent = data.diskError;
+            diskStatus('Disk error', data.diskError);
+            return;
+        }
+        if (data.diskUsed != null) {
+            if (diskError.hidden) diskStatus('4 GiB disk',
+                'Attached · ' + (data.diskUsed < 1048576 ? data.diskUsed + ' bytes' :
+                    (data.diskUsed / 1048576).toFixed(2) + ' MiB') + ' stored in this browser (OPFS)');
+            return;
+        }
         if (typeof data.network === 'string') {
             networkStatus(data.network);
             const failed = /failed|unavailable|disconnected|error/i.test(data.network);
@@ -254,7 +274,7 @@ function run(interactive = false) {
     };
     arm();
     stop = finish;
-    worker.postMessage({file, shell: interactive, heap, wispUrl});
+    worker.postMessage({file, shell: interactive, heap, wispUrl, dataDisk});
 }
 
 function cancelTransfer(message = '') {
@@ -292,6 +312,7 @@ $('demo').onclick = async () => {
 
 function load(image) {
     if (!image) return;
+    if (file) forgetDisk();
     file = image;
     run(directShell());
 }

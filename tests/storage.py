@@ -1,0 +1,76 @@
+"""After make site, run with PI pointing to a trusted unpacked boot archive.
+All writes go to a disposable Playwright browser context."""
+import os
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from threading import Thread
+from tempfile import TemporaryDirectory
+
+from playwright.sync_api import expect, sync_playwright
+
+archive = Path(os.environ['PI']).resolve(strict=True)
+handler = partial(SimpleHTTPRequestHandler, directory='build/site')
+
+
+def boot(context, url, attach=True):
+    page = context.new_page()
+    page.on('pageerror', lambda error: print('Page error', error))
+    page.goto(url)
+    if attach:
+        page.locator('#storage').click()
+        page.locator('#dataDisk').check()
+        page.locator('#done').click()
+    page.locator('input[type=file]').set_input_files(archive)
+    expect(page.locator('#command')).to_be_visible(timeout=30000)
+    print(page.locator('#diskStatus').text_content())
+    return page
+
+
+def command(page, line):
+    entry = page.locator('#command')
+    previous = page.locator('#output').text_content()
+    entry.fill(line)
+    entry.press('Enter')
+    expect(entry).to_be_enabled(timeout=30000)
+    result = page.locator('#output').text_content()[len(previous):]
+    print(result)
+    return result
+
+
+with TemporaryDirectory() as profile, ThreadingHTTPServer(('127.0.0.1', 0), handler) as server, sync_playwright() as playwright:
+    Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        engine = os.environ.get('BROWSER', 'chromium')
+        context = playwright[engine].launch_persistent_context(profile)
+        url = f'http://127.0.0.1:{server.server_port}/'
+        disk = '/dev/dsk/c0t0d0'
+        raw = '/dev/rdsk/c0t0d0'
+        first = boot(context, url)
+        expect(first.locator('#diskStatus')).to_contain_text('Attached')
+        devices = command(first, f'ls -l {disk} {raw}')
+        assert 'brw-------' in devices and 'crw-------' in devices
+        assert 'c0t0d0' in command(first, 'ls /dev/dsk')
+        command(first, 'zpool status')
+        command(first, f'print -n SmartOS | dd of={disk} bs=512 seek=6291456 conv=notrunc')
+        read = f'dd if={raw} bs=1 iseek=3221225472 count=7'
+        assert 'SmartOS' in command(first, read)
+        first.locator('#restart').click()
+        expect(first.locator('#command')).to_be_visible(timeout=30000)
+        expect(first.locator('#diskStatus')).to_contain_text('Attached')
+        assert 'SmartOS' in command(first, read)
+        second = boot(context, url)
+        expect(second.locator('#diskError')).to_contain_text('another tab')
+        assert 'No such file' in command(second, f'ls {disk}')
+        second.close()
+        context.close()
+        context = playwright[engine].launch_persistent_context(profile)
+        reopened = boot(context, url)
+        expect(reopened.locator('#diskStatus')).to_contain_text('Attached')
+        assert 'SmartOS' in command(reopened, read)
+        usage = reopened.locator('#diskStatus').text_content()
+        assert 'Attached' in usage
+        print(engine, 'verified persisted data and exclusive access')
+        context.close()
+    finally:
+        server.shutdown()

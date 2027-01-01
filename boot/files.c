@@ -16,6 +16,7 @@
 #include <sys/errno.h>
 #include "ramfile.h"
 #include "lofi.h"
+#include "disk.h"
 #include "datalink.h"
 #include <sys/socket.h>
 #include <netinet/in.h>
@@ -56,7 +57,7 @@ static struct description {
 	struct tcp_stream tcp;
 	struct counter event;
 	size_t offset;
-	int access, refs, append;
+	int access, refs, append, disk;
 	struct stat64_32 st;
 } pool[BOOT_NFDS * (BOOT_CHILDREN + 1)], *files[BOOT_NFDS];
 static int fdflags[BOOT_NFDS];
@@ -150,6 +151,13 @@ valid(unsigned fd)
 	return fd < BOOT_NFDS && files[fd] != NULL;
 }
 
+__attribute__((export_name("diskFd")))
+int
+disk_fd(unsigned fd)
+{
+	return valid(fd) && files[fd]->disk;
+}
+
 __attribute__((export_name("consoleFd")))
 int
 console_fd(unsigned fd)
@@ -199,7 +207,7 @@ poll_files(uint32_t addr, unsigned count, int timed)
 				if (n != -EAGAIN || !timed)
 					return n;
 				events = POLLOUT;
-			} else if (!S_ISREG(f->st.st_mode) &&
+			} else if (!f->disk && !S_ISREG(f->st.st_mode) &&
 			    !(S_ISCHR(f->st.st_mode) && f->st.st_rdev == 2)) {
 				return -ENOTSUP;
 			}
@@ -495,7 +503,7 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t hig
 			return -EBADF;
 		if (!S_ISDIR(files[d]->st.st_mode))
 			return -ENOTDIR;
-		if (files[d]->st.st_dev != BOOT_PROCFS)
+		if (files[d]->st.st_dev != BOOT_PROCFS && files[d]->st.st_dev != DISK_DIR)
 			return -ENOTSUP;
 		error = copyinstr((char *)(uintptr_t)a, dest, sizeof (dest), NULL);
 		if (error)
@@ -549,7 +557,7 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t hig
 			return -EBADF;
 		if (!S_ISDIR(files[a]->st.st_mode))
 			return -ENOTDIR;
-		if (!IS_BOOT_FS(files[a]->st.st_dev))
+		if (!IS_BOOT_FS(files[a]->st.st_dev) && files[a]->st.st_dev != DISK_DIR)
 			return -ENOTSUP;
 		bcopy(files[a]->path, boot_cwd, strlen(files[a]->path) + 1);
 		return 0;
@@ -559,7 +567,7 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t hig
 			return -error;
 		return boot_statfs(b, st.st_dev, call == SYS_statvfs64);
 	case SYS_chdir:
-		if ((error = lookup(a, name, &st, 1)) != 0)
+		if (!disk_stat(name, &st) && (error = lookup(a, name, &st, 1)) != 0)
 			return -error;
 		if (!S_ISDIR(st.st_mode))
 			return -ENOTDIR;
@@ -599,7 +607,17 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t hig
 		error = boot_ct_file(name, b, &f->st, &f->endpoint);
 		if (error < 0)
 			return error;
-		if (session_stat(name, &f->st)) {
+		if (disk_stat(name, &f->st)) {
+			if ((b & O_ACCMODE) > O_RDWR)
+				return -EINVAL;
+			if ((b & O_DIRECTORY) && !S_ISDIR(f->st.st_mode))
+				return -ENOTDIR;
+			if (S_ISDIR(f->st.st_mode) && (b & (O_ACCMODE | O_TRUNC)))
+				return -EISDIR;
+			if ((b & (O_CREAT | O_EXCL)) == (O_CREAT | O_EXCL))
+				return -EEXIST;
+			f->disk = !S_ISDIR(f->st.st_mode);
+		} else if (session_stat(name, &f->st)) {
 			if (b & (O_ACCMODE | O_TRUNC))
 				return -EACCES;
 			if (b & O_DIRECTORY)
@@ -640,6 +658,8 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t hig
 	case SYS_access:
 		if (b & ~7)
 			return -EINVAL;
+		if (disk_stat(name, &st))
+			return b & (S_ISDIR(st.st_mode) ? 2 : 1) ? -EACCES : 0;
 		if (session_stat(name, &st) || kstats_stat(name, &st))
 			return b & 3 ? -EACCES : 0;
 		if (console_stat(name, &st))
@@ -725,6 +745,8 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t hig
 			return -EBADF;
 		if (b != FDSYNC_FILE && b != FDSYNC_DATA && b != FDSYNC_FS)
 			return -EINVAL;
+		if (files[a]->disk)
+			return disk_flush();
 		/* Volatile writes are synchronous and UFS has no dirty buffers. */
 		return files[a]->ram || IS_BOOT_FS(files[a]->st.st_dev) ? 0 : -EINVAL;
 	case SYS_fstatvfs:
@@ -746,6 +768,8 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t hig
 	case SYS_ioctl:
 		if (!valid(a))
 			return -EBADF;
+		if (files[a]->disk)
+			return disk_ioctl(b, c);
 		if (S_ISCHR(files[a]->st.st_mode) && files[a]->st.st_rdev == BOOT_KSTAT)
 			return kstats_ioctl(b, c);
 		if (S_ISCHR(files[a]->st.st_mode) && files[a]->st.st_rdev == LOFI_CONTROL)
@@ -775,11 +799,13 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t hig
 			return -EBADF;
 		if (S_ISDIR(files[a]->st.st_mode))
 			return -EISDIR;
-		if (!S_ISREG(files[a]->st.st_mode))
+		if (!files[a]->disk && !S_ISREG(files[a]->st.st_mode))
 			return -ESPIPE;
 		size_t pos = wide ? ((uint64_t)high << 32) | d : d;
 		if (pos > (wide ? INT64_MAX : INT32_MAX) || c > INT32_MAX)
 			return -EINVAL;
+		if (files[a]->disk)
+			return disk_io(write, &pos, b, c);
 		if (files[a]->ram)
 			return ram_io(files[a]->ram, write, &pos, b, c);
 		if (write)
@@ -795,6 +821,8 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t hig
 			return tcp_call(&files[a]->tcp, &files[a]->access, call, b, c, 0, 0);
 		if (files[a]->udp != NULL)
 			return udp_call(files[a]->udp, call, b, c, 0, 0, 0);
+		if (files[a]->disk)
+			return disk_io(call == SYS_write, &files[a]->offset, b, c);
 		if (is_counter(&files[a]->st))
 			return counter_call(&files[a]->event, call, b, c);
 		if (files[a]->pipe)
@@ -840,7 +868,7 @@ file_call(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t hig
 				st = files[0]->st;
 			break;
 		}
-		if (session_stat(name, &st) || kstats_stat(name, &st) || console_stat(name, &st) || lofi_stat(name, &st) || datalink_stat(name, &st) || counter_stat(name, &st))
+		if (disk_stat(name, &st) || session_stat(name, &st) || kstats_stat(name, &st) || console_stat(name, &st) || lofi_stat(name, &st) || datalink_stat(name, &st) || counter_stat(name, &st))
 			break;
 		if (named_door(name)) {
 			door_stat(named_door(name), &st);
@@ -926,10 +954,8 @@ open_object(unsigned fd, size_t *len)
 	return file < 0 ? -EIO : file;
 }
 
-/* Boot archive offsets fit signed 32 bits, even for SYS_llseek. */
-__attribute__((export_name("seek")))
-int
-seek(unsigned fd, int64_t delta, int whence)
+static int64_t
+seek_limit(unsigned fd, int64_t delta, int whence, int64_t limit)
 {
 	if (!valid(fd))
 		return -EBADF;
@@ -938,7 +964,7 @@ seek(unsigned fd, int64_t delta, int whence)
 		(void) ram_stat(NULL, files[fd]->ram, &st);
 	else
 		st = files[fd]->st;
-	if (S_ISCHR(st.st_mode) || S_ISFIFO(st.st_mode))
+	if (!files[fd]->disk && (S_ISCHR(st.st_mode) || S_ISFIFO(st.st_mode)))
 		return -ESPIPE;
 	int64_t base;
 	switch (whence) {
@@ -949,10 +975,24 @@ seek(unsigned fd, int64_t delta, int whence)
 	}
 	if (delta < -base)
 		return -EINVAL;
-	if (delta > INT32_MAX - base)
+	if (delta > limit - base)
 		return -EOVERFLOW;
 	files[fd]->offset = base + delta;
 	return files[fd]->offset;
+}
+
+__attribute__((export_name("seek")))
+int
+seek(unsigned fd, int64_t delta, int whence)
+{
+	return seek_limit(fd, delta, whence, INT32_MAX);
+}
+
+__attribute__((export_name("seek64")))
+int64_t
+seek64(unsigned fd, int64_t delta, int whence)
+{
+	return seek_limit(fd, delta, whence, disk_fd(fd) ? INT64_MAX : INT32_MAX);
 }
 
 /* A suspended process retains its existing description references. */

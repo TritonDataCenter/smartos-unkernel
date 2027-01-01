@@ -1,16 +1,29 @@
 # SmartOS on Unkernel
 
-This branch starts an x86 SmartOS port beside the FreeBSD reference.
-Run the commands below from `smartos/`. Use Zig 0.16.0, LLVM 22 with
+An experimental browser port of SmartOS using the x86 emulator from
+[Unkernel](https://github.com/pithings/unkernel). Try the
+[hosted preview](https://tritoncloud.io/try-smartos/) or build locally.
+The interactive shell runs the platform image's Korn shell and utilities.
+The port does not yet boot all services or support ZFS pools and zones.
+The preview can lag behind this branch.
+
+## Build locally
+
+Use Zig 0.16.0, LLVM 22 with
 wasm-ld, make and Node 24 with WebAssembly memory64 and JSPI enabled.
 The boot and test targets pass `--experimental-wasm-jspi` to Node 24.
 Set `JSPI_FLAGS=` for a runtime with JSPI enabled by default. The browser
-build also needs npm for the pinned Binaryen build tool. Set UTS
-to the path of illumos-joyent's usr/src/uts directory if it is not at
-../../illumos-joyent/usr/src/uts. Tested with e59aad51d0.
+build also needs npm for the pinned Binaryen build tool, awk and rpcgen.
+From the project directory, use a sibling checkout of
+[illumos-joyent](https://github.com/TritonDataCenter/illumos-joyent)
+or set UTS to an existing checkout's usr/src/uts directory.
+For a fresh setup with the tested revision run
 
+    git clone https://github.com/TritonDataCenter/illumos-joyent.git ../illumos-joyent
+    git -C ../illumos-joyent checkout --detach e59aad51d0474c280bba5998bd94193020929763
     make deps
     make boot test audit
+    make serve
 
 Set KW to an existing checkout at the revision in Makefile to reuse it.
 The stock kwemu library has no external Zig package dependencies.
@@ -68,7 +81,7 @@ The build in boot.mk uses link-time optimization. The declaration of
 startup as noreturn drops the unreachable remainder of main, and inlining
 the two lgroup stages drops the unused NUMA and later boot paths.
 There are no unresolved kernel imports in this module. The only host
-callbacks are reporting, halt, synchronous block reads, clocks, timer
+callbacks include reporting, halt, synchronous boot reads, asynchronous data disk I/O, TCP, clocks, timer
 suspension, stack suspension, user entry and byte access to user mappings. The partial object link below is still incomplete.
 
 ### Two kernel threads
@@ -185,7 +198,8 @@ base-64-lts 24.4.1 UUID comes from smartos-live's build instructions.
 
 Import first inventories the host with zoneadm and zfs. This PI's
 zoneadm and the amd64 /usr/sbin/zfs both fail to initialize libzfs. There is
-no ZFS device, writable pool, or external image transport. The import\nthen reaches image source lookup and exits with getaddrinfo ENOTFOUND. A downloaded
+no ZFS control device or writable pool. Offline, the import
+then reaches image source lookup and exits with getaddrinfo ENOTFOUND. A downloaded
 stream alone does not register a guest image. VM commands require
 vminfod on 127.0.0.1 port 9090, TCP and a working zone lifecycle. This
 kernel exposes only the global zone. None of these probes can currently
@@ -212,7 +226,7 @@ distributing a combined build.
 2. Bring up illumos startup, memory management, kernel threads, a console
    and a statically selected set of kernel modules. Reach a shell with real
    fork, exec, signals and timers. Then start init and SMF.
-3. Add a block device with flush semantics, a persistent ZFS zones pool,
+3. Connect the optional data disk to ZFS, create a persistent zones pool,
    virtual NICs and native zones. Verify a cold restart with data intact.
 4. Exercise the single-node bootstrap described in
    `mariana-trench/docs/installation.md`. Run triton-fdb0 and triton-tritond,
@@ -267,9 +281,9 @@ terminal colors, translucency and wallpaper immediately. Storage shows
 the image size and exports diagnostic logs, which can contain local
 paths and command arguments. Network configures the optional Wisp relay and shows local ping examples.
 The console reports the running shell's ISA directly from the CPU mode at the first prompt.
-All settings and the file selection last only for this page. The guest
-has no persistent disk. Opening a new image, restarting or choosing
-Start shell discards the previous worker and its temporary files.
+Settings and the file selection last only for this page. Opening a new
+image, restarting or choosing Start shell discards the previous worker
+and its temporary files. The optional raw data disk survives a restart.
 
 The interface follows the desktop pattern in Unkernel's web app. The
 coast wallpaper is [Paul Jarvis's photograph](https://unsplash.com/photos/gkT4FfgHO5o)
@@ -323,7 +337,7 @@ Ordinary UFS reads use the descriptor offset with an 8 KiB transfer limit.
 Opening /dev/stdin for reading duplicates descriptor zero, including
 a pipe feeding a JSON payload to vmadm. Writable files are limited to
 /etc/svc/volatile and one level of subdirectories, plus direct children
-of /var/imgadm for temporary configuration. Nothing persists across
+of /var/imgadm for temporary configuration. These files do not persist across
 reboots. The guest has no image dataset store. boot/ramfile.c
 supports 256 private files so SMF logs can coexist with SQLite journals
 and temporary files. Each file has an 8 MiB limit, with 16 KiB chunks allocated
@@ -729,6 +743,31 @@ The PI test compares the whole checkpoint with a separate UFS reader.
 The worker generates the privilege tables with illumos privs.awk and
 uses priv_fillset for the global zone privilege limit. These queries let
 libc size its user credential buffers. Privilege enforcement is incomplete.
+
+### Optional persistent data disk
+
+Open **Settings → Storage**, select **Attach a 4 GiB disk** and reboot
+with a trusted boot image. The guest can read and overwrite this entire
+disk. The disk persists in the current browser profile on this origin.
+After reloading the page or switching images, opt in again to reattach it.
+A second tab or an unavailable OPFS starts without the disk and shows a
+warning. The UFS boot archive stays read-only.
+
+    ls -l /dev/dsk /dev/rdsk
+
+The two whole-disk nodes c0t0d0 share one sparse disk. The host uses
+Unkernel's MIT-licensed OpfsDisk from the pinned checkout, stored under
+kwdisk/smartos-data-v1. The browser charges for extent files as they
+grow. The 4 GiB capacity is not reserved and site data can be evicted.
+Every acknowledged write has passed a flush. The device also handles
+fsync, DKIOCFLUSHWRITECACHE, media information and 64-bit offsets.
+No filesystem is mounted on this disk. Raw writes can overwrite existing
+data. The disk does not yet provide a ZFS pool or a persistent /zones.
+
+Run `make site`, then `PI=/path/to/boot_archive python3 tests/storage.py`
+with Playwright installed. Repeat with `BROWSER=webkit`. These tests
+use a disposable browser profile, write past 2 GiB, check exclusive
+access and read the data back after restarting both guest and browser.
 
 ### Compressed userland volume
 

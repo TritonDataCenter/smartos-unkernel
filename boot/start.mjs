@@ -1,3 +1,4 @@
+import {blockIO} from './block.mjs';
 import {transport} from './transport.mjs';
 import {random} from '../process.mjs';
 import {continuations} from './continuations.mjs';
@@ -39,6 +40,7 @@ export async function start(module, mib = 128, read, {clock = realtime, guest} =
             result = await guest?.enter(kernel, files, events, bridge.promising);
         }),
         park: threads.park,
+        block: bridge.suspend((...args) => blockIO(guest?.disk, kernel.memory, ...args)),
         tcp: (...args) => transport(guest?.network, kernel.memory, ...args),
         now: () => BigInt(Math.trunc((clock.now() - origin) * 1e6)),
         seconds: () => BigInt(Math.floor(Date.now() / 1000)),
@@ -79,6 +81,7 @@ export async function start(module, mib = 128, read, {clock = realtime, guest} =
         stop() { throw halt; }
     }});
     bridge.setup?.(kernel);
+    if (guest?.disk) kernel.attachDisk(BigInt(guest.disk.size));
     const name = new TextEncoder().encode(program + '\0');
     if (!program.startsWith('/') || program.includes('\0') || name.length > 1024)
         throw RangeError('Invalid guest executable path');

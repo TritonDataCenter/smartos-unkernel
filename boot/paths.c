@@ -8,6 +8,7 @@
 #include <sys/systm.h>
 #include "lofi.h"
 #include "volume.h"
+#include "disk.h"
 #include <sys/mount.h>
 
 devid_t usr_disk;
@@ -285,6 +286,12 @@ completion_lookup(int directory)
 		return -ENOENT;
 	if (in.pn_pathlen >= MAXPATHLEN)
 		return -ENAMETOOLONG;
+	if (disk_directory(names)) {
+		if (!directory)
+			return IFDIR | 0755;
+		bcopy(DISK_NAME, names, sizeof (DISK_NAME));
+		return sizeof (DISK_NAME);
+	}
 	pathname_t out = { .pn_buf = path, .pn_bufsize = sizeof (path) };
 	struct inode *ip = NULL;
 	int err = boot_lookup(&in, &out, &ip);
@@ -312,11 +319,54 @@ completion_lookup(int directory)
 	return used;
 }
 
+static int
+emit_entry(ino_t ino, size_t next, const char *entry, unsigned namelen,
+    uintptr_t addr, unsigned len, int wide)
+{
+	unsigned n = wide ? DIRENT64_RECLEN(namelen) :
+	    DIRENT32_RECLEN(namelen);
+	if (n > len)
+		return -EINVAL;
+	union {
+		dirent32_t small;
+		dirent64_t large;
+		char storage[DIRENT64_RECLEN(MAXNAMLEN)];
+	} record;
+	bzero(&record, sizeof (record));
+	char *name;
+	if (wide) {
+		record.large.d_ino = ino;
+		record.large.d_off = next;
+		record.large.d_reclen = n;
+		name = record.large.d_name;
+	} else {
+		record.small.d_ino = ino;
+		record.small.d_off = next;
+		record.small.d_reclen = n;
+		name = record.small.d_name;
+	}
+	bcopy(entry, name, namelen);
+	if (copyout(&record, (void *)addr, n))
+		return -EFAULT;
+	return n;
+}
+
 /* Reopen by inode on each call. Refill the containing UFS block before
  * resuming at a nonzero offset, as readdir retains a block pointer. */
 int
 boot_entries(ino_t ino, size_t *pos, uint32_t addr, unsigned len, int wide, int dev)
 {
+	if (dev == DISK_DIR) {
+		static const char *const entries[] = { ".", "..", DISK_NAME };
+		if (*pos >= 3)
+			return 0;
+		const char *name = entries[*pos];
+		int n = emit_entry(*pos == 1 ? 2 : ino, *pos + 1, name,
+		    strlen(name), addr, len, wide);
+		if (n > 0)
+			(*pos)++;
+		return n;
+	}
 	fileid_t file = { .fi_devp = dev == USR_FS ? &usr_disk : ufs_devp };
 	if (walk_inode(&file, ino))
 		return -EIO;
@@ -338,31 +388,10 @@ boot_entries(ino_t ino, size_t *pos, uint32_t addr, unsigned len, int wide, int 
 			continue;
 		if (d->d_namlen > MAXNAMLEN || d->d_reclen < DIRSIZ(d))
 			return -EIO;
-		unsigned n = wide ? DIRENT64_RECLEN(d->d_namlen) :
-		    DIRENT32_RECLEN(d->d_namlen);
-		if (n > len - used)
-			return used ? (int)used : -EINVAL;
-		union {
-			dirent32_t small;
-			dirent64_t large;
-			char storage[DIRENT64_RECLEN(MAXNAMLEN)];
-		} record;
-		bzero(&record, sizeof (record));
-		char *name;
-		if (wide) {
-			record.large.d_ino = d->d_ino;
-			record.large.d_off = cursor.loc;
-			record.large.d_reclen = n;
-			name = record.large.d_name;
-		} else {
-			record.small.d_ino = d->d_ino;
-			record.small.d_off = cursor.loc;
-			record.small.d_reclen = n;
-			name = record.small.d_name;
-		}
-		bcopy(d->d_name, name, d->d_namlen);
-		if (copyout(&record, (void *)((uintptr_t)addr + used), n))
-			return -EFAULT;
+		int n = emit_entry(d->d_ino, cursor.loc, d->d_name, d->d_namlen,
+		    (uintptr_t)addr + used, len - used, wide);
+		if (n < 0)
+			return n == -EINVAL && used ? (int)used : n;
 		used += n;
 		*pos = cursor.loc;
 	}

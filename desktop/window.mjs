@@ -14,18 +14,23 @@ export const verbose = () => $('verbose').checked;
 // Keep the next boot's relay in this page only. A dismissed or invalid
 // draft must never switch the running guest or opt the next one in.
 export let wispUrl = '';
+export let dataDisk = false;
+export function forgetDisk() {
+    dataDisk = $('dataDisk').checked = false;
+}
 const enabled = $('wispEnabled'), relay = $('wispUrl');
 function editNetwork() {
     relay.disabled = !enabled.checked;
     relay.removeAttribute('aria-invalid');
     $('wispError').hidden = true;
 }
-function resetNetwork() {
+function resetSettings() {
+    $('dataDisk').checked = dataDisk;
     enabled.checked = Boolean(wispUrl);
     relay.value = wispUrl;
     editNetwork();
 }
-function saveNetwork() {
+function saveSettings() {
     try {
         wispUrl = enabled.checked ? validateWispUrl(relay.value.trim()) : '';
     } catch {
@@ -37,11 +42,12 @@ function saveNetwork() {
         relay.focus();
         return false;
     }
+    dataDisk = $('dataDisk').checked;
     return true;
 }
 enabled.onchange = relay.oninput = editNetwork;
-dialog.onclose = resetNetwork;
-resetNetwork();
+dialog.onclose = resetSettings;
+resetSettings();
 
 export function networkStatus(text = 'Guest network offline') {
     $('networkStatus').textContent = text;
@@ -133,10 +139,10 @@ for (const [button, panel] of Object.entries({
     config:'machine', settings:'machine', about:'details', network:'net', storage:'media'
 })) $(button).onclick = () => settings(panel);
 $('close').onclick = () => dialog.close();
-$('done').onclick = () => { if (saveNetwork()) dialog.close(); };
+$('done').onclick = () => { if (saveSettings()) dialog.close(); };
 for (const [button, action] of [['reboot','restart'], ['change','open']]) {
     $(button).onclick = () => {
-        if (!saveNetwork()) return;
+        if (!saveSettings()) return;
         dialog.close();
         minimize(false);
         $(action).click();

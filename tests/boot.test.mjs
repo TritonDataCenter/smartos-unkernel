@@ -7,11 +7,11 @@ import {openArchive} from '../archive.mjs';
 const module = new WebAssembly.Module(readFileSync('build/boot.wasm'));
 
 const noUser = {random: () => -14, reg32: () => 0, segment() { assert.fail('unexpected mapping'); }, load8: () => -1, store: () => -1};
-const rawClock = {tcp: () => 0, enter() { assert.fail('unexpected guest'); }, now: () => 0n, seconds: () => 0n, wallMillis: () => 0n, idle() { assert.fail('unexpected idle'); }};
+const rawClock = {block: assert.fail, tcp: () => 0, enter() { assert.fail('unexpected guest'); }, now: () => 0n, seconds: () => 0n, wallMillis: () => 0n, idle() { assert.fail('unexpected idle'); }};
 
 test('early startup imports only the expected host and user interfaces', () => {
     const imports = WebAssembly.Module.imports(module).map(x => x.module + '.' + x.name);
-    assert.deepEqual(imports.sort(), ['host.enter', 'host.idle', 'host.now', 'host.park', 'host.read',
+    assert.deepEqual(imports.sort(), ['host.block', 'host.enter', 'host.idle', 'host.now', 'host.park', 'host.read',
         'host.report', 'host.seconds', 'host.stop', 'host.tcp', 'host.wallMillis', 'user.load8', 'user.random', 'user.reg32', 'user.segment', 'user.store']);
 });
 

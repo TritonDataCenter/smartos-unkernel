@@ -103,6 +103,7 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
     let socketRequests = 0;
     let event, args, exitCode, limit, clocks = 0, origin = 0n, instructions = 0n;
     const promising = runtime?.promising ?? WebAssembly.promising;
+    const diskCall = runtime?.disk && promising(sys.fileCall);
     const clockCall = sys?.clockCall && promising(sys.clockCall);
     const waitTimer = sys?.waitTimer && promising(sys.waitTimer);
     const park = sys?.park && promising(sys.park);
@@ -443,9 +444,12 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
         } else if (sys?.seek && event === 256 && (vm.ax() === 19n || vm.ax() === 175n)) {
             const wide = vm.ax() === 175n;
             const offset = app.wide ? vm.arg64(1) : wide ? BigInt(args[2] | 0) << 32n | BigInt(args[1]) : BigInt(args[1] | 0);
-            const pos = sys.seek(args[0], offset, args[wide ? 3 : 2]);
-            if (wide && pos >= 0) vm.pair32(BigInt(pos));
-            else vm.result32(pos);
+            if (wide || app.wide) {
+                const pos = sys.seek64(args[0], offset, args[wide ? 3 : 2]);
+                if (app.wide) vm.result64(pos);
+                else if (pos >= 0n) vm.pair32(pos);
+                else vm.result32(Number(pos));
+            } else vm.result32(sys.seek(args[0], offset, args[2]));
         } else if (sys?.socketCall && event === 256 && vm.ax() >= 230n && vm.ax() <= 246n) {
             const call = Number(vm.ax());
             const invoke = () => sys.socketCall(call, ...args);
@@ -471,6 +475,10 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
             const params = relative ? [...args.slice(1, 4), args[0]] : at ? args.slice(1, 5) : args.slice(0, 5);
             if (app.wide && (call === 173 || call === 174)) {
                 params[4] = Number(vm.arg64(3) >> 32n);
+            }
+            if (diskCall && [3, 4, 54, 58, 173, 174, 222, 223].includes(fdCall) && sys.diskFd(params[0])) {
+                vm.result32(await diskCall(fdCall, ...params));
+                continue;
             }
             const timedBySignal = call === 183 && !args[2] && waitTimer && sys.timerArmed();
             const invoke = () => call === 183 ?
