@@ -25,7 +25,7 @@ function segment(vm, addr, length, bytes, prot) {
 export function guest(cpu, trace, argv = ['/sbin/init'], readLine) {
     if (!argv.length) throw Error('Missing guest executable');
     const program = argv[0];
-    const create = () => new WebAssembly.Instance(cpu).exports;
+    const create = typeof cpu === 'function' ? cpu : () => new WebAssembly.Instance(cpu).exports;
     const runtime = {
         vm: create(), program, create,
         segment: (...args) => segment(runtime.vm, ...args),

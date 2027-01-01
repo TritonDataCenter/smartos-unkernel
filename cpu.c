@@ -278,6 +278,10 @@ inherit_zero(uint32_t addr, uint32_t len)
 EXPORT(afterFork) void
 after_fork(void)
 {
+	/* Fork copied kwemu's memory but the new instance has fresh table
+	 * slots. Drop translations that belonged to the parent's instance. */
+	if (cpu->phys_base)
+		kw_host_reset(cpu);
 	for (unsigned i = 2; i < next; i++)
 		if (zero_on_fork[i])
 			__builtin_memset(ram[i], 0, PAGE);

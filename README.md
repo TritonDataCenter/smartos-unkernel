@@ -33,9 +33,12 @@ source. Run `npm audit --prefix compat` to check the browser build dependency.
 
 ### Browser compatibility
 
-`make site` builds two pairs of modules. The worker probes for 64-bit
-tables, memory64 and JavaScript Promise Integration (JSPI). When all three
-are present it loads boot.wasm and cpu.wasm, with up to 8 GiB of kernel heap.
+The worker probes for 64-bit tables, memory64 and JavaScript Promise
+Integration (JSPI). When all three are present it loads boot.wasm and
+cpu-jit.wasm with up to 8 GiB of kernel heap. The native worker uses
+kwemu's JIT for hot x86 blocks. If the JIT assets fail to load, it
+falls back to the cpu.wasm interpreter. Run `make test-jit` to verify
+the packaged modules. See [performance measurements](PERFORMANCE.md).
 
 Other engines, including WebKit 26, load boot32.wasm and cpu32.wasm.
 Binaryen lowers the WebAssembly table and memory indices. The guest keeps

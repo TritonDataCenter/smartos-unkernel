@@ -14,10 +14,19 @@ deps:
 	test "$$(git -C "$(KW)" rev-parse HEAD)" = "$(REV)"
 	cd "$(KW)" && zig build -Dkwemu-x86=true
 
-build/cpu.wasm: cpu.c boot/limits.h $(LIB) $(KW)/include/kw_emu.h Makefile
+build/cpu.o: cpu.c boot/limits.h $(KW)/include/kw_emu.h Makefile
 	mkdir -p build
-	$(CLANG) $(CFLAGS) -c cpu.c -o build/cpu.o
+	$(CLANG) $(CFLAGS) -c cpu.c -o $@
+
+build/cpu.wasm: build/cpu.o $(LIB)
 	$(LDWASM) -mwasm64 --no-entry --export-memory -z stack-size=1048576 build/cpu.o $(LIB) -o $@
+
+build/cpu-jit.wasm: build/cpu.o $(KW)/zig-out/lib/kwemu-jit.o
+	$(LDWASM) -mwasm64 --no-entry --export-memory --export-table -z stack-size=1048576 $^ -o $@
+
+.PHONY: test-jit
+test-jit: site
+	node $(JSPI_FLAGS) --test tests/jit.mjs
 
 test: all
 	node $(JSPI_FLAGS) --test tests/*.test.mjs
@@ -30,12 +39,12 @@ audit: $(HEADERS)
 	$(CLANG) $(BOOT_FLAGS) --analyze -Xanalyzer -analyzer-output=text $(BOOT_LOCAL)
 
 .PHONY: site serve probe
-site: all
+site: all build/cpu-jit.wasm
 	mkdir -p build/site/boot build/site/desktop
 	cp desktop/coast.jpg desktop/screen.css desktop/window.mjs build/site/desktop/
 	node compat/disk.mjs "$(KW)" build/site/unkernel
-	cp boot/storage.mjs boot/block.mjs boot/transport.mjs boot/start.mjs boot/continuations.mjs boot/stacks.mjs boot/worker.mjs boot/complete.mjs build/site/boot/
-	cp index.html wisp.mjs release.mjs image.mjs spawn.mjs console.mjs process.mjs exec.mjs archive.mjs build/cpu.wasm build/kernel.wasm build/boot.wasm build/boot32.wasm build/cpu32.wasm build/site/
+	cp boot/jit.mjs boot/storage.mjs boot/block.mjs boot/transport.mjs boot/start.mjs boot/continuations.mjs boot/stacks.mjs boot/worker.mjs boot/complete.mjs build/site/boot/
+	cp index.html wisp.mjs release.mjs image.mjs spawn.mjs console.mjs process.mjs exec.mjs archive.mjs build/cpu-jit.wasm build/cpu.wasm build/kernel.wasm build/boot.wasm build/boot32.wasm build/cpu32.wasm build/site/
 
 serve: site
 	python3 -m http.server 8048 --bind 127.0.0.1 --directory build/site

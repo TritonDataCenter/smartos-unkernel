@@ -1,6 +1,7 @@
 import {wisp} from '../wisp.mjs';
 import {start, formatBoot, cachedDisk} from './start.mjs';
 import {complete} from './complete.mjs';
+import {cpuFactory} from './jit.mjs';
 import {nativeSupport} from './continuations.mjs';
 import {guest, describe} from '../exec.mjs';
 
@@ -71,8 +72,10 @@ self.onmessage = async ({data: {file, shell, line, inspect, completion, heap, in
     let target = 'boot';
     try {
         if (!native) postMessage({compat: true});
-        const module = await compile('boot');
-        runtime = file && guest(await compile('cpu'), undefined,
+        const [module, create] = await Promise.all([
+            compile('boot'), file && cpuFactory(native, compile)
+        ]);
+        runtime = file && guest(create, undefined,
             shell ? ['/sbin/sh', '-i', '-p'] : undefined, shell ? readLine : undefined);
         if (runtime) {
             runtime.onPause = pause;

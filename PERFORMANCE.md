@@ -36,3 +36,30 @@ run the PI test below. It counts backing reads during interleaved access,
 then checks the bytes reloaded after eviction.
 
     PI=/path/to/boot_archive node --experimental-wasm-jspi --test tests/lofi.test.mjs
+
+## Native worker JIT
+
+After removing repeated decompression, CPU emulation accounted for over
+97% of the time in `imgadm --version`. The native worker uses the pinned
+kwemu JIT object and its matching JavaScript host. Each process owns its
+own function table. A fork copies the emulated memory and registers and
+resets the child's translation cache. Exec starts a fresh instance.
+kwemu handles code invalidation and interprets blocks it cannot compile.
+The wasm32 compatibility worker keeps the interpreter.
+
+Building the native CPU with the JIT increases its uncompressed size from
+about 792 KiB to 1.9 MiB. The worker loads it in parallel with the kernel.
+The extra work is most useful for sustained computation. In two local
+runs per mode with the decoded segment cache and the same platform image,
+`imgadm --version` took 12.80 and 12.95 seconds with the interpreter,
+7.12 and 7.02 seconds with the JIT. Both printed `imgadm 3.9.5`.
+Small commands such as `uname -s` still took about 25 ms.
+
+Build with `make site` and set `PI` to the unpacked boot archive. Run
+these in separate Node processes for a comparison from cold startup.
+The benchmark checks command output and measures the time to a new
+prompt. It excludes browser network transfer and rendering. Use
+`--cpu-prof` for a profile in a separate run since sampling adds overhead.
+
+    JIT=0 node --experimental-wasm-jspi tests/performance.mjs
+    JIT=1 node --experimental-wasm-jspi tests/performance.mjs
