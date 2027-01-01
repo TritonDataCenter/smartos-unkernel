@@ -121,6 +121,16 @@ test('PI stat64, read-only opens and mmapobj result records', pi, async () => {
     await run(runtime);
 });
 
+test('Bash sources complete SmartOS libraries longer than 8 KiB', pi, async () => {
+    const script = '. /lib/sdc/config.sh && . /lib/sdc/usb-key.sh && ' +
+        'declare -F load_sdc_config usb_key_version';
+    const runtime = guest(cpu, undefined, ['/sbin/sh', '-c', "/bin/bash -c '" + script + "'"]);
+    runtime.mountUsr = true;
+    const {result} = await run(runtime);
+    assert.equal(result.output, 'load_sdc_config\nusb_key_version\n');
+    assert.equal(result.exitCode, 0);
+});
+
 test('initial user stack limit and stack registration share the guest address space', pi, async () => {
     const {vm} = guest(cpu);
     const data = new DataView(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);

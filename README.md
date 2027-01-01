@@ -357,7 +357,10 @@ closes an inclusive descriptor range, skipping gaps and clamping at its
 descriptor limit. CLOSE_RANGE_CLOEXEC and CLOSE_RANGE_CLOFORK set
 per-descriptor flags instead. This is used by SmartOS 20261207T202507Z.
 
-Ordinary UFS reads use the descriptor offset with an 8 KiB transfer limit.
+Ordinary UFS reads keep the file open and copy in 8 KiB chunks until
+the request completes, reaches EOF or encounters an error. Bash can
+source the full /lib/sdc/config.sh and /lib/sdc/usb-key.sh scripts in
+one read each.
 Opening /dev/stdin for reading duplicates descriptor zero, including
 a pipe feeding a JSON payload to vmadm. Writable files are limited to
 /etc/svc/volatile and one level of subdirectories, plus direct children

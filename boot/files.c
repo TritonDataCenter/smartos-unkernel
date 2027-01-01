@@ -1,6 +1,7 @@
 /* One early process. Snapshot the metadata before closing a boot_ufs
  * descriptor, since a close can invalidate the entire boot inode cache. */
 #include <sys/param.h>
+#include <sys/sysmacros.h>
 #include <sys/systm.h>
 #include <sys/vnode.h>
 #include <sys/filep.h>
@@ -435,20 +436,31 @@ read_ufs(unsigned fd, uint32_t buf, size_t count, size_t *position)
 	size_t off = *position;
 	if (!count || off >= files[fd]->st.st_size)
 		return 0;
-	if (count > sizeof (bytes))
-		count = sizeof (bytes);
+	if (count > INT32_MAX)
+		return -EINVAL;
+	count = MIN(count, files[fd]->st.st_size - off);
+	if ((uint64_t)buf + count > (1ULL << 32))
+		return -EFAULT;
 	int f = boot_open_volume(files[fd]->path, files[fd]->st.st_dev);
 	if (f < 0)
 		return -EIO;
-	ssize_t n = bufs_ops.fsw_lseek(f, off, 0) ? -1 :
-	    bufs_ops.fsw_read(f, bytes, count);
+	/* Bash sources a script with a single read sized from fstat. */
+	int error = bufs_ops.fsw_lseek(f, off, 0) ? EIO : 0;
+	size_t done = 0;
+	while (!error && done < count) {
+		ssize_t n = bufs_ops.fsw_read(f, bytes, MIN(count - done, sizeof (bytes)));
+		if (n <= 0) {
+			error = n < 0 ? EIO : 0;
+			break;
+		}
+		if (copyout(bytes, (void *)(uintptr_t)(buf + done), n))
+			error = EFAULT;
+		else
+			done += n;
+	}
 	bufs_ops.fsw_close(f);
-	if (n < 0)
-		return -EIO;
-	if (copyout(bytes, (void *)(uintptr_t)buf, n))
-		return -EFAULT;
-	*position += n;
-	return n;
+	*position += done;
+	return done ? (int)done : -error;
 }
 
 /* svc.startd joins a directory ending in / with /<service>.log.
