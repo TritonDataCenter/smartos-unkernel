@@ -1,23 +1,51 @@
-import {DiskInUseError, OpfsDisk} from '../unkernel/core/opfs-disk.mjs';
+import {DiskInUseError, OPFS_EXTENT, OpfsDisk} from '../unkernel/core/opfs-disk.mjs';
 import {opfsDiskDir} from '../unkernel/web/opfs.mjs';
 
 export const diskSize = 4 * 1024 ** 3;
 export const diskIdentity = name => name + ' size=' + diskSize + ' bs=4096';
 export const recoveryName = name => /^smartos-copy-(zfs|raw)-[a-f0-9-]{36}$/.test(name);
 
+const unrecognized = () => Error('Incomplete or unrecognized SmartOS disk. Existing files were preserved.');
+
+// OpfsDisk tolerates unrelated entries and treats missing extents as
+// holes. Before offering this disk for creation or backup, check that
+// those holes cannot mask an unfamiliar layout or a lost first write.
+async function checkLayout(disk, identity, entries, dir) {
+    const h = disk.header;
+    const files = entries.filter(n => n !== 'meta');
+    if (!h || h.complete !== true || h.identity !== identity || h.size !== diskSize ||
+        h.extent !== OPFS_EXTENT || h.gen < 0 || !entries.includes('meta') ||
+        files.length !== disk.extents || files.length > diskSize / OPFS_EXTENT)
+        throw unrecognized();
+
+    // The generation is flushed before the very first extent write.
+    if (!files.length && h.gen !== 0) throw unrecognized();
+    await Promise.all(files.map(async file => {
+        const index = Number(file.slice(1));
+        if (!Number.isInteger(index) || file !== 'e' + index ||
+            index < 0 || index >= diskSize / OPFS_EXTENT)
+            throw unrecognized();
+        const size = await dir.size(file);
+        if (!size || size > OPFS_EXTENT) throw unrecognized();
+    }));
+}
+
 // OpfsDisk holds its exclusive metadata handle until the worker exits.
 // Format only a new directory. Never erase a damaged or unfamiliar disk.
 async function attach(name, onError, initialize) {
     const size = diskSize, identity = diskIdentity(name);
     const dir = await opfsDiskDir(name);
-    const fresh = !(await dir.list()).length;
+    const before = await dir.list();
+    const fresh = !before.length;
+    // open() creates meta, so refuse orphaned files before taking the lock.
+    if (!fresh && !before.includes('meta')) throw unrecognized();
     if (fresh && !initialize) throw Error('No disk found. Attach one before exporting.');
     const disk = await OpfsDisk.open(dir, {name, onError, waitMs: 1500});
     try {
-        if (fresh && !disk.header && (await dir.list()).every(n => n === 'meta'))
+        const entries = await dir.list();
+        if (fresh && !disk.header && entries.length === 1 && entries[0] === 'meta')
             await disk.format({identity, size});
-        if (disk.identity !== identity || disk.size !== size)
-            throw Error('Incomplete or unrecognized SmartOS disk. Existing files were preserved.');
+        await checkLayout(disk, identity, entries, dir);
         return disk;
     } catch (err) {
         disk.close();

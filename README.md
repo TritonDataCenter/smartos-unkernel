@@ -953,6 +953,17 @@ for an export above 2 GiB, busy-disk refusal, corruption, an interrupted
 import and independent writes to a restored copy. tests/storage.py checks
 competing tabs and tests/disk.test.mjs checks quota failure on flush.
 
+A new disk starts with generation zero and no data extents. The first
+write advances the generation before it creates the first extent. If a
+restart finds that generation change with no extents, the browser leaves
+the disk detached. It also refuses incomplete headers, unexpected files,
+noncanonical extent names and invalid extent sizes. This protects both
+attachment and export from treating an unfamiliar layout as a blank disk.
+The check cannot detect every missing block on a partially populated
+disk. Use a verified backup for recovery.
+Run `python3 tests/disk-layout.py` after `make site` to exercise these
+cases in a disposable browser profile.
+
 ### Writable ZFS volume
 
 With the January 1 test image, choose **Settings → Storage → Attach a
