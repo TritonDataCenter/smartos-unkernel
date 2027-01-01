@@ -461,7 +461,7 @@ The early startup target has no VFS root mount. It uses boot_ufs for process ima
 The interpreter's PT_SUNWDTRACE supplies the initial %gs base. The CPU
 adapter installs a kwemu TLS descriptor and exposes the illumos selector.
 libc can allocate aligned private pages with MAP_ALIGN, read the fixed
-64 KiB stack limit, query its initial context and register a stack pointer.
+2 MiB stack limit, query its initial context and register a stack pointer.
 This covers general registers, stack and the current signal mask.
 The worker supports up to 256 cooperative x86 LWP IDs per image. On
 i386 libc builds a stack via uucopy and supplies its TLS base in ESP
@@ -858,10 +858,10 @@ the processor type `i386` for both 32-bit and 64-bit processes. No fixed
 clock rate is available. CPU state changes are unsupported.
 
 `sysconfig` reports the kernel heap in physical pages, one supported
-kernel CPU and a maximum CPU ID of zero. This lets `zdb -l`, `iostat` and
-`vmstat` finish their resource probes. These commands still stop at
-`lwp_cond_wait` or `pset`. The bootstrap lacks full CPU and VM statistics,
-per-zone resource counters and additional zones.
+kernel CPU and a maximum CPU ID of zero. The stock [ZFS label reader](ZFS.md)
+can now inspect the attached disk. `iostat` and `vmstat` finish their
+resource probes and stop at `pset`. The bootstrap lacks full CPU and VM
+statistics, per-zone resource counters and additional zones.
 
 ### Datalink management
 

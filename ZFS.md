@@ -20,3 +20,18 @@ Run the focused tests with a trusted, unpacked platform archive.
 
 These primitives support running the library inside a guest process.
 The kernel control device still rejects writes to the pool namespace.
+
+## Inspect labels without writing the data disk
+
+Attach a disk in Storage, start the shell and run the PI's own label reader.
+
+    zdb -l /dev/dsk/c0t0d0
+    print $?
+
+On an empty disk, zdb reports that it could not unpack labels 0 through 3
+and exits with status 2. The guest initial stack is 2 MiB so that zdb can
+keep four 256 KiB label buffers on it along with its other local state.
+The bootstrap allocates this stack from the guest page table on every
+exec. The configured kernel heap size is independent.
+
+    PI=/path/to/boot_archive node --experimental-wasm-jspi --test tests/zdb.test.mjs

@@ -1,7 +1,9 @@
 export const PAGE = 4096;
 const BASE = 0xd0000000;
 export const TOP = 0xe0000000;
-export const STACK = 16 * PAGE;
+// zdb's dump_label puts all four 256 KiB labels on the initial
+// guest stack, in addition to the runtime and caller frames.
+export const STACK = 512 * PAGE;
 
 export function page(vm, va, flags) {
     const ptr = vm.map(BigInt(va), flags);
