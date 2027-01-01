@@ -83,6 +83,23 @@ export function processCall(vm, sys, args, top, size) {
         case 20: case 24: case 47: case 164:
             vm.pair32(sys.identity(call));
             break;
+        case 49: // msgsys(MSGIDS)
+        case 52: // shmsys(SHMIDS)
+        case 53: { // semsys(SEMIDS)
+            if (a !== (call === 53 ? 3 : 4)) return false;
+            // As in illumos ipc_ids(), an empty namespace only writes the
+            // uint_t count. The optional ID buffer is never dereferenced.
+            const count = args[3];
+            if (count < 0 || count > 0xfffffffc ||
+                (vm.bits() === 64 && vm.arg64(3) !== BigInt(count))) {
+                vm.result32(-14);
+                break;
+            }
+            let i = 0;
+            while (i < 4 && vm.store(count + i, 0) === 0) i++;
+            vm.result32(i === 4 ? 0 : -14);
+            break;
+        }
         case 50:
             if (a !== 41) return false;
             vm.result32(vm.fpstart(b, c, args[3]));

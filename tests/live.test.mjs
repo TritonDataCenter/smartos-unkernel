@@ -1970,8 +1970,44 @@ test('directory descriptors, narrow UFS stats, sync and wide limits', pi, async 
     assert.match(result.output, /ufs none none/);
 });
 
+test('System V IPC enumeration writes only the count and rejects invalid pointers', () => {
+    const {vm} = guest(cpu);
+    const bytes = new Uint8Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
+    for (const [call, op] of [[49, 4], [52, 4], [53, 3]]) {
+        let status;
+        const invoke = (ptr, mode = 64, subcode = op) => processCall({
+            ax: () => BigInt(call), bits: () => mode, arg64: () => BigInt(ptr),
+            store: vm.store, result32: rc => { status = rc; }
+        }, {}, [subcode, 4096, 1, ptr >>> 0]);
+        for (const mode of [32, 64]) {
+            bytes.fill(42);
+            assert.ok(invoke(4100, mode));
+            assert.equal(status, 0);
+            assert.deepEqual([...bytes.slice(0, 9)], [42, 42, 42, 42, 0, 0, 0, 0, 42]);
+            for (const ptr of [0, 8192, 0xfffffffe]) {
+                assert.ok(invoke(ptr, mode));
+                assert.equal(status, -14);
+            }
+        }
+        assert.ok(invoke(2 ** 32 + 4096));
+        assert.equal(status, -14);
+        assert.equal(bytes[0], 42);
+        assert.equal(invoke(4100, 64, op - 1), false);
+    }
+});
+
+test('stock ipcs lists all three empty System V IPC namespaces', pi, async () => {
+    const runtime = guest(cpu, undefined, ['/sbin/sh', '-c', 'ipcs && ipcs -a']);
+    runtime.mountUsr = true;
+    const {result} = await run(runtime);
+    assert.equal(result.exitCode, 0);
+    assert.deepEqual(result.failures, []);
+    assert.match(result.output, /Message Queues:\nShared Memory:\nSemaphores:\n/);
+    assert.match(result.output, /QNUM.*\nMessage Queues:\n.*NATTCH.*\nShared Memory:\n.*NSEMS.*\nSemaphores:\n$/);
+});
+
 test('a stopped foreground guest command returns status 125 and preserves the prompt', pi, async () => {
-    const lines = ['x=21', 'cd /etc', 'ipcs', 'print status=$?', 'pwd', 'print $((x*2))', 'exit 0'];
+    const lines = ['x=21', 'cd /etc', 'ipcrm -q 0', 'print status=$?', 'pwd', 'print $((x*2))', 'exit 0'];
     const runtime = guest(cpu, undefined, ['/sbin/sh', '-i', '-p'], () => lines.shift());
     runtime.mountUsr = true;
     const {result} = await run(runtime);

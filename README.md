@@ -589,6 +589,14 @@ returns to its parent. Limits, failures in the main shell or a door server,
 and kernel traps can still stop the session. The console keeps a rolling
 64 KiB of output, dropping older text to keep the prompt writable.
 
+### System V IPC inventory
+
+The image's `ipcs` and `ipcs -a` enumerate message queues, shared memory
+segments and semaphore sets. The guest supports the `msgids`, `shmids`
+and `semids` queries. Each returns a count of zero because this kernel
+cannot create System V IPC objects yet. Creation, control and removal
+remain unsupported.
+
 ### Console
 
 The browser shows the guest's own output separately from the trace.
