@@ -3,6 +3,7 @@
 
 typedef struct ramfile ramfile_t;
 int ram_enable_repository(void);
+int ram_var_dir(const char *);
 #define IMGADM "/var/imgadm"
 #define IMAGES IMGADM "/images"
 #define BOOT_TMPFS 13

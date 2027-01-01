@@ -1,13 +1,20 @@
 # SmartOS console sessions
 
-Each worker exposes a read-only `/var/adm/utmpx` with the 372-byte
+A standalone shell exposes a read-only `/var/adm/utmpx` with the 372-byte
 illumos `futmpx` file layout shared by i386 and amd64. Its boot record
 uses the guest wall clock minus the worker's monotonic elapsed time.
 Each interactive root shell adds a record with the shell's PID, terminal,
 session ID and start time. Closing a terminal removes its record. Noninteractive commands see no
 logged-in user. Console access time follows submitted lines, which lets
 `w` calculate idle time. Restarting the worker discards the records.
-There is no historical `wtmpx` or host login data.
+The standalone session has no historical `wtmpx` or host login data.
+
+With **Run init**, the root remount switches accounting to session RAM.
+The stock restarter can initialize `/var/adm/utmpx` and record boot time.
+There is no historical `wtmpx`. The guest sees writable filesystem flags on `/var` and
+`/var/adm`, but only designated paths accept writes. Other archive
+files stay read-only. Records disappear on reboot. A child cannot send
+SIGHUP to PID 1, so the restarter cannot request an init pipe that way.
 
 `getloadavg` reports 1, 5 and 15 minute exponential averages in the
 fixed-point units expected by illumos libc. The single worker measures

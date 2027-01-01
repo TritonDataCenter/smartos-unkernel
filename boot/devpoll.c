@@ -182,11 +182,11 @@ devpoll_arm(struct devpoll_wait *wait, unsigned fd, uint32_t addr)
 }
 
 int
-devpoll_listener(struct devpoll *p)
+devpoll_socket(struct devpoll *p, int streams)
 {
 	for (unsigned i = 0; i < WATCHES; i++)
 		if (p->watch[i].file && (p->watch[i].events & POLLIN) &&
-		    watched_listener(p->watch[i].file))
+		    watched_socket(p->watch[i].file, streams))
 			return 1;
 	return 0;
 }

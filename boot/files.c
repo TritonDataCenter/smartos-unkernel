@@ -49,7 +49,8 @@ extern int console_stat(const char *, struct stat64_32 *);
 extern int console_ioctl(unsigned, uint32_t);
 extern struct boot_fs_ops bufs_ops;
 extern void unlock_file(const struct stat64_32 *, const struct description *);
-extern int lock_file(const struct stat64_32 *, int, int, uint32_t, const struct description *);
+extern int lock_file(const struct stat64_32 *, int, int, uint32_t, off64_t,
+    const struct description *);
 extern int boot_walk(pathname_t *, pathname_t *, struct inode **, int);
 
 /* The extra init processes share the existing open-file pool. */
@@ -231,9 +232,10 @@ devpoll_source(unsigned fd, unsigned events, struct description **out)
 }
 
 int
-watched_listener(struct description *f)
+watched_socket(struct description *f, int streams)
 {
-	return f->tcp.peer.sin_family && local_tcp_listener(f->tcp.local);
+	return f->tcp.peer.sin_family && (local_tcp_listener(f->tcp.local) ||
+	    (streams && f->tcp.local && f->tcp.peer.sin_port));
 }
 
 unsigned
@@ -947,7 +949,7 @@ ordinary:
 			return -error;
 		if (IS_ZPL(st.st_dev))
 			return zpl_statfs(name, b, call == SYS_statvfs64);
-		if (st.st_dev == ZPL_DIR)
+		if (st.st_dev == ZPL_DIR || ram_var_dir(name))
 			return ram_statfs(b, st.st_dev, call == SYS_statvfs64);
 		return boot_statfs(b, st.st_dev, call == SYS_statvfs64);
 	case SYS_chdir:
@@ -1170,12 +1172,14 @@ ordinary:
 		case F_SETLK64:
 		case F_GETLK64:
 		case F_SETLKW64:
-			return lock_file(&files[a]->st, files[a]->access, b, c, NULL);
+			return lock_file(&files[a]->st, files[a]->access, b, c,
+			    files[a]->offset, NULL);
 		case F_FLOCK:
 		case F_FLOCKW:
 		case F_FLOCK64:
 		case F_FLOCKW64:
-			return lock_file(&files[a]->st, files[a]->access, b, c, files[a]);
+			return lock_file(&files[a]->st, files[a]->access, b, c,
+			    files[a]->offset, files[a]);
 		case F_DUP2FD:
 		case F_DUP2FD_CLOEXEC:
 			if (c >= BOOT_NFDS)
@@ -1230,7 +1234,8 @@ ordinary:
 			return -EBADF;
 		if (IS_ZPL(files[a]->st.st_dev))
 			return zpl_statfs(files[a]->path, b, call == SYS_fstatvfs64);
-		if (files[a]->ram || files[a]->st.st_dev == ZPL_DIR)
+		if (files[a]->ram || files[a]->st.st_dev == ZPL_DIR ||
+		    ram_var_dir(files[a]->path))
 			return ram_statfs(b, files[a]->st.st_dev, call == SYS_fstatvfs64);
 		return IS_BOOT_FS(files[a]->st.st_dev) ? boot_statfs(b, files[a]->st.st_dev, call == SYS_fstatvfs64) : -ENOTSUP;
 	case SYS_getdents:

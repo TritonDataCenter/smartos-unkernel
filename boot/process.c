@@ -236,6 +236,9 @@ process_info(int call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t 
 	case SYS_pgrpsys:
 		return group_call(a, b, c);
 	case SYS_kill:
+		/* PID 1 is outside a child's signal domain. */
+		if (a == 1 && curproc->p_pid != 1 && b > 0 && b < NSIG)
+			return -EPERM;
 		if (b == SIGUSR1 && a == curproc->p_ppid && a > 1)
 			return signal_launcher();
 		return b ? -ENOTSUP : group_call(-1, a, 0);

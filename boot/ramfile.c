@@ -123,6 +123,20 @@ static ramfile_t *find_node(const char *);
 #define BACKUP "/etc/svc/" BACKUP_LEAF
 static int repository_enabled;
 
+/* The boot archive stays immutable. After fs-root, the session owns
+ * accounting records along with the existing RAM-backed /var state. */
+int
+ram_var_dir(const char *name)
+{
+	return repository_enabled && (!strcmp(name, "/var") || !strcmp(name, "/var/adm"));
+}
+
+static int
+accounting_path(const char *name)
+{
+	return repository_enabled && !strcmp(name, "/var/adm/utmpx");
+}
+
 static int
 repository_path(const char *path)
 {
@@ -307,7 +321,7 @@ ram_path(const char *path)
 	const char *leaf, *tmp = temp_prefix(path);
 	if (!strcmp(path, RCTL_CONFIG) || !strcmp(path, CRON_FIFO) || !strcmp(path, CRON_LOG))
 		return find_node(path) != NULL;
-	if (repository_path(path) || ram_mounted(path))
+	if (repository_path(path) || ram_mounted(path) || accounting_path(path))
 		return 1;
 	if (runtime_file(path))
 		return runtime_lookup(path) == 0;
@@ -410,7 +424,7 @@ ram_open(const char *name, int flags, int mode, ramfile_t **handle)
 {
 	if (curproc->p_cred->cr_uid && (repository_path(name) || !strcmp(name, RCTL_CONFIG) ||
 	    !strcmp(name, CRON_LOG) ||
-	    ((runtime_file(name) || image_path(name)) &&
+	    ((runtime_file(name) || image_path(name) || accounting_path(name)) &&
 	    (flags & (O_CREAT | O_TRUNC | O_ACCMODE)))))
 		return EACCES;
 	ramfile_t *f = find_node(name);
@@ -653,8 +667,8 @@ ram_remove(const char *path, const char *dest)
 		return EROFS;
 	if (!strcmp(path, RCTL_CONFIG) || (dest && !strcmp(dest, RCTL_CONFIG)))
 		return EROFS;
-	if ((runtime_file(path) || repository_path(path) || image_path(path) ||
-	    (dest && (repository_path(dest) || image_path(dest)))) &&
+	if ((runtime_file(path) || repository_path(path) || accounting_path(path) || image_path(path) ||
+	    (dest && (repository_path(dest) || accounting_path(dest) || image_path(dest)))) &&
 	    curproc->p_cred->cr_uid)
 		return EACCES;
 	ramfile_t *f = find_node(path);

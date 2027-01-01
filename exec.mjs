@@ -708,10 +708,13 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
             vm.result32(rc);
         } else if (park && event === 256 && vm.ax() === 77n && !args[0]) {
             const from = Number(sys.identity(164));
-            const to = await park(args[2], args[1], caller ? 1 : parent?.listener ? 2 : 0);
+            // A helper thread can be blocked indefinitely on the VM event
+            // stream while the main thread is parked. Keep both together.
+            const inspect = parent?.listener || (initTrace && parent && !runtime?.network);
+            const to = await park(args[2], args[1], caller ? 1 : inspect ? 2 : 0);
             if (to === -11) {
                 if (!caller) {
-                    if (parent?.listener && parkListener(-1)) continue;
+                    if (inspect && parkListener(-1)) continue;
                     if (!args[1] && parkDoor()) continue;
                     break;
                 }

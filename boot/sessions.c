@@ -8,6 +8,7 @@
 #include <sys/stat.h>
 #include <sys/loadavg.h>
 #include "sessions.h"
+#include "ramfile.h"
 #include "console.h"
 
 /* usr/src/head/utmpx.h uses the same on-disk futmpx for both data models.
@@ -84,7 +85,7 @@ int
 session_stat(const char *name, struct stat64_32 *st)
 {
 	int tz = !strcmp(name, "/var/run/tzsync");
-	if (!entries || (!tz && strcmp(name, "/var/adm/utmpx")))
+	if (!entries || (!tz && (strcmp(name, "/var/adm/utmpx") || ram_path(name))))
 		return 0;
 	bzero(st, sizeof (*st));
 	st->st_dev = SESSION_DEVICE;

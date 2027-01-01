@@ -305,6 +305,8 @@ test('stock init launches configd and checkpoints the archive repository byte fo
         'sysinfo -u',
         'tail -12 /etc/svc/volatile/system-smartdc-vminfod:default.log',
         '/usr/vm/sbin/vminfo status',
+        'svcs -H -o state,fmri svc:/system/smartdc/metadata:default',
+        'who -b',
         'svccfg -s system/filesystem/root:default setprop general/guestcheck = astring: foreground',
         'svcprop -c -p general/guestcheck system/filesystem/root:default',
         'svccfg -s system/filesystem/root:default delprop general/guestcheck',
@@ -397,11 +399,13 @@ test('stock init launches configd and checkpoints the archive repository byte fo
     const mail = result.execs.filter(e => e.name === '/usr/lib/smtp/sendmail/sendmail');
     assert.ok(mail.some(e => e.argv.includes('-bi')), 'SMTP method tried to rebuild aliases');
     assert.ok(mail.some(e => e.argv.includes('-Ac')), 'sendmail-client launched its queue runner');
-    if (result.pollStop) {
-        assert.equal(result.eax, 54);
-        assert.equal(result.pollStop, '/usr/vm/sbin/metadata');
-        assert.ok(result.waiters.some(pid => pid !== Number(cron[1])));
-    }
+    const agent = result.execs.find(e => e.name === '/usr/vm/sbin/metadata');
+    assert.ok(agent && result.waiters.includes(agent.pid));
+    assert.match(result.shell.output, /\nonline\s+svc:\/system\/smartdc\/metadata:default/);
+    assert.match(result.shell.output, /eventsListeners: \(1 listeners?\)\s+- Metadata Agent .*\/usr\/vm\/sbin\/metadata/);
+    assert.match(result.shell.output, /who -b\n[^\n]*system boot/);
+    assert.ok(result.execs.some(e => e.name === '/sbin/sulogin' && e.pid === result.pid));
+    assert.equal(result.eax, 3); // waiting for maintenance input
     const watchers = result.execs.filter(e => e.name === '/usr/vm/sbin/fswatcher');
     assert.equal(watchers.length, 1);
     assert.ok(result.opens.some(o => o.path === '/dev/sysevent' && channelFds.has(o.result)));
@@ -718,15 +722,15 @@ test('F_DUPFD shares the file offset but keeps independent descriptor flags', pi
     }});
 });
 
-test('only the init worker has eight additional service child slots', pi, async () => {
+test('only the init worker has twelve additional service child slots', pi, async () => {
     const {vm} = guest(cpu);
     await run({vm, enter(sys) {
         assert.equal(sys.config(3), 13);
         sys.initServices();
-        assert.equal(sys.config(3), 21);
-        for (let pid = 2; pid <= 21; pid++) assert.equal(sys.fork32(0, 0), pid);
+        assert.equal(sys.config(3), 25);
+        for (let pid = 2; pid <= 25; pid++) assert.equal(sys.fork32(0, 0), pid);
         assert.equal(sys.fork32(0, 0), -11);
-        for (let pid = 21; pid >= 2; pid--) sys.finishChild(-1);
+        for (let pid = 25; pid >= 2; pid--) sys.finishChild(-1);
         assert.equal(sys.identity(20), 1n);
     }});
 });
@@ -1029,6 +1033,11 @@ test('native file locks share ownership with i386 large-file calls', pi, async (
             const lock = (op, addr = 4352) => file(62, fd, op, addr);
             data.setUint16(256, 2, true);
             assert.equal(lock(6, 8192), -14);
+            data.setUint16(258, 1, true); // lockf starts at SEEK_CUR
+            assert.equal(lock(7), 0);
+            assert.equal(file(4, fd, 4096, 1), 1);
+            assert.equal(lock(7), -48); // not a whole-file request
+            data.setUint16(258, 0, true);
             // Native PID bytes are not part of the locked range.
             const pid = bits === 64 ? 28 : 16;
             data.setUint32(256 + pid, 91, true);
@@ -1207,7 +1216,7 @@ test('kernel event registration requires a live attachment owned by this process
         assert.equal(sys.fork32(0, 0), 2);
         assert.equal(events(2, 4096), -1);
         assert.equal(events(0), -1);
-        assert.equal(sys.processInfo(37, 1, 16), -48);
+        assert.equal(sys.processInfo(37, 1, 16), -1); // no launcher signal to PID 1
         sys.finishChild(0);
         assert.equal(ctl(1, fd), 0);
         assert.equal(events(0), -2);
@@ -2259,6 +2268,7 @@ test('waitid(P_ALL) cannot starve an earlier exit behind fresh foreground helper
     await run({vm, enter(sys) {
         for (const id of [2, 3]) {
             assert.equal(sys.fork32(0, 0), id);
+            assert.equal(sys.processInfo(37, 1, 1), -1); // PID 1 is protected
             sys.finishChild(1);
         }
         assert.equal(sys.wait32(7, 0, 4096, 129), 0); // WNOWAIT
@@ -3697,6 +3707,41 @@ test('long listings reuse libc timezone data across every directory entry', pi, 
     const attempts = result.opens.filter(o => o.path === '/var/run/tzsync');
     assert.ok(attempts.length > 0 && attempts.length <= 2);
     assert.ok(attempts.every(o => o.result >= 0));
+});
+
+test('root remount enables volatile accounting without opening the rest of /var/adm', pi, async () => {
+    const {vm} = guest(cpu);
+    const page = new Uint8Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
+    const data = new DataView(page.buffer, page.byteOffset, page.length);
+    const put = (offset, value) => page.set(new TextEncoder().encode(value + '\0'), offset);
+    put(0, '/devices/ramdisk:a');
+    put(32, '/');
+    put(48, 'ufs');
+    put(64, '/var');
+    put(96, '/var/adm/utmpx');
+    put(160, '/var/adm/other');
+    await run({vm, enter({fileCall: file, mountUfs}) {
+        const stat = (op, source) => {
+            assert.equal(file(op, source, 4608), 0);
+            return data.getUint32(512 + 76, true);
+        };
+        assert.equal(stat(218, 4160), 1);
+        assert.equal(file(5, 4192, 0x302, 0o644), -13);
+        assert.equal(mountUfs(4096, 4128, 0x124, 4144), 0);
+        assert.equal(stat(218, 4160), 0);
+        assert.equal(stat(218, 4128), 1);
+        const dir = file(5, 4160, 0);
+        assert.equal(stat(219, dir), 0);
+        assert.equal(file(5, 4256, 0x302, 0o644), -30);
+        const fd = file(5, 4192, 0x302, 0o644);
+        assert.ok(fd >= 3);
+        assert.equal(file(4, fd, 4096, 3), 3);
+        assert.equal(file(6, fd), 0);
+        const read = file(5, 4192, 0);
+        assert.equal(file(3, read, 4608, 4), 3);
+        assert.deepEqual(page.slice(512, 515), page.slice(0, 3));
+        assert.equal(file(6, read), 0);
+    }});
 });
 
 test('repository overlay preserves archive handles and only follows its boot backup link', pi, async () => {

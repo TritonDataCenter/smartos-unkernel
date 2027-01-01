@@ -62,7 +62,7 @@ unsigned boot_slot;
 unsigned boot_child_limit = BOOT_SHELL_CHILDREN;
 
 /* Resident service processes use up the interactive fork budget.
- * Reserve eight more slots for the init worker's service descendants. */
+ * Reserve twelve more slots for the init worker's service descendants. */
 __attribute__((export_name("initServices")))
 void
 init_services(void)
@@ -450,7 +450,7 @@ park_listener(unsigned fd)
 	struct child_slot *slot = &slots[boot_slot];
 	struct devpoll *p = fd == UINT32_MAX ? sleeping_listener() : fd_devpoll(fd);
 	if (!boot_slot || slot->parked || !suspended[slot->parent].lwp ||
-	    !p || !devpoll_listener(p))
+	    !p || (fd != UINT32_MAX && !devpoll_socket(p, 0)))
 		return -EINVAL;
 	slot->listener = p;
 	slot->file_sequence = port_file_sequence();

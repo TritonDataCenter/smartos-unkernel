@@ -10,9 +10,9 @@ struct devpoll_wait {
 	hrtime_t deadline;
 };
 struct devpoll *sleeping_listener(void);
-int devpoll_listener(struct devpoll *);
+int devpoll_socket(struct devpoll *, int);
 int devpoll_ready(struct devpoll *);
-int watched_listener(struct description *);
+int watched_socket(struct description *, int);
 int devpoll_pending(struct devpoll_wait *);
 int devpoll_arm(struct devpoll_wait *, unsigned, uint32_t);
 struct devpoll *fd_devpoll(unsigned);

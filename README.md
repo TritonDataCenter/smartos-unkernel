@@ -910,7 +910,7 @@ actions return ENOTSUP.
 
 The bootstrap fork adapter supports one foreground child per parent and twelve
 child slots per worker, including waiting servers. The /sbin/init worker
-can use eight additional slots for nested service programs. These share
+can use twelve additional slots for nested service programs. These share
 the same open-file pool. When several children have exited, waitid(P_ALL)
 selects the oldest completed one first. Otherwise a loop that starts
 new helpers can keep a dead background launcher visible to `kill -0`
@@ -1073,7 +1073,9 @@ first conversion, and the live PI test checks that configd advances
 to opening svc_nonpersist.db without creating db_errors.
 
 The bootstrap implements process-owned whole-file locks with the native
-i386, native amd64 and i386 large-file flock layouts. This allows
+i386, native amd64 and i386 large-file flock layouts. A lockf request
+relative to the current position works at offset zero for a whole file.
+This lets the restarter lock [login records](sessions.md) and allows
 syseventd to lock /var/run/syseventd.lock and attach its door.
 MODEVENTS accepts registration by the root process that owns the
 live /var/run/sysevent_door attachment. Revocation or detach ends
@@ -1202,17 +1204,21 @@ watchdog. The trace reports the waiting executable. The guest receives
 no fabricated response and the inspection shell uses ordinary command limits.
 
 The Rust test image gets past the sendmail-client queue runner and reaches
-/usr/vm/sbin/metadata. The metadata agent connects to the vminfod
-event stream before the trace stops. Check readiness in the inspection shell.
+/usr/vm/sbin/metadata. Its main thread can now park while another
+thread waits indefinitely on the guest TCP event stream. That keeps
+the subscription open when boot reaches console login. In the inspection
+shell, check the service state and the event listener count. Startup
+stops at the sulogin maintenance prompt because console login cannot run.
 
+    svcs -H -o state,fmri svc:/system/smartdc/metadata:default
+    /usr/vm/sbin/vminfo status
     svcs -H -o state,fmri svc:/system/smartdc/vminfod:default
     /usr/vm/sbin/vminfo ping
-
     vmadm list
 
-The first reports SMF state. The ping and inventory requests also check
-the loopback HTTP service. Long-running metadata delivery and zone
-creation remain unsupported.
+The ping and inventory requests check the loopback HTTP service.
+A live subscription does not verify per-zone metadata delivery. Native
+zone creation and full multi-user startup remain unfinished.
 
 A command can earn up to 128 extra windows, each
 requiring at least 4 MiB of new ZFS receive data. Of those windows, up to

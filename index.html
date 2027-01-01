@@ -295,6 +295,7 @@ ping ::1</pre></section>
 <p><strong>Service boot.</strong> The init trace now reaches the sendmail queue runner. Address test mode can exit normally. Active interval alarms and mail delivery are still unavailable.</p>
 <p><strong>Processor load.</strong> Programs querying the default processor set now see the same measured guest execution time as <code>getloadavg</code>.</p>
 <p><strong>Service directories.</strong> Programs can create nested directories under <code>/var/run</code>. Legacy event subscribers attach their callback doors here.</p>
+<p><strong>VM events.</strong> Run init with networking off. In the inspection shell, use <code>/usr/vm/sbin/vminfo status</code> to see the metadata agent’s subscription.</p>
 <p><strong>File changes.</strong> In the Run init inspection shell, <code>sysinfo -u</code> now notifies the VM service when it replaces the system information cache.</p>
 <p><strong>VM service in Browser.</strong> In the inspection shell, open Browser for live VM service status, inventory and ping responses from the guest.</p>
 <p><strong>VM service startup.</strong> Choose Run init with networking off. Open the inspection shell and run <code>/usr/vm/sbin/vminfo ping</code> and <code>vmadm list</code> to query the local service. The inventory is empty until zones can run.</p>

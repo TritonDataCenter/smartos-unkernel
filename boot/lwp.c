@@ -575,13 +575,15 @@ cancel_pipe_wait(unsigned fd)
 }
 
 /* A timer or computation LWP can be the last one to block while
- * another thread is already asleep in a local listener poll. */
+ * another thread polls a local listener or an indefinite event stream.
+ * A timed stream read must still observe its deadline. */
 struct devpoll *
 sleeping_listener(void)
 {
 	struct context *slots = groups[boot_slot].slots;
 	for (struct context *c = slots; c < slots + NLWP_BOOT; c++)
-		if (c->state == DP_WAIT && devpoll_listener(c->poll.poll))
+		if (c->state == DP_WAIT &&
+		    devpoll_socket(c->poll.poll, c->poll.deadline == INT64_MAX))
 			return c->poll.poll;
 	return NULL;
 }
@@ -609,7 +611,7 @@ wait_devpoll(unsigned fd, uint32_t addr, int inspect)
 		hrtime_t first = expire_waiters(slots);
 		hrtime_t now = gethrtime();
 		first = MIN(first, poll_deadline(&self->poll, now));
-		if (inspect && first > now && devpoll_listener(self->poll.poll))
+		if (inspect && first > now && devpoll_socket(self->poll.poll, 0))
 			return -EAGAIN;
 		if (first == INT64_MAX)
 			return -ENOTSUP;

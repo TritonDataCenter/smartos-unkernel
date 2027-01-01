@@ -100,6 +100,8 @@ test environment in [performance notes](PERFORMANCE.md).
   used by vminfod. Its service status alone cannot prove readiness.
 - [x] Verify a local vminfod endpoint in the offline init inspector.
   Require a pong, the vmadm inventory and another pong in one guest.
+- [x] Keep the metadata agent subscribed to VM events during offline
+  startup. Check the live listener count in the inspection shell.
 - [ ] Complete startup and restart a service.
 
 ### Networking

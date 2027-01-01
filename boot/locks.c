@@ -82,7 +82,7 @@ whole_lock(const struct stat64_32 *st, int access, int query, short *type,
  * request. An i386 small-file PID overlaps the legacy large-file length,
  * and native amd64 inserts padding before the 64-bit start offset. */
 int
-lock_file(const struct stat64_32 *st, int access, int cmd, uint32_t addr,
+lock_file(const struct stat64_32 *st, int access, int cmd, uint32_t addr, off64_t offset,
     const struct description *owner)
 {
 	union {
@@ -100,6 +100,9 @@ lock_file(const struct stat64_32 *st, int access, int cmd, uint32_t addr,
 	void *arg = (void *)(uintptr_t)addr;
 	if (copyin(arg, &req, n))
 		return -EFAULT;
+	/* lockf(F_LOCK, 0) uses SEEK_CUR at the start of utmpx. */
+	if (!owner && req.small.l_whence == 1 && !offset)
+		req.small.l_whence = 0;
 	if (req.small.l_whence || (native ? req.native.l_start || req.native.l_len :
 	    large ? req.large.l_start || req.large.l_len : req.small.l_start || req.small.l_len))
 		return owner ? -EINVAL : -ENOTSUP;
