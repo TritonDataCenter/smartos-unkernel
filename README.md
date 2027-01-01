@@ -244,7 +244,17 @@ These manifests are volatile and cannot establish an installed dataset.
 TCP keepalive and TCP_NODELAY are unavailable through Wisp and the
 Rust client logs both warnings. Staging under /var/tmp can use up
 to 512 MiB per file as the selected heap allows. Large images require a
-larger heap. Image installation still needs the Rust client and receiver to run concurrently.
+larger heap. Rust imgadm can install the small gzip-compressed filesystem
+fixture in tests/source-before.zfs.gz.b64. The guest receives the stream,
+renames the snapshot to @final and removes the empty holder. A full
+base image and a booted zone remain unverified.
+
+After building the site, run
+`IMGADM_INSTALL=1 PI=/path/to/rust.ufs python3 tests/zones.py`
+to install the compressed test image on a fresh browser disk. The test
+checks `imgadm list` and `imgadm get`, reopens the disk and reads a clone
+of the image's original snapshot. Run separately from `ZFS_RECEIVE=1`
+because both tests use the same image UUID.
 
 The standalone browser console mounts tmpfs on /var/run before opening
 shells. This is the same mount as `mount -F tmpfs swap /var/run` in a
@@ -465,7 +475,7 @@ are limited to /tmp, /var/tmp, /etc/svc/volatile, /var/run after its mount and o
 level of subdirectories in each, direct children of /var/imgadm and
 /var/imgadm/images, and the
 [SMF repository](#writable-smf-repository) during init. These files do not persist across
-reboots. The guest has no image dataset store. boot/ramfile.c
+reboots. ZFS datasets on the separate disk persist independently. boot/ramfile.c
 supports 256 private files so SMF logs can coexist with SQLite journals
 and temporary files. libc tmpfile(3C) uses /var/tmp. One subdirectory
 there can hold staging files such as /var/tmp/.imgadm-downloads/test.
@@ -590,6 +600,10 @@ RDI and RSP. Thread creation supports the libc startup convention with
 null FS and GS selectors. All LWPs still share a single CPU.
 The worker switches kwemu registers, signal masks and stack pointers at
 continue, yield and park. The LWPs share memory and descriptors.
+A blocking pipe read or write can yield to a runnable peer before the
+worker schedules another process. This lets imgadm feed zfs receive while
+its other threads drain stdout and stderr. Closing the waiting descriptor
+cancels the transfer so a reused descriptor cannot receive stale I/O.
 Secondary LWPs can exit when a peer is runnable. A wait for a specific
 joinable secondary LWP works before or after exit. The first waiter
 consumes the departed ID, and subsequent waits return ESRCH. Exit releases
@@ -712,7 +726,11 @@ memory, variables and descriptors. Try the following lines separately.
 
 Guest libsocket can connect a pair of AF_UNIX stream descriptors for
 child process I/O. These share the bounded full-duplex pipe queues.
-Read, write, unflagged send and recv work on connected pairs. Named
+Each direction accepts SO_SNDBUF and SO_RCVBUF from 1 byte to 1 MiB.
+The smaller of the sender and receiver limits bounds new writes. Reducing
+a limit preserves queued data. Rust imgadm uses these options for its
+256 KiB child channels. Connected pairs support read, write, send and recv.
+MSG_DONTWAIT skips blocking and send accepts MSG_NOSIGNAL. Named
 Unix sockets and ancillary data are unavailable.
 
 Each kernel instance owns its lo0 interface and up to 32 IPv4 or IPv6

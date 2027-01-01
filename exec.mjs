@@ -249,6 +249,16 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
         }
         return result ?? sys.processInfo(37, target, sig);
     }
+    async function blockPipe(args, write) {
+        const from = Number(sys.identity(164));
+        const to = sys.waitPipe(args[0], write, args[1], args[2]);
+        if (to) {
+            vm.result32(0);
+            vm.switchLwp(from, to);
+            return true;
+        }
+        return (runtime?.mountUsr || readLine) && blockProcess();
+    }
     async function blockProcess() {
         const next = nextChild();
         // If a grandchild is asleep, pass its wake time up the wait
@@ -691,6 +701,10 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
             const call = Number(vm.ax());
             const invoke = () => sys.socketCall(call, ...args);
             const rc = invoke();
+            // Local socketpair send/recv share the ordinary pipe wait path.
+            if (rc === -11 && !caller && (call === 237 || call === 240) &&
+                !(args[3] & 0x80) && sys.blockingPipe(args[0]) && await blockPipe(args, call === 240))
+                continue;
             // Empty blocking accept: suspend the listener just like sleep.
             // A prepared one-shot still fails fast on a mismatched port.
             if (call === 234 && rc === -11 && readLine && parent && !caller &&
@@ -740,7 +754,7 @@ async function execute(vm, sys, executable, interpreter, trace, argv = ['/sbin/i
             // Retain the usual fd bookkeeping and pipe/console handling.
             let result = call !== 183 && mounted() ? await diskCall(call, ...params) : invoke();
             if (result === -11 && !caller && (call === 3 || call === 4) &&
-                (runtime?.mountUsr || readLine) && sys.blockingPipe(args[0]) && await blockProcess())
+                sys.blockingPipe(args[0]) && await blockPipe(args, call === 4))
                 continue;
             if (result === tcpWait) {
                 vm.result32(await retryStream(runtime, invoke, call === 183, args[2], app.wide));

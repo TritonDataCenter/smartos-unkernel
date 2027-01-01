@@ -93,6 +93,11 @@ test environment in [performance notes](PERFORMANCE.md).
   with stock zonecfg in an alternate root. Verify its UUID and configured
   state across a browser restart. Runtime isolation remains pending.
 
+- [x] Install a small compressed ZFS fixture using Rust `imgadm install`.
+  Reopen the browser disk and verify a clone of `@final` against its source.
+- [x] Import the same fixture through a local Wisp test server with
+  `imgadm import`. The test server has no external connections.
+
 1. Import a pinned base image using `imgadm import`. Verify its digest and
    confirm `imgadm list` and the ZFS dataset agree after restart.
 2. Run `vmadm create` with a joyent-brand manifest. Check the zone through

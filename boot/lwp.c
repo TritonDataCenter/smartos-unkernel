@@ -12,13 +12,14 @@
 
 #include "contracts.h"
 #include "ports.h"
+#include "pipe.h"
 #include "devpoll.h"
 extern caddr32_t user_stack;
 
 extern void reset_timer(void);
 extern void reset_delivery(void);
 
-enum state { EMPTY, SLEEPING, SUSPENDED, READY, PARKED, PARKED_STOPPED, DOOR_SERVER, DOOR_UNREF_WAIT, SIGNAL_WAIT, EVENT_WAIT, PORT_WAIT, DOOR_CLIENT, JOIN_WAIT, COND_WAIT, MUTEX_WAIT, DP_WAIT };
+enum state { EMPTY, SLEEPING, SUSPENDED, READY, PARKED, PARKED_STOPPED, DOOR_SERVER, DOOR_UNREF_WAIT, SIGNAL_WAIT, EVENT_WAIT, PORT_WAIT, DOOR_CLIENT, JOIN_WAIT, COND_WAIT, MUTEX_WAIT, DP_WAIT, PIPE_WAIT };
 struct context {
 	klwp_t *lwp;
 	k_sigset_t mask;
@@ -30,6 +31,11 @@ struct context {
 	int error;
 	struct event_queue *queue;
 	struct devpoll_wait poll;
+	struct {
+		unsigned fd, size;
+		uint32_t addr;
+		int write;
+	} pipe;
 	uint32_t event_addr;
 	uint32_t wait_addr, owner;
 	hrtime_t port_deadline;
@@ -221,6 +227,17 @@ expire_waiters(struct context *slots)
 {
 	hrtime_t now = gethrtime(), first = INT64_MAX;
 	for (struct context *c = slots; c < slots + NLWP_BOOT; c++) {
+		if (c->state == PIPE_WAIT) {
+			struct pipe_end *end = fd_pipe(c->pipe.fd);
+			int count = end ? pipe_io(end, c->pipe.write,
+			    c->pipe.addr, c->pipe.size) : -EBADF;
+			if (count != -EAGAIN) {
+				c->error = count > 0 ? count + 1 : count;
+				c->state = READY;
+				curproc->p_lwprcnt++;
+			}
+			continue;
+		}
 		if (c->state == DP_WAIT) {
 			int count = devpoll_pending(&c->poll);
 			if (count == -EAGAIN) {
@@ -315,6 +332,7 @@ switch_to(unsigned to, int park)
 		case 10: old->state = COND_WAIT; break;
 		case 11: old->state = MUTEX_WAIT; break;
 		case 12: old->state = DP_WAIT; break;
+		case 13: old->state = PIPE_WAIT; break;
 		default: old->state = PARKED; break;
 		}
 		curproc->p_lwprcnt--;
@@ -470,6 +488,30 @@ unpark(unsigned id, int cancel)
 
 __attribute__((import_module("host"), import_name("idle")))
 extern int idle_ns(hrtime_t);
+
+/* A peer LWP can still be feeding a child's stdin while this one
+ * drains stderr. Keep the pending I/O in the calling process's VM. */
+__attribute__((export_name("waitPipe")))
+int
+wait_pipe(unsigned fd, int write, uint32_t addr, unsigned size)
+{
+	struct context *self = &groups[boot_slot].slots[curthread->t_tid - 1];
+	self->pipe.fd = fd;
+	self->pipe.write = write;
+	self->pipe.addr = addr;
+	self->pipe.size = size;
+	return switch_lwp(13);
+}
+
+/* A peer may close and reuse this descriptor before our next switch. */
+void
+cancel_pipe_wait(unsigned fd)
+{
+	struct context *slots = groups[boot_slot].slots;
+	for (struct context *c = slots; c < slots + NLWP_BOOT; c++)
+		if (c->state == PIPE_WAIT && c->pipe.fd == fd)
+			c->pipe.fd = UINT32_MAX;
+}
 
 __attribute__((export_name("waitDevpoll")))
 int

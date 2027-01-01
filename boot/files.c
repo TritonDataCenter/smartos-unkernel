@@ -93,8 +93,10 @@ static void
 close_file(unsigned fd)
 {
 	struct description *f = files[fd];
-	if (f->pipe)
+	if (f->pipe) {
+		cancel_pipe_wait(fd);
 		forget_pipe_fd(fd);
+	}
 	unlock_file(&f->st, NULL);
 	if (--f->refs == 0) {
 		if (S_ISREG(f->st.st_mode))
@@ -367,6 +369,24 @@ local_stream(struct description *f)
 }
 
 static int
+pair_option(struct pipe_end *end, int op, unsigned level, unsigned opt,
+    uint32_t ptr, uint32_t len)
+{
+	if (level != SOL_SOCKET || (opt != SO_SNDBUF && opt != SO_RCVBUF))
+		return -ENOPROTOOPT;
+	int send = opt == SO_SNDBUF, bytes;
+	if (op == SYS_getsockopt) {
+		bytes = pipe_buffer(end, send, 0);
+		return tcp_result(&bytes, sizeof (bytes), ptr, len);
+	}
+	if (len != sizeof (bytes))
+		return -EINVAL;
+	if (copyin((void *)(uintptr_t)ptr, &bytes, sizeof (bytes)))
+		return -EFAULT;
+	return bytes > 0 ? pipe_buffer(end, send, bytes) : -EINVAL;
+}
+
+static int
 connect_pair(uint32_t addr)
 {
 	int pair[2];
@@ -381,7 +401,7 @@ connect_pair(uint32_t addr)
 		return -EINVAL;
 	if (a->pipe || b->pipe)
 		return -EISCONN;
-	a->pipe = pipe_pair();
+	a->pipe = pipe_pair(1);
 	if (!a->pipe)
 		return -ENOBUFS;
 	b->pipe = pipe_peer(a->pipe);
@@ -432,7 +452,10 @@ socket_call(int op, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t e, 
 		if (local_stream(files[a])) {
 			if (!files[a]->pipe)
 				return -ENOTCONN;
-			if ((op != SYS_send && op != SYS_recv) || d)
+			if (op == SYS_getsockopt || op == SYS_setsockopt)
+				return pair_option(files[a]->pipe, op, b, c, d, e);
+			if ((op != SYS_send && op != SYS_recv) ||
+			    (d & ~(MSG_DONTWAIT | (op == SYS_send ? MSG_NOSIGNAL : 0))))
 				return -ENOTSUP;
 			return pipe_io(files[a]->pipe, op == SYS_send, b, c);
 		}
@@ -517,7 +540,7 @@ make_pair(uint32_t addr, unsigned flags)
 			pair[count++] = i;
 	if (count < 2)
 		return -EMFILE;
-	struct pipe_end *end = pipe_pair();
+	struct pipe_end *end = pipe_pair(0);
 	if (!end)
 		return -ENFILE;
 	for (unsigned i = 0; i < 2; i++) {

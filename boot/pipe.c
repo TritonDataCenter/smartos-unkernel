@@ -18,7 +18,7 @@ static struct pipe_end {
 	struct pipe_end *peer;
 	void *node;
 	unsigned readers, writers;
-	unsigned head, used;
+	unsigned head, used, sendbuf, recvbuf;
 	uint64_t generation, writable;
 	char *chunks[PIPE_CAPACITY / PIPE_CHUNK];
 } ends[32], named[16];
@@ -62,13 +62,17 @@ fifo_close(struct pipe_end *q, int flags)
 }
 
 struct pipe_end *
-pipe_pair(void)
+pipe_pair(int stream)
 {
 	for (unsigned i = 0; i < ARRAY_SIZE(ends); i += 2) {
 		struct pipe_end *a = &ends[i], *b = a + 1;
 		if (!a->peer && !b->peer) {
 			a->peer = b;
 			b->peer = a;
+			if (stream) {
+				a->sendbuf = b->sendbuf = PIPE_CAPACITY;
+				a->recvbuf = b->recvbuf = PIPE_CAPACITY;
+			}
 			return a;
 		}
 	}
@@ -96,6 +100,29 @@ pipe_generation(struct pipe_end *end, unsigned events)
 	    ((events & POLLOUT) ? end->writable : 0);
 }
 
+/* The physical ring stays fixed when either side changes the high water
+ * mark. A shrink never discards unread bytes or invalidates the cursor. */
+int
+pipe_buffer(struct pipe_end *end, int send, unsigned size)
+{
+	unsigned *limit = send ? &end->sendbuf : &end->recvbuf;
+	if (!size)
+		return *limit;
+	if (size > PIPE_CAPACITY)
+		return -ENOBUFS;
+	*limit = size;
+	return 0;
+}
+
+static unsigned
+write_space(struct pipe_end *end)
+{
+	struct pipe_end *peer = end->peer;
+	unsigned limit = end->sendbuf ?
+	    MIN(end->sendbuf, peer->recvbuf) : PIPE_CAPACITY;
+	return limit > peer->used ? limit - peer->used : 0;
+}
+
 int
 pipe_ready(struct pipe_end *end)
 {
@@ -104,7 +131,7 @@ pipe_ready(struct pipe_end *end)
 		return POLLERR;
 	if (!end->peer->peer || (end->node && !end->writers))
 		return ready | POLLHUP;
-	if (end->peer->used < PIPE_CAPACITY)
+	if (write_space(end))
 		ready |= POLLOUT;
 	return ready;
 }
@@ -127,8 +154,8 @@ transfer(struct pipe_end *end, int write, uint32_t buf, unsigned n, char *dst)
 	if (write) {
 		if (!peer->peer || (end->node && !end->readers))
 			return -EPIPE;
-		unsigned space = PIPE_CAPACITY - peer->used;
-		if (!space || (n <= PIPE_BUF && n > space))
+		unsigned space = write_space(end);
+		if (!space || (!end->sendbuf && n <= PIPE_BUF && n > space))
 			return -EAGAIN;
 		n = MIN(n, space);
 	} else {
@@ -166,9 +193,10 @@ transfer(struct pipe_end *end, int write, uint32_t buf, unsigned n, char *dst)
 	} else {
 		/* A write watch can see a fresh edge even if no poll sampled
 		 * the full queue before this read made room again. */
-		if (q->used == PIPE_CAPACITY && q->peer->peer)
-			q->peer->writable++;
+		unsigned full = q->peer->peer && !write_space(q->peer);
 		q->used -= n;
+		if (full && write_space(q->peer))
+			q->peer->writable++;
 		q->head = q->used ? (q->head + n) % PIPE_CAPACITY : 0;
 	}
 	return n;

@@ -98,6 +98,8 @@ test('stock zpool mounts a writable root that survives a new kernel',
                 'GET /images/' + uuid + '/file HTTP/1.1'], online);
             assert.ok(online.includes('Importing ' + uuid + ' (fixture@1.0.0)'), online);
             assert.ok(online.includes('Downloaded image ' + uuid + ' (1.0 B)'), online);
+            assert.match(online, /Stderr from zfs receive: cannot receive: failed to read from stream/);
+            assert.match(online, /zfs receive error while importing: exit code 1/);
             assert.match(online, /import-status=1\nmetadata-clean\n/);
             assert.doesNotMatch(online, /panicked|command stopped|error acquiring lock|error saving image manifest/);
             assert.doesNotMatch(online, /error destroying partial dataset/);

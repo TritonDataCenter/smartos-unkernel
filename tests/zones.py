@@ -2,6 +2,8 @@
 Use a disposable browser profile and never operate on a populated disk.
 """
 import base64
+import hashlib
+import json
 import os
 import re
 from functools import partial
@@ -82,7 +84,7 @@ def check_child(page):
 holder = 'zones/3ddca7c5-69f6-4de7-9a5d-b280954bfa19-partial'
 
 
-def receive_image(page):
+def stage_image(page):
     # Guest libzpool dmu_send("zones/source@before") with one "test"
     # file containing "success\n". Transport the real stream via ksh.
     fixture = Path(__file__).with_name('source-before.zfs.gz.b64')
@@ -90,6 +92,26 @@ def receive_image(page):
     for i in range(0, len(data), 150):
         octets = ''.join(f'\\0{v:03o}' for v in data[i:i + 150])
         command(page, f"printf '%b' '{octets}' >> /tmp/fixture.gz")
+    return data
+
+
+def install_image(page):
+    data = stage_image(page)
+    uuid = holder.removeprefix('zones/').removesuffix('-partial')
+    manifest = json.dumps({
+        'v': 2, 'uuid': uuid, 'owner': '00000000-0000-0000-0000-000000000000',
+        'type': 'zone-dataset', 'os': 'smartos', 'name': 'fixture', 'version': '1.0.0',
+        'state': 'active', 'public': True, 'disabled': False,
+        'files': [{'sha1': hashlib.sha1(data).hexdigest(), 'size': len(data), 'compression': 'gzip'}]
+    })
+    command(page, f"print -r -- '{manifest}' >/tmp/manifest")
+    command(page, 'imgadm install -m /tmp/manifest -f /tmp/fixture.gz')
+    assert uuid in command(page, 'imgadm list')
+    assert 'fixture' in command(page, 'imgadm get ' + uuid)
+
+
+def receive_image(page):
+    stage_image(page)
     command(page, 'gzip -dc /tmp/fixture.gz >/tmp/stream')
     command(page, 'zfs receive -u zones/target </tmp/stream')
     command(page, 'zfs receive -u zones/target </tmp/stream', success=False)
@@ -264,6 +286,12 @@ with TemporaryDirectory() as profile, ThreadingHTTPServer(('127.0.0.1', 0), hand
         if receive:
             check_received(page)
             finish_image(page)
+            context.close()
+            context = engine.launch_persistent_context(profile)
+            page = boot(context, url)
+            check_final_image(page)
+        elif os.environ.get('IMGADM_INSTALL'):
+            install_image(page)
             context.close()
             context = engine.launch_persistent_context(profile)
             page = boot(context, url)

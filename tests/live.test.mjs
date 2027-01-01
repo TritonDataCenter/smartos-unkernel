@@ -2656,6 +2656,51 @@ test('libsocket pairs two existing local streams with independent directions', p
     }});
 });
 
+test('AF_UNIX stream limits control partial writes and readiness without dropping queued bytes', pi, async () => {
+    const {vm} = guest(cpu);
+    const buf = new Uint32Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 1024);
+    await run({vm, enter({socketCall: sock, fileCall: file, pollFiles}) {
+        const a = sock(230, 1, 2, 0), b = sock(230, 1, 2, 0);
+        const send = 0x1001, recv = 0x1002;
+        buf.set([a, b, 0, 4, 42, 73]);
+        assert.equal(sock(231, 4096), 0);
+        const set = (fd, option, bytes) => {
+            buf[2] = bytes;
+            return sock(246, fd, 0xffff, option, 4104, 4);
+        };
+        const get = (fd, option) => {
+            assert.equal(sock(245, fd, 0xffff, option, 4104, 4108), 0);
+            assert.equal(buf[3], 4);
+            return buf[2];
+        };
+        assert.equal(get(a, send), 1024 * 1024);
+        assert.equal(set(a, send, 256 * 1024), 0);
+        assert.equal(set(b, recv, 256 * 1024), 0);
+        assert.equal(get(b, recv), 256 * 1024);
+        assert.equal(set(a, send, 0), -22);
+        assert.equal(set(a, send, 1024 * 1024 + 1), -132);
+        assert.equal(sock(246, a, 0xffff, send, 8192, 4), -14);
+        assert.equal(get(a, send), 256 * 1024);
+
+        buf.set([a, 4], 16);
+        assert.equal(set(a, send, 4), 0);
+        assert.equal(sock(240, a, 4112, 8, 0x200), 4); // MSG_NOSIGNAL
+        assert.equal(sock(240, a, 4112, 8, 0x80), -11); // MSG_DONTWAIT
+        assert.equal(sock(237, b, 4120, 8, 0x200), -48);
+        assert.equal(pollFiles(4160, 1, 1), 0);
+        assert.equal(set(b, recv, 2), 0);
+        assert.equal(file(4, a, 4112, 4), -11);
+        assert.equal(file(4, b, 4112, 8), 8);
+        assert.equal(file(3, b, 4120, 8), 4);
+        assert.equal(buf[6], 42);
+        assert.equal(pollFiles(4160, 1, 1), 1);
+        assert.equal(file(4, a, 4112, 4), 2);
+        assert.equal(file(6, b), 0);
+        assert.equal(sock(240, a, 4112, 8, 0x200), -32);
+        assert.equal(file(6, a), 0);
+    }});
+});
+
 test('UDP loopback is private to a guest with independent IPv4 and IPv6 ports', pi, async () => {
     const {vm} = guest(cpu);
     const bytes = new Uint8Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
@@ -2992,6 +3037,44 @@ test('pipe write edges rearm after a full queue drains', pi, async () => {
         assert.equal(f(6, peer), 0);
         assert.equal(query(), 1);
         assert.equal(data.getUint32(256, true), 0x10); // POLLHUP
+    }});
+});
+
+test('blocked pipe LWPs keep their pending transfer through peer writes, EOF and close/reuse', pi, async () => {
+    const {vm} = guest(cpu);
+    const buf = new Uint32Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 1024);
+    await run({vm, enter(sys) {
+        const f = sys.fileCall;
+        assert.equal(f(42, 4672, 0), 0);
+        const [a, b] = buf.slice(144, 146);
+        assert.equal(sys.waitPipe(a, 0, 4704, 4), 0);
+        assert.equal(sys.context32(0, 4096, 0xdfff0000, 0xe0000000), 0);
+        buf[9] = 56 * 8 + 3;
+        assert.equal(sys.createLwp(4096, 0, 0), 2);
+        assert.equal(f(3, a, 4704, 4), -11);
+        assert.equal(sys.waitPipe(a, 0, 4704, 4), 2);
+        assert.equal(sys.switchLwp(0), 0);
+        buf[151] = 42;
+        assert.equal(f(4, b, 4700, 4), 4);
+        assert.equal(sys.switchLwp(0), 1);
+        assert.equal(sys.parkError(), 5); // 4 bytes plus one
+        assert.equal(buf[152], 42);
+        assert.equal(f(3, a, 4704, 4), -11);
+        assert.equal(sys.waitPipe(a, 0, 4704, 4), 2);
+        assert.equal(f(6, b), 0);
+        assert.equal(sys.switchLwp(0), 1);
+        assert.equal(sys.parkError(), 0); // EOF
+        assert.equal(f(6, a), 0);
+
+        assert.equal(f(42, 4672, 0), 0);
+        assert.equal(sys.waitPipe(a, 0, 4704, 4), 2);
+        assert.equal(f(6, a), 0);
+        assert.equal(f(6, b), 0);
+        assert.equal(f(42, 4672, 0), 0);
+        assert.equal(f(4, b, 4700, 4), 4);
+        assert.equal(sys.switchLwp(0), 1);
+        assert.equal(sys.parkError(), -9);
+        assert.equal(f(3, a, 4704, 4), 4);
     }});
 });
 

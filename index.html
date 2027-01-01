@@ -251,6 +251,7 @@ ping ::1</pre></section>
 zvolctl write 0 hello
 zvolctl read 0 5</pre>
 <p>After a reload, reattach the disk and run just the read command. The 64 MiB volume stays in this browser. To mount a filesystem, use <code>zpool create zones c0t0d0</code> on a separate blank disk.</p>
+<p><strong>Image installation.</strong> Rust <code>imgadm install</code> can stream a small compressed filesystem to <code>zfs receive</code> and create its <code>@final</code> snapshot. Full base images still need testing.</p>
 <p><strong>Import cleanup.</strong> After a failed image import, <code>imgadm</code> can delete its empty temporary ZFS dataset so a retry can reuse the name. A dataset with files is preserved.</p>
 <p><strong>ZFS rename.</strong> Rename a filesystem or its snapshot with <code>zfs rename</code>. You can now move a received image into place and clone its <code>@final</code> snapshot.</p>
 <p><strong>ZFS receive.</strong> Use <code>zfs receive -u zones/target &lt;/tmp/stream</code> with a trusted full filesystem stream, or pipe a decompressor into the command. Full base image installation remains in progress.</p>
