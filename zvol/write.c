@@ -10,6 +10,7 @@
 #include <sys/zap.h>
 #include <sys/zfs_znode.h>
 #include <sys/zfs_sa.h>
+#include <sys/zfs_stat.h>
 #include "device.h"
 
 extern int zpl_target(const struct zvol_query *, char *, const char **);
@@ -96,6 +97,40 @@ out:
 	return error;
 }
 
+/* Rebuild only browser-created trivial ACLs. Never replace an extended
+ * ACL or convert a foreign file's permissions into owner/group/other. */
+static int
+change_mode(objset_t *os, struct zvol_query *q, uint64_t id)
+{
+	dmu_buf_t *db;
+	int error = hold_node(os, id, DMU_OT_PLAIN_FILE_CONTENTS, &db);
+	if (error)
+		return error;
+	znode_phys_t *zp = db->db_data;
+	if (!(zp->zp_flags & ZFS_ACL_TRIVIAL) || zp->zp_acl.z_acl_extern_obj ||
+	    zp->zp_acl.z_acl_version || zp->zp_uid || q->size > 0777) {
+		dmu_buf_rele(db, &tag);
+		return ENOTSUP;
+	}
+	dmu_tx_t *tx = dmu_tx_create(os);
+	dmu_tx_hold_bonus(tx, id);
+	error = dmu_tx_assign(tx, TXG_WAIT);
+	if (error) {
+		dmu_tx_abort(tx);
+	} else {
+		dmu_buf_will_dirty(db, tx);
+		zp = db->db_data;
+		zp->zp_mode = S_IFREG | q->size;
+		zp->zp_flags &= ~ZFS_NO_EXECS_DENIED;
+		zpl_acl(zp);
+		zp->zp_ctime[0] = q->zp.mtime;
+		zp->zp_ctime[1] = 0;
+		dmu_tx_commit(tx);
+	}
+	dmu_buf_rele(db, &tag);
+	return error;
+}
+
 static int
 change_file(objset_t *os, struct zvol_query *q, uint64_t id)
 {
@@ -144,7 +179,7 @@ int
 zpl_write(struct zvol_query *q)
 {
 	int edit = q->op == ZQ_LINK || q->op == ZQ_RENAME || q->op == ZQ_UNLINK || q->op == ZQ_RMDIR;
-	if (!edit && q->op != ZQ_MKDIR && q->op != ZQ_OPEN && q->op != ZQ_WRITE && q->op != ZQ_TRUNCATE)
+	if (!edit && q->op != ZQ_CHMOD && q->op != ZQ_MKDIR && q->op != ZQ_OPEN && q->op != ZQ_WRITE && q->op != ZQ_TRUNCATE)
 		return EINVAL;
 	char dataset[sizeof (q->name)];
 	const char *path;
@@ -182,6 +217,8 @@ zpl_write(struct zvol_query *q)
 			error = EISDIR;
 		else if (q->op != ZQ_OPEN && q->object != old.ino)
 			error = ESTALE;
+		else if (q->op == ZQ_CHMOD)
+			error = change_mode(os, q, old.ino);
 		else if (q->op == ZQ_OPEN && (q->cookie & O_CREAT) && (q->cookie & O_EXCL))
 			error = EEXIST;
 		else if (q->op != ZQ_OPEN || (q->cookie & O_TRUNC))

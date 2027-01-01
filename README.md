@@ -240,7 +240,14 @@ This cleanup is limited to an unmounted, empty `zones/<uuid>-partial`
 filesystem with the expected properties on the writable browser pool.
 Datasets with files, snapshots, children or a clone origin are protected.
 Generic dataset and snapshot destruction remain unsupported.
-These manifests are volatile and cannot establish an installed dataset.
+While /zones is mounted, /var/imgadm/images points to the pool's
+/zones/.imgadm directory. This cache holds image metadata across boots
+on that disk. Without the mount the cache is volatile. Mounting the disk
+hides any volatile entries until unmount, without copying them to the disk.
+Other /var/imgadm files and import locks remain volatile. Rust `imgadm list`
+and `imgadm get <uuid>` consult ZFS for installed datasets before using
+their manifests. The restart test creates a UUID dataset and snapshot
+explicitly to test discovery independently of stream import.
 TCP keepalive and TCP_NODELAY are unavailable through Wisp and the
 Rust client logs both warnings. Staging under /var/tmp can use up
 to 512 MiB per file as the selected heap allows. Large images require a
@@ -252,8 +259,8 @@ base image and a booted zone remain unverified.
 After building the site, run
 `IMGADM_INSTALL=1 PI=/path/to/rust.ufs python3 tests/zones.py`
 to install the compressed test image on a fresh browser disk. The test
-checks `imgadm list` and `imgadm get`, reopens the disk and reads a clone
-of the image's original snapshot. Run separately from `ZFS_RECEIVE=1`
+checks `imgadm list` and `imgadm get` before and after reopening the disk
+and reads a clone of the image's original snapshot. Run separately from `ZFS_RECEIVE=1`
 because both tests use the same image UUID.
 
 The standalone browser console mounts tmpfs on /var/run before opening
@@ -472,8 +479,8 @@ one read each.
 Opening /dev/stdin or /dev/fd/N for reading duplicates a readable
 descriptor, including pipes from Bash process substitution. Volatile files
 are limited to /tmp, /var/tmp, /etc/svc/volatile, /var/run after its mount and one
-level of subdirectories in each, direct children of /var/imgadm and
-/var/imgadm/images, and the
+level of subdirectories in each, direct children of /var/imgadm,
+the contents of /var/imgadm/images when /zones is unmounted, and the
 [SMF repository](#writable-smf-repository) during init. These files do not persist across
 reboots. ZFS datasets on the separate disk persist independently. boot/ramfile.c
 supports 256 private files so SMF logs can coexist with SQLite journals

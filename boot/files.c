@@ -892,7 +892,11 @@ ordinary:
 	case SYS_mknod:
 		return -ram_mkfifo(name, b);
 	case SYS_fchmod:
-		return valid(a) ? -ram_chmod(files[a]->ram, b) : -EBADF;
+		if (!valid(a))
+			return -EBADF;
+		if (IS_ZPL(files[a]->st.st_dev))
+			return zpl_fchmod(files[a]->path, files[a]->st.st_ino, b);
+		return -ram_chmod(files[a]->ram, b);
 	case SYS_chown:
 	case SYS_chmod:
 	case SYS_mkdir:

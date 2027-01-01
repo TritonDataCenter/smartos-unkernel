@@ -166,6 +166,9 @@ test('stock zpool mounts a writable root that survives a new kernel',
             assert.equal(await call(33, 4096, 6), 0);
             const existing = await call(5, 4096, 0);
             assert.ok(existing >= 3);
+            assert.equal(await call(93, existing, 0o4600), -48); // unsupported special bits
+            assert.equal(await call(93, existing, 0o700), 0); // fchmod
+            assert.equal(await call(93, existing, 0o600), 0);
             assert.equal(await call(255, 4108, 0), -16); // EBUSY
             assert.equal(await call(10, 4096), -16); // no premature reclamation
             const root = await call(5, 4108, 0);
@@ -199,6 +202,7 @@ test('stock zpool mounts a writable root that survives a new kernel',
             assert.equal(sys.methodCred(23, 66), 0);
             assert.equal(await call(54, control, 0x5a18, 4608), -1); // EPERM
             assert.equal(await call(6, control), 0);
+            assert.equal(await call(93, existing, 0o644), -1); // descriptor inherited after dropping root
             assert.equal(await call(9, 4096, 4171), -13);
             assert.equal(await call(33, 4096, 4), -13);
             assert.equal(await call(5, 4096, 0), -13);
@@ -247,4 +251,26 @@ test('stock zpool mounts a writable root that survives a new kernel',
             'ln links/alias /zones/other 2>/dev/null; print cross=$?; ' +
             'ls -li links/alias && rm file links/alias && rmdir links');
         assert.match(kept, /^new\none\ntwo\ncross=[1-9]\d*\n\s*\d+ -\S+\s+1 .* links\/alias\n$/);
+
+        if (process.env.RUST_IMGADM) {
+            // The failed import removed its metadata. A cache entry alone
+            // must still be insufficient for the real client to see an image.
+            const uuid = '2f1dc911-6401-4fa4-8e9d-67ea2e39c271';
+            const name = 'zones-' + uuid + '.json';
+            const info = {manifest: {v: 2, uuid, name: 'disk-cache', version: '1.0.0',
+                os: 'smartos', type: 'zone-dataset'}, zpool: 'zones'};
+            const stale = await run('test ! -e /var/imgadm/images/' + name + ' && ' +
+                'print volatile >/var/imgadm/imgadm.conf.test && cd /var/imgadm/images && ' +
+                "print '" + JSON.stringify(info) + "' >.temp && mv .temp " + name +
+                ' && cd / && imgadm list && imgadm get ' + uuid + '; print status=$?');
+            assert.match(stale, /^imgadm get: error \(ImageNotInstalled\).*?\nstatus=3\n$/);
+            await run('zfs create zones/' + uuid + ' && zfs snapshot zones/' + uuid + '@final');
+
+            // Each run has a fresh kernel. Only the sparse data disk survives.
+            const report = await run('test ! -e /var/imgadm/imgadm.conf.test && ' +
+                'ls /var/imgadm && imgadm list && imgadm get ' + uuid);
+            assert.match(report, /^images\nUUID\s+NAME/);
+            assert.match(report, new RegExp(uuid + '\\s+disk-cache\\s+1\\.0\\.0\\s+smartos'));
+            assert.deepEqual(JSON.parse(report.slice(report.indexOf('{'))), info);
+        }
     });

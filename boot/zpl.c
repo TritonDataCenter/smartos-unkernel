@@ -16,6 +16,7 @@
 #include "disk.h"
 #include "../zvol/device.h"
 #include "volume.h"
+#include "ramfile.h"
 #include "zpl.h"
 
 static struct zvol_query q;
@@ -45,6 +46,24 @@ zpl_normalize(char *name, int call)
 {
 	while (!strncmp(name, "/./", 3))
 		ovbcopy(name + 2, name, strlen(name + 2) + 1);
+	/* Only the image cache follows the mounted pool. Redirect both
+	 * sides of rename, including imgadm's adjacent temporary file.
+	 * Keep the volatile tree's one-level boundary on absolute paths. */
+	if (mounted && zpl_within(name, IMAGES)) {
+		const char *suffix = name + sizeof (IMAGES) - 1;
+		const char *leaf = *suffix ? suffix + 1 : suffix;
+		if (strchr(leaf, '/') || !strcmp(leaf, ".."))
+			return EINVAL;
+		if (zpl_prefix(ZPL_IMAGES))
+			return EBUSY;
+		struct stat64_32 st;
+		int err = ram_stat(IMGADM, NULL, &st);
+		if (err || !S_ISDIR(st.st_mode))
+			return err ? err : ENOTDIR;
+		_Static_assert(sizeof (ZPL_IMAGES) <= sizeof (IMAGES), "shorter alias");
+		ovbcopy(suffix, name + sizeof (ZPL_IMAGES) - 1, strlen(suffix) + 1);
+		bcopy(ZPL_IMAGES, name, sizeof (ZPL_IMAGES) - 1);
+	}
 	if (!zpl_path(name))
 		return 0;
 	char *s = name + sizeof (ZPL_ROOT) - 1;
@@ -112,7 +131,7 @@ request(unsigned op, const char *name, uint64_t object, uint64_t off, uint64_t s
 	q.size = size;
 	q.zp = (struct zvol_stat){ .mtime = gethrestime_sec() };
 	if (op == ZQ_LINK || op == ZQ_UNLINK || op == ZQ_RMDIR || op == ZQ_RENAME ||
-	    op == ZQ_MKDIR || op == ZQ_OPEN || op == ZQ_WRITE || op == ZQ_TRUNCATE)
+	    op == ZQ_CHMOD || op == ZQ_MKDIR || op == ZQ_OPEN || op == ZQ_WRITE || op == ZQ_TRUNCATE)
 		return zvol_mutate(&q);
 	if (zvol_query(&q))
 		return EIO;
@@ -174,6 +193,8 @@ zpl_mount(const char *src, const char *dst, unsigned flags)
 		return -error;
 	if (!S_ISDIR(q.zp.mode) || q.zp.nomount)
 		return -EINVAL;
+	/* Restore the volatile parent, without creating anything on disk. */
+	(void) ram_setattr(IMGADM, SYS_mkdir, 0755, 0);
 	present = mounted = 1;
 	readonly = !!(flags & MS_RDONLY);
 	return 0;
@@ -417,6 +438,20 @@ zpl_io(const char *name, ino_t ino, int write, int append, size_t *pos,
 			break;
 	}
 	return done;
+}
+
+/* The Rust file replacer sets the temporary file's mode before
+ * fsync and rename. The guest checks the inode again under ownership. */
+int
+zpl_fchmod(const char *name, ino_t ino, unsigned mode)
+{
+	if (!mounted || zpl_ro(name))
+		return -EROFS;
+	if (curproc->p_cred->cr_uid)
+		return -EPERM;
+	if (mode & 07000)
+		return -ENOTSUP;
+	return -request(ZQ_CHMOD, name, ino, 0, mode & 0777);
 }
 
 int

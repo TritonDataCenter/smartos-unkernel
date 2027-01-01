@@ -106,8 +106,19 @@ def install_image(page):
     })
     command(page, f"print -r -- '{manifest}' >/tmp/manifest")
     command(page, 'imgadm install -m /tmp/manifest -f /tmp/fixture.gz')
-    assert uuid in command(page, 'imgadm list')
-    assert 'fixture' in command(page, 'imgadm get ' + uuid)
+    check_image_metadata(page)
+
+
+def check_image_metadata(page):
+    uuid = holder.removeprefix('zones/').removesuffix('-partial')
+    listing = command(page, 'imgadm list')
+    assert re.search(rf'{uuid}\s+fixture\s+1\.0\.0\s+smartos', listing), listing
+    data = command(page, 'imgadm get ' + uuid)
+    info = json.loads(data.split('result=')[0])
+    assert info['manifest']['uuid'] == uuid
+    assert info['manifest']['name'] == 'fixture'
+    assert info['manifest']['version'] == '1.0.0'
+    assert info['zpool'] == 'zones'
 
 
 def receive_image(page):
@@ -295,6 +306,7 @@ with TemporaryDirectory() as profile, ThreadingHTTPServer(('127.0.0.1', 0), hand
             context.close()
             context = engine.launch_persistent_context(profile)
             page = boot(context, url)
+            check_image_metadata(page)
             check_final_image(page)
         check_snapshot_views(page)
         command(page, 'cp /zones/test/.zfs/snapshot/first/sub/deep/sample /zones/test/sub/deep/sample')

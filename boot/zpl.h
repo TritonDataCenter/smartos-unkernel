@@ -2,6 +2,7 @@
 #define ZPL_FS 25
 #define ZPL_DIR 26
 #define ZPL_ROOT "/zones"
+#define ZPL_IMAGES ZPL_ROOT "/.imgadm"
 #define ZPL_CHILD_DEV 128
 #define ZPL_CHILDREN 16
 #define ZPL_PATH_MAX 256
@@ -38,4 +39,5 @@ extern int zpl_statfs(const char *, uint32_t, int);
 extern int zpl_open(const char *, unsigned, unsigned, struct stat64_32 *);
 extern int zpl_io(const char *, ino_t, int, int, size_t *, uint32_t, unsigned);
 extern int zpl_entries(const char *, ino_t, size_t *, uint32_t, unsigned, int);
+extern int zpl_fchmod(const char *, ino_t, unsigned);
 extern int zpl_truncate(const char *, ino_t, int, uint32_t);

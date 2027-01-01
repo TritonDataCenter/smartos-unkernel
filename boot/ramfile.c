@@ -14,6 +14,7 @@
 #include <vm/seg_kmem.h>
 #include "ramfile.h"
 #include "volume.h"
+#include "zpl.h"
 
 #define CHUNK_SIZE (16 * 1024)
 #define FILE_LIMIT (8 * 1024 * 1024)
@@ -207,7 +208,7 @@ ram_mount(const char *path)
 		return EPERM;
 	if (strcmp(path, "/tmp") && strcmp(path, "/var/run"))
 		return ENOTSUP;
-	if (ram_mounted(path))
+	if (ram_mounted(path) || (zpl_mounted() && !strcmp(path, IMGADM)))
 		return EBUSY;
 	ramfile_t *dir;
 	int err = ram_open(path, O_CREAT | O_EXCL, 0, &dir);
@@ -243,8 +244,6 @@ runtime_file(const char *path)
 
 #define CRON_LOG "/var/cron/log"
 #define CRON_FIFO "/etc/cron.d/FIFO"
-#define IMGADM "/var/imgadm"
-#define IMAGES IMGADM "/images"
 
 static int
 image_path(const char *path)
@@ -545,16 +544,27 @@ ram_rmdir(const char *path)
 int
 ram_entries(const char *path, ino_t ino, size_t *pos, uint32_t addr, unsigned len, int wide)
 {
+	int cache = zpl_mounted() && !strcmp(path, IMGADM);
 	while (*pos < NODE_COUNT + 2) {
 		unsigned i = *pos;
 		const char *name = i == 0 ? "." : i == 1 ? ".." :
 		    child_name(path, nodes[i - 2].name);
-		if (!name) {
+		if (!name || (cache && !strcmp(name, "images"))) {
 			(*pos)++;
 			continue;
 		}
 		int n = emit_entry(i == 0 ? ino : i == 1 ? 2 : i - 1, i + 1,
 		    name, strlen(name), addr, len, wide);
+		if (n > 0)
+			(*pos)++;
+		return n;
+	}
+	if (cache && *pos == NODE_COUNT + 2 && !zpl_prefix(ZPL_IMAGES)) {
+		struct stat64_32 st;
+		int err = zpl_stat(ZPL_IMAGES, &st);
+		if (err)
+			return err == ENOENT ? 0 : -err;
+		int n = emit_entry(st.st_ino, *pos + 1, "images", 6, addr, len, wide);
 		if (n > 0)
 			(*pos)++;
 		return n;
