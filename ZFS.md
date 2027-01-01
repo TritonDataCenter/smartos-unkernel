@@ -33,7 +33,8 @@ commands to inspect it.
 
 The first query starts an isolated amd64 helper with read-only access
 to the same disk. It imports the existing pool with illumos libzpool.
-The worker routes three read-only /dev/zfs requests to that live import.
+The worker routes read-only pool and dataset requests on /dev/zfs to
+that live import.
 The guest utilities format the real configuration, statistics and pool
 properties. A blank or detached disk still shows no pools. A disk with
 unrecognized content returns an I/O error and remains untouched.
@@ -45,6 +46,30 @@ while zvolctl can write a volume. The inspector accepts a single file
 vdev and up to 64 KiB of native nvlist data per response. The worker
 still has no writable kernel SPA or mounted filesystem. Pool mutations
 such as upgrades, scrubs and export are unsupported.
+
+## Query a named volume
+
+Use an explicit dataset name with the stock `zfs` utility. These commands
+read the object set, volume properties and snapshot cursors from the
+imported pool.
+
+    zfs list zones/browser
+    zfs get volsize,volblocksize zones/browser
+    zfs list -r -t all zones/browser
+
+After running the snapshot and clone examples below, inspect both ends
+of the relationship.
+
+    zfs list -o name,type,origin zones/browser zones/browser-dev
+    zfs get clones zones/browser@first
+
+The pool was created by userland libzpool. Its root directory has an
+uninitialized object set (`DMU_OST_NONE`) because the ZFS POSIX layer
+only initializes the root filesystem in a full kernel. A bare `zfs list`
+therefore has no filesystem root from which to enumerate children and
+still reports no datasets. Named volume queries bypass that traversal.
+Mounting, creating filesystem datasets and modifying properties through
+`zfs` remain unsupported.
 
 ## Saving guest files
 
@@ -95,7 +120,7 @@ profile and origin, subject to browser storage limits. Use a new snapshot
 name each time. The helper rejects duplicate names and accepts only a
 single ZFS snapshot component. Snapshots retain old blocks as the volume
 changes. There is no snapshot deletion or rollback command yet. The
-kernel still has no imported pool, so `zfs list` cannot see these snapshots.
+stock `zfs list -r -t snapshot zones/browser` command shows them too.
 
 ## Writable volume clones
 
@@ -140,7 +165,8 @@ browser. It checks the clone's origin and verifies the independent clone,
 both snapshots and the live bytes after duplicate creation attempts and
 an out-of-bounds write. The test checks stock zpool output, verifies
 that allocation increases after a binary write and compares the exact
-allocation after a cold browser restart.
+allocation after a cold browser restart. It also verifies the live volume
+size, block size, snapshot names and origin of the clone through `zfs`.
 
     ZVOL=1 PI=/path/to/boot_archive python3 tests/storage.py
 

@@ -129,12 +129,13 @@
 <button id="exportDisk">Export selected disk</button> <button id="importDisk">Import a copy…</button>
 <p id="backupStatus" role="status"></p>
 <h3>Try a writable ZFS volume</h3>
-<p>Select the ZFS disk and reboot. Run the first command only on a new disk. Wait for the prompt after each write.</p>
+<p>Both disk types appear as c0t0d0. Select the separate ZFS disk and reboot. Use zvolctl create only on a blank ZFS disk. Wait for the prompt after each write.</p>
 <pre>zvolctl create
 zvolctl write 0 hello
 zvolctl read 0 5
 zpool status
 zpool list
+zfs list -r -t all zones/browser
 zdb -l /dev/dsk/c0t0d0</pre>
 <p>Reattach the same disk after a reload to read your data. The 64 MiB volume is exported between commands. There is no mounted filesystem or zone storage yet.</p>
 <h3>Session</h3><p>You can save the kernel and execution logs locally.</p>
@@ -170,6 +171,7 @@ ping ::1</pre></section>
 </section>
 <section id="changes" hidden><h2>What’s new</h2>
 <h3>January 1, 2027</h3>
+<p><strong>Volume details.</strong> On the ZFS disk, use <code>zfs list -r -t all zones/browser</code> to see a volume and its snapshots. Include the name because the pool has no mounted root filesystem.</p>
 <p><strong>Writable SMF repository.</strong> Choose Run init, then Inspect boot in Korn shell. Try <code>svcs -xv</code> and <code>svccfg</code>. Service configuration changes last until restart.</p>
 <p><strong>Pool status.</strong> After creating a volume on the ZFS disk, try <code>zpool status</code> and <code>zpool list</code>. The inspector opens the pool read-only. You can still write to volumes with <code>zvolctl</code>.</p>
 <p><strong>Guest archives.</strong> Save and restore regular files with <code>tar</code> or <code>pax</code> in <code>/tmp</code>. Use a ZFS volume to keep an archive across restarts.</p>

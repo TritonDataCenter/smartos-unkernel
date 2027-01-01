@@ -14,7 +14,8 @@ stub() {
     done | "$cc" --target=x86_64-unknown-illumos -x assembler -c - -o "$out/stub.o"
     "$ld" -shared -soname "$soname" "$out/stub.o" -o "$out/$soname"
 }
-stub libzpool spa_all_configs spa_get_stats spa_open spa_close spa_prop_get \
+stub libzpool dmu_object_info dmu_objset_stats dsl_prop_get_all dsl_prop_nvlist_add_uint64 \
+    spa_all_configs spa_get_stats spa_open spa_close spa_prop_get \
     kernel_init kernel_fini spa_create spa_import spa_export \
     dmu_object_claim dmu_objset_create dmu_objset_own dmu_objset_disown dmu_objset_pool \
     dmu_objset_snapshot_one dmu_objset_hold dmu_objset_rele dmu_snapshot_list_next \
@@ -24,7 +25,7 @@ stub libzpool spa_all_configs spa_get_stats spa_open spa_close spa_prop_get \
     dmu_write dmu_read txg_wait_synced zap_create_claim zap_update zap_lookup
 stub libnvpair nvlist_pack nvlist_free nvlist_alloc nvlist_add_string nvlist_add_uint64 nvlist_add_nvlist \
     nvlist_add_nvlist_array nvlist_lookup_uint64 nvlist_lookup_nvlist nvlist_lookup_string
-stub libc _exit open close ioctl read lseek write strlen strlcat strcmp strncmp dlsym _thr_create
+stub libc memcpy memset _exit open close ioctl read lseek write strlen strchr strlcat strcmp strncmp dlsym _thr_create
 stub libzutil zpool_read_label
 "$cc" --target=x86_64-unknown-illumos -Wall -Wextra -Werror -O2 -ffreestanding \
     -fno-stack-protector -c zvol/main.c -o "$out/main.o"

@@ -1,7 +1,7 @@
 /* Private amd64 ABI of the SmartOS PI. See sys/{spa,dmu,zap,zvol}.h,
  * libzutil.h and libfakekernel/common/taskq.c in illumos-joyent. */
 #pragma once
-enum { ENOENT = 2, EIO = 5, EEXIST = 17, EINVAL = 22 };
+enum { ENOENT = 2, ESRCH = 3, EIO = 5, EEXIST = 17, EINVAL = 22 };
 typedef unsigned long u64;
 typedef struct nvlist nvlist_t;
 typedef struct objset objset_t;
@@ -38,6 +38,17 @@ typedef struct {
 	char origin[256];
 } dmu_objset_stats_t;
 extern void dmu_objset_fast_stat(objset_t *, dmu_objset_stats_t *);
+typedef struct {
+	unsigned data_block_size, metadata_block_size;
+	int type, bonus_type;
+	u64 bonus_size;
+	unsigned char indirection, checksum, compress, nblkptr, pad[4];
+	u64 dnodesize, physical_blocks_512, max_offset, fill_count;
+} dmu_object_info_t;
+extern int dmu_object_info(objset_t *, u64, dmu_object_info_t *);
+extern void dmu_objset_stats(objset_t *, nvlist_t *);
+extern int dsl_prop_get_all(objset_t *, nvlist_t **);
+extern void dsl_prop_nvlist_add_uint64(nvlist_t *, int, u64);
 extern int dmu_objset_clone(const char *, const char *);
 extern int dmu_dir_list_next(objset_t *, int, char *, u64 *, u64 *);
 extern int dmu_objset_snapshot_one(const char *, const char *);
@@ -63,6 +74,7 @@ extern void txg_wait_synced(void *, u64);
 extern int open(const char *, int, ...), close(int), ioctl(int, int, ...);
 extern long read(int, void *, u64), lseek(int, long, int);
 extern long write(int, const void *, u64);
+extern char *strchr(const char *, int);
 extern int strncmp(const char *, const char *, u64);
 extern int strcmp(const char *, const char *);
 extern u64 strlcat(char *, const char *, u64);

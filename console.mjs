@@ -44,6 +44,9 @@ function run(interactive = false) {
         $('storage').querySelector('span').textContent = label;
         $('diskStatus').textContent = $('storage').title = status;
     }
+    const isVolume = dataDisk === 'zfs' || String(dataDisk).startsWith('smartos-copy-zfs-');
+    const diskLabel = isVolume ? 'ZFS disk' : 'Raw disk';
+    let attached = false;
     diskStatus('In memory', file && dataDisk ? 'Opening disk…' : 'No data disk attached');
     const networkError = $('networkError');
     networkError.hidden = true;
@@ -167,8 +170,9 @@ function run(interactive = false) {
             return;
         }
         if (data.diskUsed != null) {
-            if (diskError.hidden) diskStatus(dataDisk === 'zfs' ? 'ZFS disk' : '4 GiB disk',
-                'Attached · ' + (data.diskUsed < 1048576 ? data.diskUsed + ' bytes' :
+            attached = diskError.hidden;
+            if (attached) diskStatus(diskLabel,
+                'Attached · ' + diskLabel + ' · c0t0d0 · ' + (data.diskUsed < 1048576 ? data.diskUsed + ' bytes' :
                     (data.diskUsed / 1048576).toFixed(2) + ' MiB') + ' stored in this browser (OPFS)');
             return;
         }
@@ -211,6 +215,7 @@ function run(interactive = false) {
             step('Started illumos on WebAssembly');
             step('Initialized CPU 0 and ' + heap + ' MiB kernel heap');
             if (file) step('Loaded ' + file.name);
+            if (attached) step(diskLabel + ' attached at /dev/dsk/c0t0d0');
             if (detailed) $('steps').append(data.text + '\n');
         }
         if (data.output != null) {

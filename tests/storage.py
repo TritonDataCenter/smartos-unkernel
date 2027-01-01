@@ -59,6 +59,7 @@ with TemporaryDirectory() as profile, ThreadingHTTPServer(('127.0.0.1', 0), hand
         raw = '/dev/rdsk/c0t0d0'
         first = boot(context, url)
         expect(first.locator('#diskStatus')).to_contain_text('Attached')
+        expect(first.locator('#steps')).to_contain_text('Raw disk attached at /dev/dsk/c0t0d0')
         devices = command(first, f'ls -l {disk} {raw}')
         assert 'brw-------' in devices and 'crw-------' in devices
         assert 'c0t0d0' in command(first, 'ls /dev/dsk')
@@ -89,6 +90,7 @@ with TemporaryDirectory() as profile, ThreadingHTTPServer(('127.0.0.1', 0), hand
         if os.environ.get('ZVOL'):
             volume = boot(context, url, zfs=True)
             expect(volume.locator('#diskStatus')).to_contain_text('Attached')
+            expect(volume.locator('#steps')).to_contain_text('ZFS disk attached at /dev/dsk/c0t0d0')
             assert 'no pools available' in command(volume, 'zpool status')
             assert 'Created zones/browser' in command(volume, 'zvolctl create')
             assert 'Creation refused' in command(volume, 'zvolctl create')
@@ -96,6 +98,10 @@ with TemporaryDirectory() as profile, ThreadingHTTPServer(('127.0.0.1', 0), hand
             initial = int(command(volume, allocated).splitlines()[1])
             assert command(volume, 'zpool get -Hp -o value readonly zones').splitlines()[1] == 'on'
             assert 'no such pool' in command(volume, 'zpool status unrelated')
+            sizes = 'zfs get -Hp -o value volsize,volblocksize zones/browser'
+            assert command(volume, sizes).splitlines()[1:-1] == ['67108864', '8192']
+            assert 'dataset does not exist' in command(volume, 'zfs list zones/missing')
+            assert 'no datasets available' in command(volume, 'zfs list')
             assert 'write=0' in command(volume, 'zvolctl write 8189 SmartOS; echo write=$?')
             assert 'Invalid snapshot name' in command(volume, 'zvolctl snapshot bad/name')
             assert 'snap=0' in command(volume, 'zvolctl snapshot first; echo snap=$?')
@@ -125,6 +131,14 @@ with TemporaryDirectory() as profile, ThreadingHTTPServer(('127.0.0.1', 0), hand
             status = command(volume, 'zpool status')
             assert 'pool: zones' in status and 'state: ONLINE' in status and 'c0t0d0' in status
             assert int(command(volume, allocated).splitlines()[1]) == used
+            datasets = 'zfs list -H -o name,type,origin zones/browser zones/browser-dev'
+            assert command(volume, datasets).splitlines()[1:-1] == [
+                'zones/browser\tvolume\t-', 'zones/browser-dev\tvolume\tzones/browser@first']
+            snaps = 'zfs list -H -r -t snapshot -o name zones/browser'
+            assert sorted(command(volume, snaps).splitlines()[1:-1]) == [
+                'zones/browser@first', 'zones/browser@second']
+            clones = 'zfs get -H -o value clones zones/browser@first'
+            assert command(volume, clones).splitlines()[1:-1] == ['zones/browser-dev']
             names = command(volume, 'zvolctl snapshots').splitlines()[1:-1]
             assert sorted(names) == ['first', 'second'], names
             assert command(volume, 'zvolctl clones').splitlines()[1:-1] == ['dev\tzones/browser@first']

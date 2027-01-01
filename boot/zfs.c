@@ -42,9 +42,15 @@ inspect_pool(unsigned cmd, zfs_cmd_t *zc)
 	case ZFS_IOC_POOL_CONFIGS: q.op = ZQ_CONFIGS; break;
 	case ZFS_IOC_POOL_STATS: q.op = ZQ_STATS; break;
 	case ZFS_IOC_POOL_GET_PROPS: q.op = ZQ_PROPS; break;
-	default: return ENOENT;
+	case ZFS_IOC_OBJSET_STATS: q.op = ZQ_OBJSET; break;
+	case ZFS_IOC_DATASET_LIST_NEXT: q.op = ZQ_CHILD; break;
+	case ZFS_IOC_SNAPSHOT_LIST_NEXT: q.op = ZQ_SNAPSHOT; break;
+	default: return ENOTSUP;
 	}
 	q.cookie = zc->zc_cookie;
+	q.props = zc->zc_nvlist_dst != 0;
+	q.simple = zc->zc_simple;
+	q.object = 0;
 	zc->zc_name[sizeof (zc->zc_name) - 1] = 0;
 	if (strlcpy(q.name, zc->zc_name, sizeof (q.name)) >= sizeof (q.name))
 		return ENOENT;
@@ -53,6 +59,16 @@ inspect_pool(unsigned cmd, zfs_cmd_t *zc)
 	if (q.error)
 		return q.error;
 	zc->zc_cookie = q.cookie;
+	if (q.op >= ZQ_OBJSET) {
+		CTASSERT(sizeof (q.stats) == sizeof (zc->zc_objset_stats));
+		zc->zc_obj = q.object;
+		strlcpy(zc->zc_name, q.name, sizeof (zc->zc_name));
+		if (q.op == ZQ_SNAPSHOT && q.simple)
+			return 0;
+		bcopy(q.stats, &zc->zc_objset_stats, sizeof (q.stats));
+		if (!q.props)
+			return 0;
+	}
 	int error = 0;
 	if (q.size > zc->zc_nvlist_dst_size)
 		error = ENOMEM;
@@ -73,6 +89,7 @@ boot_zfs_ioctl(unsigned cmd, uint32_t addr)
 	static int initialized;
 
 	if (cmd != ZFS_IOC_POOL_CONFIGS && cmd != ZFS_IOC_POOL_STATS &&
+	    cmd != ZFS_IOC_DATASET_LIST_NEXT && cmd != ZFS_IOC_SNAPSHOT_LIST_NEXT &&
 	    cmd != ZFS_IOC_OBJSET_STATS && cmd != ZFS_IOC_POOL_GET_PROPS)
 		return -ENOTSUP;
 	void *user = (void *)(uintptr_t)addr;
