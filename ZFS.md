@@ -22,6 +22,32 @@ commands export the pool before returning. Wait for the shell prompt before
 closing the tab. This exposes volume bytes only. There is no mounted ZFS
 filesystem, persistent kernel pool or support for zone datasets.
 
+## Volume snapshots
+
+On an existing ZFS disk, reattach it in Storage and skip `zvolctl create`.
+Run `zvolctl snapshots` to list the snapshot names for `zones/browser`.
+An empty list is normal on a disk created before snapshot support. The
+helper imports the existing pool and preserves the live volume. No migration
+is required. Always use a disposable disk for the write example below.
+
+    zvolctl write 8189 SmartOS
+    zvolctl snapshot first
+    zvolctl write 8189 browser
+    zvolctl snapshots
+    zvolctl read 8189 7 first
+    zvolctl read 8189 7
+
+The named read returns `SmartOS` from the read-only ZFS snapshot
+`zones/browser@first`. The last read returns `browser` from the live
+volume. Both survive closing and reopening the browser with the same
+profile and origin, subject to browser storage limits. Use a new snapshot
+name each time. The helper rejects duplicate names and accepts only a
+single ZFS snapshot component. Snapshots retain old blocks as the volume
+changes. There is no snapshot deletion or rollback command yet. The
+kernel still has no imported pool, so `zfs list` cannot see these snapshots.
+
+## Build and test
+
 The build uses Clang and ld.lld to link the amd64 helper in zvol/ against
 temporary import libraries. Only the helper is embedded in the worker.
 The guest loader resolves its imports from the image, including libzpool.
@@ -30,8 +56,9 @@ uses a 128 KiB default stack for threads without explicit stack sizes.
 
 After `make site`, run the Playwright persistence test with a disposable
 browser profile. It writes across an 8 KiB block boundary, checks all four
-labels, relaunches the browser, reads back the bytes and checks that
-recreation and out-of-bounds writes fail without changing the data.
+labels, takes two snapshots and relaunches the browser. It verifies both
+versions and the live bytes, including after duplicate snapshot and
+out-of-bounds write attempts.
 
     ZVOL=1 PI=/path/to/boot_archive python3 tests/storage.py
 

@@ -32,7 +32,7 @@ test environment in [performance notes](PERFORMANCE.md).
 ### Persistent storage
 
 - [x] Write and reopen a [ZFS volume](ZFS.md) on a separate browser disk.
-- [ ] Verify snapshot reads after overwriting the live data and reopening the disk.
+- [x] Verify snapshot reads after overwriting the live data and reopening the disk.
 - [ ] Import a pool in the kernel, mount a filesystem at `/zones` and
   exercise `zpool status`, `zfs list` and `zfs create zones/test`.
   Confirm ordinary file writes, snapshots and clones after a cold restart.

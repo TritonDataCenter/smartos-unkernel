@@ -1,6 +1,7 @@
 /* Private amd64 ABI of the SmartOS PI. See sys/{spa,dmu,zap,zvol}.h,
  * libzutil.h and libfakekernel/common/taskq.c in illumos-joyent. */
 #pragma once
+enum { ENOENT = 2, EIO = 5, EEXIST = 17, EINVAL = 22 };
 typedef unsigned long u64;
 typedef struct nvlist nvlist_t;
 typedef struct objset objset_t;
@@ -22,6 +23,12 @@ extern int nvlist_lookup_string(nvlist_t *, const char *, char **);
 
 typedef void create_cb(objset_t *, void *, void *, dmu_tx_t *);
 extern int dmu_objset_create(const char *, int, u64, void *, create_cb *, void *);
+extern int dmu_objset_type(objset_t *);
+extern int dmu_objset_snapshot_one(const char *, const char *);
+extern int dmu_objset_hold(const char *, void *, objset_t **);
+extern void dmu_objset_rele(objset_t *, void *);
+extern int dmu_snapshot_list_next(objset_t *, int, char *, u64 *, u64 *, int *);
+extern int zfs_component_namecheck(const char *, int *, char *);
 extern int dmu_object_claim(objset_t *, u64, int, int, int, int, dmu_tx_t *);
 extern int zap_create_claim(objset_t *, u64, int, int, int, dmu_tx_t *);
 extern int zap_update(objset_t *, u64, const char *, int, u64, const void *, dmu_tx_t *);
@@ -40,6 +47,7 @@ extern void txg_wait_synced(void *, u64);
 extern int open(const char *, int, ...), close(int), ioctl(int, int, ...);
 extern long write(int, const void *, u64);
 extern int strcmp(const char *, const char *);
+extern u64 strlcat(char *, const char *, u64);
 extern u64 strlen(const char *);
 extern _Noreturn void _exit(int);
 extern void *dlsym(void *, const char *);
