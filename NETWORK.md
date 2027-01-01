@@ -126,6 +126,28 @@ worker's guest loopback socket receives these requests. The host browser
 does not open a socket to its own localhost. Request paths including
 the query can use up to 2048 encoded bytes. Fragments are unsupported.
 
+#### Send JSON to an API
+
+Start the [background server](#background-servers) and choose **Preview
+now**. In Browser, replace the address with `/change?dry=1`, expand
+**POST JSON**, enter `{"name":"demo"}` and select **Send POST**.
+The example increments its counter. In Console, netcat prints the
+HTTP request, including the body. Use a service that accepts JSON to
+exercise a real API. Avoid secrets in the address and body.
+
+**Send POST** is the only action that sends a body. It requires a running
+guest listener and valid JSON up to 8192 UTF-8 bytes. The guest receives
+one HTTP/1.0 POST with `Content-Type: application/json` and the exact byte
+length. No cookies, custom headers or browser credentials are forwarded.
+The response uses the same static sandbox as GET. The worker does not
+retry after a timeout, which can occur after the server handles the POST.
+
+Navigation clears the editor. History stores just the address. Go,
+Enter in the address bar, links, Back, Forward and Refresh always use GET,
+even when revisiting a POST address.
+
+#### Images and styles
+
 A guest page can offer up to four PNG images within the 16-button limit.
 Select **Load image** to request one from the same guest port and place it
 in the page. Images do not load automatically. You can also open a PNG

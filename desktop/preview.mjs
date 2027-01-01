@@ -1,6 +1,6 @@
 import {guestDocument} from './document.mjs';
 import {parse} from './response.mjs';
-import {guestURL, Visits} from './guest-url.mjs';
+import {guestURL, jsonBody, Visits} from './guest-url.mjs';
 import {show} from './window.mjs';
 
 const $ = id => document.getElementById(id);
@@ -10,6 +10,7 @@ const hint = $('previewHint').textContent;
 const refresh = $('refreshGet'), get = $('getNow');
 const address = $('guestAddress'), links = $('pageLinks'), status = $('previewStatus');
 const back = $('guestBack'), forward = $('guestForward');
+const api = $('guestApi'), body = $('guestJson'), post = $('sendJson');
 let render, resource;
 let nextPort, request, pending, visits = new Visits();
 
@@ -27,6 +28,7 @@ function openPane(id) {
 
 function controls(busy) {
     const locked = busy || !request;
+    body.disabled = post.disabled = locked;
     back.disabled = locked || !visits.at(-1);
     forward.disabled = locked || !visits.at(1);
     refresh.disabled = locked || !visits.current;
@@ -43,13 +45,20 @@ function loadResource(url, kind, insert) {
     request(Number(url.port || 80), url.pathname + url.search);
 }
 
-function fetchPage(url, step = 0) {
+function clearApi() {
+    api.open = false;
+    body.value = '';
+}
+
+function fetchPage(url, step = 0, json) {
     if (!request || get.disabled) return;
     if (!url) {
         status.textContent = 'Enter an HTTP address on 127.0.0.1 or localhost.';
         return;
     }
     cancel();
+    // History stores addresses alone. Revisiting an address always sends GET.
+    clearApi();
     if (step) visits.move(step);
     else visits.add(url);
     render = undefined;
@@ -62,7 +71,7 @@ function fetchPage(url, step = 0) {
     links.replaceChildren();
     tab.hidden = false;
     openPane('preview');
-    request(Number(url.port || 80), url.pathname + url.search);
+    request(Number(url.port || 80), url.pathname + url.search, json);
 }
 
 $('browser').onclick = () => {
@@ -74,10 +83,21 @@ $('browser').onclick = () => {
     }
     address.select();
 };
+function destination() {
+    const value = address.value.trim();
+    return guestURL(value, value.startsWith('/') ? visits.current : undefined);
+}
 $('guestBar').onsubmit = event => {
     event.preventDefault();
-    const value = address.value.trim();
-    fetchPage(guestURL(value, value.startsWith('/') ? visits.current : undefined));
+    fetchPage(destination());
+};
+post.onclick = () => {
+    if (!jsonBody(body.value)) {
+        status.textContent = 'Enter valid JSON up to 8 KiB.';
+        body.focus();
+        return;
+    }
+    fetchPage(destination(), 0, body.value);
 };
 back.onclick = () => fetchPage(visits.at(-1), -1);
 forward.onclick = () => fetchPage(visits.at(1), 1);
@@ -133,6 +153,7 @@ export const preview = {
         cancel();
         frame.removeAttribute('srcdoc');
         frame.hidden = tab.hidden = true;
+        clearApi();
         visits = new Visits();
         pending = render = resource = undefined;
         address.value = '';

@@ -15,6 +15,15 @@ export function guestURL(raw, base) {
     return url;
 }
 
+// Preserve the supplied JSON bytes, including large integers and whitespace.
+export function jsonBody(text) {
+    if (typeof text !== 'string' || text.length > 8192) return;
+    const bytes = new TextEncoder().encode(text);
+    if (bytes.length > 8192) return;
+    try { JSON.parse(text); } catch { return; }
+    return bytes;
+}
+
 export class Visits {
     #urls = [];
     #cursor = -1;

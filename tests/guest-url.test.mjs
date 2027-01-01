@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {guestURL, Visits} from '../desktop/guest-url.mjs';
+import {guestURL, jsonBody, Visits} from '../desktop/guest-url.mjs';
 
 test('guest links stay on the current loopback port', () => {
     const base = guestURL('localhost:8080/pages/index');
@@ -25,4 +25,13 @@ test('guest history bounds entries, coalesces refreshes and replaces the forward
     list.add(guestURL('localhost/other'));
     assert.equal(list.at(1), undefined);
     assert.equal(list.at(-1).pathname, '/38');
+});
+
+test('JSON POST validates the UTF-8 byte count without reserializing the value', () => {
+    const source = ' \n{"id":9007199254740993,"name":"café"} ';
+    assert.equal(new TextDecoder().decode(jsonBody(source)), source);
+    assert.equal(jsonBody('"' + 'é'.repeat(4095) + '"').length, 8192);
+    for (const bad of ['"' + 'é'.repeat(4096) + '"', ' '.repeat(8192) + '0',
+        '', '  ', undefined, null, false, '{}{}', '{', '"a\r\nb"'])
+        assert.equal(jsonBody(bad), undefined);
 });

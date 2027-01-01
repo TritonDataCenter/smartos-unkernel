@@ -86,8 +86,12 @@ preview_bytes(void)
 	return preview.local ? (uintptr_t)response : 0;
 }
 
-/* Host-supplied origin-form target for direct GETs only. */
-static char target[2048];
+/* Direct requests stage an ASCII origin-form target followed by optional
+ * UTF-8 JSON. Build all headers here and fit the complete request in one
+ * guest socket buffer, including the longest path and largest body. */
+#define MAX_TARGET 2048
+#define MAX_JSON 8192
+static unsigned char target[MAX_TARGET + MAX_JSON];
 
 __attribute__((export_name("previewTarget")))
 uintptr_t
@@ -97,10 +101,13 @@ preview_target(void)
 }
 
 static int
-request_page(uint16_t port, unsigned length)
+request_page(uint16_t port, unsigned length, unsigned body)
 {
-	static const char suffix[] = " HTTP/1.0\r\nConnection: close\r\n\r\n";
-	if (length > sizeof (target) || (length && target[0] != '/') ||
+	static const char suffix[] = " HTTP/1.0\r\nConnection: close\r\n";
+	static const char json[] = "Content-Type: application/json\r\nContent-Length: ";
+	_Static_assert(5 + sizeof (target) + sizeof (suffix) + sizeof (json) +
+	    10 + 4 <= sizeof (pool[0].data), "preview exceeds guest buffer");
+	if (length > MAX_TARGET || body > MAX_JSON || (length && target[0] != '/') ||
 	    (length > 1 && target[1] == '/'))
 		return -EINVAL;
 	for (unsigned i = 0; i < length; i++)
@@ -113,25 +120,62 @@ request_page(uint16_t port, unsigned length)
 		return err ? err : -ECONNREFUSED;
 	}
 	struct local_tcp *server = preview.local->peer;
-	bcopy("GET ", server->data, 4);
-	bcopy(length ? target : "/", server->data + 4, length ? length : 1);
-	server->used = 4 + (length ? length : 1);
-	bcopy(suffix, server->data + server->used, sizeof (suffix) - 1);
-	server->used += sizeof (suffix) - 1;
+	unsigned char *p = server->data;
+	bcopy(body ? "POST " : "GET ", p, body ? 5 : 4);
+	p += body ? 5 : 4;
+	if (length) {
+		bcopy(target, p, length);
+		p += length;
+	} else {
+		*p++ = '/';
+	}
+	bcopy(suffix, p, sizeof (suffix) - 1);
+	p += sizeof (suffix) - 1;
+	if (body) {
+		bcopy(json, p, sizeof (json) - 1);
+		p += sizeof (json) - 1;
+		char digits[10];
+		unsigned pos = sizeof (digits);
+		for (unsigned n = body; n; n /= 10)
+			digits[--pos] = '0' + n % 10;
+		while (pos < sizeof (digits))
+			*p++ = digits[pos++];
+		bcopy("\r\n", p, 2);
+		p += 2;
+	}
+	bcopy("\r\n", p, 2);
+	p += 2;
+	bcopy(target + length, p, body);
+	server->used = p - server->data + body;
 	preview.local->wr_closed = 1;
 	return 0;
 }
 
 /* Unlike previewStart, this never arms a future listener. */
-__attribute__((export_name("previewGet")))
-int
-preview_get(unsigned port, unsigned length)
+static int
+direct_request(unsigned port, unsigned length, unsigned body)
 {
 	if (!port || port > 65535)
 		return -EINVAL;
 	if (preview_port || preview.local)
 		return -EBUSY;
-	return request_page(__builtin_bswap16(port), length);
+	return request_page(__builtin_bswap16(port), length, body);
+}
+
+__attribute__((export_name("previewGet")))
+int
+preview_get(unsigned port, unsigned length)
+{
+	return direct_request(port, length, 0);
+}
+
+__attribute__((export_name("previewPost")))
+int
+preview_post(unsigned port, unsigned length, unsigned body)
+{
+	if (!body || !length)
+		return -EINVAL;
+	return direct_request(port, length, body);
 }
 
 __attribute__((export_name("previewDone")))
@@ -185,7 +229,7 @@ local_tcp_listen(struct tcp_stream *s, int backlog)
 	}
 	s->local->backlog = MIN(MAX(backlog, 1), BACKLOG);
 	if (s->local->name.sin_port == preview_port)
-		request_page(preview_port, 0);
+		request_page(preview_port, 0, 0);
 	return 0;
 }
 

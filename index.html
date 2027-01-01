@@ -59,6 +59,13 @@
 <input id="guestAddress" aria-label="Guest address" autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="url" required>
 <button type="submit" id="guestGo">Go</button>
 </form>
+<details id="guestApi">
+<summary>POST JSON</summary>
+<label for="guestJson">Send up to 8 KiB to the guest address above. Omit secrets.</label>
+<!-- Keep one over-limit character so a long paste cannot silently become a valid smaller JSON value. -->
+<textarea id="guestJson" rows="3" maxlength="8193" placeholder='{"name":"demo"}' autocomplete="off" autocapitalize="off" spellcheck="false"></textarea>
+<button type="button" id="sendJson">Send POST</button>
+</details>
 <p id="previewStatus" role="status"></p>
 <div id="pageLinks" role="group" aria-label="Page links"></div>
 <iframe hidden id="previewBody" title="Guest page" sandbox="" referrerpolicy="no-referrer"></iframe>
@@ -224,6 +231,7 @@ ping ::1</pre></section>
 <p><strong>Guest API responses.</strong> The Browser tab can now display JSON and chunked responses up to 1 MiB.</p>
 <p><strong>Offline image install.</strong> Chromium installed base-64-lts 24.4.1 from local files and read a clone after restart. Choose a JSON manifest and a gzip dataset in Storage to see the command with their file names.</p>
 <p><strong>Local files.</strong> Open Storage after starting a shell. Choose files and select <strong>Reboot with files</strong> to copy them into <code>/var/tmp</code> for one session.</p>
+<p><strong>Guest API requests.</strong> In Browser, open POST JSON and choose Send POST to send JSON to a running guest service. Refresh and history always send GET.</p>
 <p><strong>Guest styles.</strong> Select <strong>Load styles</strong> above a guest page for basic colors, fonts and alignment from its first local stylesheet. Scripts stay disabled.</p>
 <p><strong>Guest images.</strong> See PNGs served by your guest. Select <strong>Load image</strong> above a page to fetch a picture from the same guest port, or enter its address directly.</p>
 <p><strong>Guest browser.</strong> Open the globe next to Terminal to visit a guest HTTP server. Enter a local address or follow a page link. Back, Forward and Refresh each request a fresh page.</p>

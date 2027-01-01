@@ -468,7 +468,7 @@ test('private HTTP preview selects one listener, bounds replies and releases its
     }});
 });
 
-test('repeat GET uses a live listener and cancellation only removes its own request', pi, async () => {
+test('GET and JSON POST use a live listener and cancellation removes only its own request', pi, async () => {
     const {vm} = guest(cpu);
     const bytes = new Uint8Array(vm.memory.buffer, Number(vm.map(4096n, 6)), 4096);
     const network = {open() { assert.fail('preview tried to use the relay'); }};
@@ -509,6 +509,31 @@ test('repeat GET uses a live listener and cancellation only removes its own requ
             'GET ' + path + ' HTTP/1.0\r\nConnection: close\r\n\r\n');
         assert.equal(file(6, routed), 0);
         sys.previewStart(0);
+
+        // POST uses the same live listener. The kernel builds the headers,
+        // preserving UTF-8 bytes even when a read splits the body.
+        const post = new Uint8Array(sys.memory.buffer, Number(sys.previewTarget()), 2048 + 8192);
+        assert.equal(sys.previewPost(8080, 0, 1), -22);
+        assert.equal(sys.previewPost(8080, path.length, 0), -22);
+        assert.equal(sys.previewPost(8080, path.length, 8193), -22);
+        assert.equal(sys.previewPost(8080, 2049, 1), -22);
+        for (const [url, json] of [[path, '{"name":"café"}'], ['/' + 'a'.repeat(2047), '"' + 'é'.repeat(4095) + '"']]) {
+            const data = new TextEncoder().encode(json);
+            post.set(new TextEncoder().encode(url));
+            post.set(data, url.length);
+            assert.equal(sys.previewPost(8080, url.length, data.length), 0);
+            assert.equal(sys.previewGet(8080), -16);
+            const fd = sock(234, listener);
+            const decoder = new TextDecoder();
+            let actual = '', n;
+            while ((n = file(3, fd, 4096, 4096)) > 0)
+                actual += decoder.decode(bytes.subarray(0, n), {stream:true});
+            assert.equal(n, 0);
+            assert.equal(actual + decoder.decode(), 'POST ' + url + ' HTTP/1.0\r\nConnection: close\r\n' +
+                'Content-Type: application/json\r\nContent-Length: ' + data.length + '\r\n\r\n' + json);
+            assert.equal(file(6, fd), 0);
+            sys.previewStart(0);
+        }
 
         // Keep a single listener open for more requests than the endpoint pool.
         for (let i = 1; i <= 40; i++) {

@@ -131,7 +131,9 @@ AdminUI and see the result of that action.
 - [x] Read JSON and chunked responses up to 1 MiB.
 - [x] Load PNG images on request from the current guest port without fetching host URLs.
 - [x] Load basic tag styles on demand from the guest port without fetching external resources.
-- [ ] Support application API requests.
+- [x] Send [JSON POST requests](NETWORK.md#send-json-to-an-api) manually to
+  a guest listener. Verify that browser navigation only sends GET.
+- [ ] Support API requests issued by an isolated guest application.
 - [ ] Run a scripted app on an origin isolated from the main site and
   its disk. Verify guest sessions cannot read the parent page or access
   other visitors' sessions.

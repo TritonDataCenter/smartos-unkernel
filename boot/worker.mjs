@@ -1,5 +1,6 @@
 import {stageFiles} from './stage.mjs';
 import {wisp} from '../wisp.mjs';
+import {jsonBody} from '../desktop/guest-url.mjs';
 import {start, formatBoot, cachedDisk} from './start.mjs';
 import {complete} from './complete.mjs';
 import {cpuFactory} from './jit.mjs';
@@ -42,18 +43,23 @@ function beginPreview(pty, port, terminal = runtime) {
     }
 }
 
-// A direct GET must find an existing guest listener. It never arms
+// A direct request must find an existing guest listener. It never arms
 // the next shell command. Wait for close, EOF or the response cap.
-function getPreview(port, target = '/') {
+function requestPreview(port, target = '/', json) {
     if (!Number.isInteger(port) || port < 1 || port > 65535) return;
     const sys = runtime?.kernel;
     let rc = previewPort ? -16 : -146;
     if (sys && !previewPort) {
         if (typeof target !== 'string' || !/^\/[!-~]{0,2047}$/.test(target))
             return postMessage({preview: {port, size: -22}});
-        new Uint8Array(sys.memory.buffer, Number(sys.previewTarget()), target.length)
-            .set(new TextEncoder().encode(target));
-        rc = sys.previewGet(port, target.length);
+        const body = json === undefined ? undefined : jsonBody(json);
+        if (json !== undefined && !body)
+            return postMessage({preview: {port, size: -22}});
+        const bytes = new Uint8Array(sys.memory.buffer, Number(sys.previewTarget()),
+            target.length + (body?.length ?? 0));
+        bytes.set(new TextEncoder().encode(target));
+        if (body) bytes.set(body, target.length);
+        rc = body ? sys.previewPost(port, target.length, body.length) : sys.previewGet(port, target.length);
     }
     if (rc) return postMessage({preview: {port, size: rc}});
     previewPort = port;
@@ -99,7 +105,7 @@ async function offerDiagnostics(boot, events) {
 }
 
 self.onmessage = async ({data}) => {
-    if (data.getPreview !== undefined) return getPreview(data.getPreview, data.target);
+    if (data.requestPreview !== undefined) return requestPreview(data.requestPreview, data.target, data.json);
     if (data.pty || data.action) return ports?.(data);
     const {file, shell, line, inspect, completion, preview, heap, interrupt, wispUrl, dataDisk, pair} = data;
     if (interrupt) {
